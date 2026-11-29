@@ -54,6 +54,7 @@ class StreamWriter(AbstractStreamWriter):
     _eof: bool = False
     _compress: ZLibCompressor | None = None
     _compress_cancelled: bool = False
+    _has_body: bool = False
 
     def __init__(
         self,
@@ -242,6 +243,16 @@ class StreamWriter(AbstractStreamWriter):
         self, status_line: str, headers: "CIMultiDict[str]"
     ) -> None:
         """Write headers to the stream."""
+        if self._headers_written and self._has_body and not self._eof:
+            # The body of another message is unfinished, so this one would
+            # be read as part of it.
+            transport = self._protocol.transport
+            if transport is not None:
+                transport.close()
+            raise ClientConnectionResetError(
+                "Cannot write headers before the previous message is finished"
+            )
+        self._has_body = self.chunked or bool(self.length)
         if self._on_headers_sent is not None:
             await self._on_headers_sent(headers)
         # status + headers
