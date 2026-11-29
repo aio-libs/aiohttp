@@ -1681,15 +1681,13 @@ else:
             connector_owner = True
             connector = TCPConnector(force_close=True)
 
-        # cookies= is stored in the session's cookie jar here, so a
-        # quote_cookie override has to reach that jar instead of the
-        # per-request ad-hoc jar built by ClientSession._request().
+        # Hand cookies= down to _request(), exactly like ClientSession.request()
+        # does, so a quote_cookie override is applied by the per-request ad-hoc
+        # jar: it reaches the caller's cookies only, while the session jar keeps
+        # its own setting and server-issued cookies stay untouched on redirects.
+        cookies = kwargs.pop("cookies", None)
         quote_cookie = kwargs.pop("quote_cookie", None)
         session = ClientSession(
-            cookies=kwargs.pop("cookies", None),
-            cookie_jar=(
-                None if quote_cookie is None else CookieJar(quote_cookie=quote_cookie)
-            ),
             version=version,
             timeout=kwargs.pop("timeout", sentinel),
             connector=connector,
@@ -1697,6 +1695,12 @@ else:
         )
 
         return _SessionRequestContextManager(
-            session._request(method, url, **kwargs),
+            session._request(
+                method,
+                url,
+                cookies=cookies,
+                quote_cookie=quote_cookie,
+                **kwargs,
+            ),
             session,
         )

@@ -912,6 +912,34 @@ async def test_request_cookies_quote_cookie_module_level_request(
         assert resp.request_info.headers.get("Cookie", "") == "name=val=foobar"
 
 
+async def test_request_cookies_quote_cookie_module_level_request_redirect(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    async def redirect(request: web.Request) -> web.Response:
+        resp = web.Response(status=302, headers={"Location": "/target"})
+        # Raw header so the server really emits a quoted value holding a ";",
+        # which the jar has to keep quoted when it is sent back.
+        resp.headers["Set-Cookie"] = 'token="a;b"'
+        return resp
+
+    async def target(request: web.Request) -> web.Response:
+        return web.Response(text=request.headers.get("Cookie", ""))
+
+    app = web.Application()
+    app.router.add_route("GET", "/redirect", redirect)
+    app.router.add_route("GET", "/target", target)
+    # A hostname origin: the default jar refuses to store IP-origin cookies.
+    server = await aiohttp_server(app, host="localhost")
+    cookies = {"name": "val=foobar"}
+    async with aiohttp.request(
+        "GET",
+        server.make_url("/redirect"),
+        cookies=cookies,
+        quote_cookie=False,
+    ) as resp:
+        assert await resp.text() == 'name=val=foobar; token="a;b"'
+
+
 async def test_cookies_with_unsafe_cookie_jar(
     aiohttp_server: AiohttpServer,
 ) -> None:
