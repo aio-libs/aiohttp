@@ -593,13 +593,43 @@ async def test_concurrent_close_multiple_tasks(aiohttp_client: AiohttpClient) ->
     task2 = asyncio.create_task(ws.close())
 
     msg = await ws.receive()
-    assert msg.type is aiohttp.WSMsgType.CLOSED
+    assert msg.type is aiohttp.WSMsgType.CLOSING
 
-    await task1
-    await task2
+    assert await task1 is True
+    assert await task2 is False
 
     msg = await ws.receive()
     assert msg.type is aiohttp.WSMsgType.CLOSED
+
+
+async def test_concurrent_close_during_receive(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(autoclose=False)
+        await ws.prepare(request)
+        msg = await ws.receive()
+        assert msg.type is aiohttp.WSMsgType.CLOSE
+        await ws.close(code=WSCloseCode.INTERNAL_ERROR, message=b"server error")
+        return ws
+
+    app = web.Application()
+    app.router.add_route("GET", "/", handler)
+    client = await aiohttp_client(app)
+    ws = await client.ws_connect("/")
+
+    recv_task = asyncio.create_task(ws.receive())
+    await asyncio.sleep(0.01)
+
+    close_task1 = asyncio.create_task(ws.close(code=WSCloseCode.GOING_AWAY))
+    close_task2 = asyncio.create_task(ws.close(code=WSCloseCode.GOING_AWAY))
+
+    msg = await recv_task
+    assert msg.type is aiohttp.WSMsgType.CLOSING
+
+    assert await close_task1 is True
+    assert await close_task2 is False
+    assert ws.close_code == WSCloseCode.INTERNAL_ERROR
 
 
 async def test_close_from_server(aiohttp_client: AiohttpClient) -> None:
