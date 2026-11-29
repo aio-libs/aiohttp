@@ -1,7 +1,7 @@
 [build-system]
 requires = [
     "pkgconfig",
-    "multidict >= 7.0.0",
+    "multidict >= 7.2.1",
     # setuptools >= 77.0 required for PEP 639 SPDX license metadata
     # (it also covers the >= 67.0 floor needed for Python 3.12+ support).
     "setuptools >= 77.0"

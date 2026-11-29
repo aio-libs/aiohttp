@@ -2,7 +2,6 @@ import os
 import pathlib
 import sys
 
-import multidict
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
 
@@ -57,33 +56,38 @@ cython_trace_macros = [("CYTHON_TRACE", 1)] if CYTHON_TRACING else []
 if cython_trace_macros:
     llhttp_kwargs.setdefault("define_macros", []).extend(cython_trace_macros)
 
-extensions = [
-    Extension(
-        "aiohttp._websocket.mask",
-        ["aiohttp/_websocket/mask.c"],
-        define_macros=cython_trace_macros,
-    ),
-    Extension(
-        "aiohttp._http_parser",
-        [
-            "aiohttp/_http_parser.c",
-            "aiohttp/_find_header.c",
-            *llhttp_sources,
-        ],
-        **llhttp_kwargs,
-    ),
-    Extension(
-        "aiohttp._http_writer",
-        ["aiohttp/_http_writer.c"],
-        include_dirs=[multidict.get_include()],
-        define_macros=cython_trace_macros,
-    ),
-    Extension(
-        "aiohttp._websocket.reader_c",
-        ["aiohttp/_websocket/reader_c.c"],
-        define_macros=cython_trace_macros,
-    ),
-]
+if not NO_EXTENSIONS:
+    import multidict
+
+    extensions = [
+        Extension(
+            "aiohttp._websocket.mask",
+            ["aiohttp/_websocket/mask.c"],
+            define_macros=cython_trace_macros,
+        ),
+        Extension(
+            "aiohttp._http_parser",
+            [
+                "aiohttp/_http_parser.c",
+                "aiohttp/_find_header.c",
+                *llhttp_sources,
+            ],
+            **llhttp_kwargs,
+        ),
+        Extension(
+            "aiohttp._http_writer",
+            ["aiohttp/_http_writer.c"],
+            include_dirs=[multidict.get_include()],
+            define_macros=cython_trace_macros,
+        ),
+        Extension(
+            "aiohttp._websocket.reader_c",
+            ["aiohttp/_websocket/reader_c.c"],
+            define_macros=cython_trace_macros,
+        ),
+    ]
+else:
+    extensions = []
 
 
 class ParallelBuildExt(build_ext):
