@@ -720,8 +720,7 @@ class Response(StreamResponse):
                 try:
                     await self._body.write(self._payload_writer)
                 except BaseException:
-                    # A payload that is not consumed is replayed from the
-                    # beginning when it is written again.
+                    # A payload that is not consumed can be replayed.
                     self._body_restarts = not self._body.consumed
                     raise
                 finally:
