@@ -988,6 +988,74 @@ async def test_write_headers_does_not_write_immediately(
     assert transport.write.called
 
 
+@pytest.mark.parametrize("chunked", (True, False), ids=("chunked", "length"))
+async def test_write_headers_before_previous_body_finished(
+    chunked: bool, buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    if chunked:
+        msg.enable_chunking()
+    else:
+        msg.length = 10
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict())
+    await msg.write(b"data")
+    sent = bytes(buf)
+
+    with pytest.raises(
+        ClientConnectionResetError, match="previous message is finished"
+    ):
+        await msg.write_headers("HTTP/1.1 404 Not Found", CIMultiDict())
+
+    transport.close.assert_called_once_with()  # type: ignore[attr-defined]
+    assert buf == sent
+
+
+async def test_write_headers_before_previous_body_finished_connection_lost(
+    protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_chunking()
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict())
+    await msg.write(b"data")
+
+    protocol.transport = None
+    with pytest.raises(
+        ClientConnectionResetError, match="previous message is finished"
+    ):
+        await msg.write_headers("HTTP/1.1 404 Not Found", CIMultiDict())
+    assert not transport.close.called  # type: ignore[attr-defined]
+
+
+async def test_write_headers_after_message_without_body(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    await msg.write_headers("HTTP/1.1 103 Early Hints", CIMultiDict({"Link": "</a>"}))
+    msg.send_headers()
+
+    msg.length = 4
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict({"Content-Length": "4"}))
+    await msg.write_eof(b"data")
+
+    assert buf == (
+        b"HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n"
+        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata"
+    )
+    assert not transport.close.called  # type: ignore[attr-defined]
+
+
+async def test_write_headers_after_finished_message(
+    protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_chunking()
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict())
+    await msg.write_eof(b"data")
+
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict())
+    assert not transport.close.called  # type: ignore[attr-defined]
+
+
 async def test_write_headers_with_compression_coalescing(
     buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
 ) -> None:
