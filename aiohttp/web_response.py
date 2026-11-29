@@ -547,6 +547,7 @@ class Response(StreamResponse):
 
     _compressed_body: bytes | None = None
     _send_headers_immediately = False
+    _body_started = False
     _body_written = False
 
     def __init__(
@@ -705,7 +706,22 @@ class Response(StreamResponse):
         if body is None or self._must_be_empty_body:
             await super().write_eof()
         elif isinstance(self._body, Payload):
+            if self._body_started and self._payload_writer.length == 0:
+                # The interrupted write had reached the content length.
+                self._body_written = True
             if not self._body_written:
+                if self._body_started and not isinstance(
+                    self._body, payload.AsyncIterablePayload
+                ):
+                    # Only an async iterable carries on from where it was
+                    # interrupted, other payloads start again.
+                    transport = self._req.transport
+                    if transport is not None:
+                        transport.close()
+                    raise ConnectionResetError(
+                        "Cannot write after a payload write was interrupted"
+                    )
+                self._body_started = True
                 try:
                     await self._body.write(self._payload_writer)
                 finally:
