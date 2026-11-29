@@ -2553,8 +2553,9 @@ Utilities
    :param bool quote_cookie: (optional) Whether to quote cookie values set from
                              strings according to :rfc:`2109`.  Some backend
                              systems (not compatible with RFC mentioned above)
-                             does not support quoted cookies.  Cookies received
-                             from a server are sent back exactly as received.
+                             does not support quoted cookies.  With the default
+                             ``True``, cookies received from a server are sent
+                             back exactly as received.
 
       .. versionadded:: 3.7
 

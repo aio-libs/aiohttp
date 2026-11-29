@@ -1,1 +1,1 @@
-Changed the client cookie jar to send cookies back exactly as the server sent them, instead of quoting values containing characters such as ``=``, ``/`` or spaces, which some servers rejected -- by :user:`tugayabdulla`.
+Changed the client cookie jar to send cookies back exactly as the server sent them with the default ``quote_cookie=True``, instead of quoting values containing characters such as ``=``, ``/`` or spaces, which some servers rejected -- by :user:`tugayabdulla`.
