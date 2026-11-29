@@ -1423,7 +1423,7 @@ async def test_write_eof_repeated_after_payload_reached_length() -> None:
     writer.write_eof.assert_called_once_with(b"")
 
 
-async def test_write_eof_repeated_resumes_async_iterable() -> None:
+async def test_write_eof_repeated_continues_consumed_payload() -> None:
     writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
     writer.write.side_effect = (asyncio.CancelledError, None)
     req = make_request("GET", "/", writer=writer)
