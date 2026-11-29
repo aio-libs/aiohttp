@@ -988,16 +988,29 @@ async def test_write_headers_does_not_write_immediately(
     assert transport.write.called
 
 
-@pytest.mark.parametrize("chunked", (True, False), ids=("chunked", "length"))
-async def test_write_headers_before_previous_body_finished(
-    chunked: bool, buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+@pytest.mark.parametrize(
+    ("status_line", "chunked", "length"),
+    (
+        ("HTTP/1.1 200 OK", True, None),
+        ("HTTP/1.1 200 OK", False, 10),
+        ("HTTP/1.0 200 OK", False, None),
+        ("HTTP/1.1 101 Switching Protocols", False, None),
+    ),
+    ids=("chunked", "length", "close-delimited", "upgrade"),
+)
+async def test_write_headers_before_previous_message_finished(
+    status_line: str,
+    chunked: bool,
+    length: int | None,
+    buf: bytearray,
+    protocol: BaseProtocol,
+    transport: asyncio.Transport,
 ) -> None:
     msg = http.StreamWriter(protocol, asyncio.get_running_loop())
     if chunked:
         msg.enable_chunking()
-    else:
-        msg.length = 10
-    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict())
+    msg.length = length
+    await msg.write_headers(status_line, CIMultiDict())
     await msg.write(b"data")
     sent = bytes(buf)
 
@@ -1010,7 +1023,7 @@ async def test_write_headers_before_previous_body_finished(
     assert buf == sent
 
 
-async def test_write_headers_before_previous_body_finished_connection_lost(
+async def test_write_headers_before_previous_message_finished_connection_lost(
     protocol: BaseProtocol, transport: asyncio.Transport
 ) -> None:
     msg = http.StreamWriter(protocol, asyncio.get_running_loop())
@@ -1026,7 +1039,7 @@ async def test_write_headers_before_previous_body_finished_connection_lost(
     assert not transport.close.called  # type: ignore[attr-defined]
 
 
-async def test_write_headers_after_message_without_body(
+async def test_write_headers_after_interim_response(
     buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
 ) -> None:
     msg = http.StreamWriter(protocol, asyncio.get_running_loop())
@@ -1053,6 +1066,18 @@ async def test_write_headers_after_finished_message(
     await msg.write_eof(b"data")
 
     await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict())
+    assert not transport.close.called  # type: ignore[attr-defined]
+
+
+async def test_write_headers_replaces_buffered_headers(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict({"X-First": "1"}))
+    await msg.write_headers("HTTP/1.1 404 Not Found", CIMultiDict({"X-Second": "2"}))
+    await msg.write_eof()
+
+    assert buf == b"HTTP/1.1 404 Not Found\r\nX-Second: 2\r\n\r\n"
     assert not transport.close.called  # type: ignore[attr-defined]
 
 
