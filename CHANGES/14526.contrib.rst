@@ -1,5 +1,0 @@
-Switched coverage measurement back to the default core of coverage.py, which
-is ``sysmon`` on Python 3.14+, and stopped recording per-test coverage contexts,
-which that core does not support. ``test_access_mock_special_resource`` no
-longer patches ``os.stat`` globally, as that made it fail or hang under
-``sysmon`` (:issue:`coveragepy/coveragepy#2099`) -- by :user:`Dreamsorcerer`.
