@@ -1,0 +1,3 @@
+Fixed a response being written into the unfinished body of another one when
+a handler started a response and then returned or raised a different one
+-- by :user:`Dreamsorcerer`.
