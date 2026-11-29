@@ -616,9 +616,6 @@ async def test_access_mock_special_resource(
             s = os.stat_result([mock_mode] + list(s)[1:])
         return s
 
-    # Patch only the method FileResponse calls. Patching os.stat as well routes
-    # every stat in the process through mock_stat, including coverage.py's when
-    # it reads a source file mid-request, which blockbuster then rejects.
     monkeypatch.setattr("pathlib.Path.stat", mock_stat)
 
     app = web.Application()
