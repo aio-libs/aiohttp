@@ -46,6 +46,9 @@ _T_OnChunkSent = (
 )
 _T_OnHeadersSent = Callable[["CIMultiDict[str]"], Awaitable[None]] | None
 
+# A 1xx response, other than 101, is followed by another response.
+_INTERIM_RESPONSE_RE = re.compile(r"HTTP/\S+ 1(?!01)")
+
 
 class StreamWriter(AbstractStreamWriter):
 
@@ -54,7 +57,7 @@ class StreamWriter(AbstractStreamWriter):
     _eof: bool = False
     _compress: ZLibCompressor | None = None
     _compress_cancelled: bool = False
-    _has_body: bool = False
+    _status_line: str = ""
 
     def __init__(
         self,
@@ -243,16 +246,18 @@ class StreamWriter(AbstractStreamWriter):
         self, status_line: str, headers: "CIMultiDict[str]"
     ) -> None:
         """Write headers to the stream."""
-        if self._headers_written and self._has_body and not self._eof:
-            # The body of another message is unfinished, so this one would
-            # be read as part of it.
+        if (
+            self._headers_written
+            and not self._eof
+            and not _INTERIM_RESPONSE_RE.match(self._status_line)
+        ):
             transport = self._protocol.transport
             if transport is not None:
                 transport.close()
             raise ClientConnectionResetError(
                 "Cannot write headers before the previous message is finished"
             )
-        self._has_body = self.chunked or bool(self.length)
+        self._status_line = status_line
         if self._on_headers_sent is not None:
             await self._on_headers_sent(headers)
         # status + headers
