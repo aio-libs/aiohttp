@@ -370,8 +370,6 @@ class StreamResponse(
         if self._payload_writer is not None:
             return self._payload_writer
         self._must_be_empty_body = must_be_empty_body(request.method, self.status)
-        # Body bytes on these would be read as the start of the next response.
-        # 101 and CONNECT 2xx are left alone: what follows them is tunnel data.
         self._discard_body = (
             self._must_be_empty_body
             and self.status != 101
@@ -479,7 +477,6 @@ class StreamResponse(
         if self._payload_writer is None:
             raise RuntimeError("Cannot call write() before prepare()")
         if self._discard_body:
-            # Nothing is sent, but a lost connection still has to end the handler.
             assert self._req is not None
             if self._req.transport is None:
                 raise ClientConnectionResetError("Cannot write to closing transport")

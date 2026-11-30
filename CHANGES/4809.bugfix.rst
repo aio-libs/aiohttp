@@ -1,7 +1,3 @@
-Fixed :py:class:`~aiohttp.web.StreamResponse` sending body bytes in responses
-to ``HEAD`` requests and in ``1xx`` (other than ``101``), ``204`` and ``304``
-responses: data passed to :py:meth:`~aiohttp.web.StreamResponse.write` and the
-stream flushed by :py:meth:`~aiohttp.web.StreamResponse.enable_compression`
-(for example on a ``304`` from :py:class:`~aiohttp.web.FileResponse`) followed
-the headers with no framing and was read as the start of the next response on
-a keep-alive connection -- by :user:`insaf021`.
+Changed ``StreamResponse`` to discard any incorrect body passed by the user when
+the response code means that the response must be empty (e.g. 204)
+-- by :user:`insaf021`.
