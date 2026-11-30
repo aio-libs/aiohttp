@@ -31,6 +31,7 @@ from .helpers import (
     validate_etag_value,
 )
 from .http import SERVER_SOFTWARE, HttpVersion10, HttpVersion11
+from .multipart import MultipartWriter
 from .payload import Payload
 from .typedefs import JSONBytesEncoder, JSONEncoder, LooseHeaders
 
@@ -665,6 +666,7 @@ class Response(StreamResponse):
 
     _compressed_body: bytes | None = None
     _send_headers_immediately = False
+    _body_restarts = False
     _body_written = False
 
     def __init__(
@@ -825,9 +827,26 @@ class Response(StreamResponse):
         if body is None or self._must_be_empty_body:
             await super().write_eof()
         elif isinstance(self._body, Payload):
+            if self._body_restarts and self._payload_writer.length == 0:
+                # The interrupted write had reached the content length.
+                self._body_written = True
             if not self._body_written:
+                if self._body_restarts:
+                    transport = self._req.transport
+                    if transport is not None:
+                        transport.close()
+                    raise ConnectionResetError(
+                        "Cannot write after a payload write was interrupted"
+                    )
                 try:
                     await self._body.write(self._payload_writer)
+                except BaseException:
+                    # A payload that is not consumed can be replayed.
+                    # A multipart writer always repeats its boundaries.
+                    self._body_restarts = not self._body.consumed or isinstance(
+                        self._body, MultipartWriter
+                    )
+                    raise
                 finally:
                     await self._body.close()
                 self._body_written = True

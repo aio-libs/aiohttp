@@ -1544,6 +1544,91 @@ async def test_write_eof_repeated_after_payload_written() -> None:
     assert writer.write_eof.call_count == 2
 
 
+@pytest.mark.parametrize("connection_lost", (False, True))
+async def test_write_eof_repeated_after_payload_interrupted(
+    connection_lost: bool,
+) -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = asyncio.CancelledError
+    req = make_request("GET", "/", writer=writer)
+    transport = req.transport
+    assert transport is not None
+    resp = web.Response(body=BytesPayload(b"data"))
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    if connection_lost:
+        req.protocol.transport = None
+    with pytest.raises(ConnectionResetError, match="payload write was interrupted"):
+        await resp.write_eof()
+
+    writer.write.assert_called_once_with(b"data")
+    assert transport.close.called is not connection_lost  # type: ignore[attr-defined]
+    assert not writer.write_eof.called
+
+
+async def test_write_eof_repeated_after_multipart_interrupted() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = (None, None, asyncio.CancelledError)
+    req = make_request("GET", "/", writer=writer)
+    transport = req.transport
+    assert transport is not None
+
+    async def gen() -> AsyncIterator[bytes]:
+        yield b"data"
+
+    body = MultipartWriter()
+    body.append(gen())
+    resp = web.Response(body=body)
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    with pytest.raises(ConnectionResetError, match="payload write was interrupted"):
+        await resp.write_eof()
+
+    assert writer.write.call_count == 3
+    transport.close.assert_called_once_with()  # type: ignore[attr-defined]
+    assert not writer.write_eof.called
+
+
+async def test_write_eof_repeated_after_payload_reached_length() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = asyncio.CancelledError
+    req = make_request("GET", "/", writer=writer)
+    resp = web.Response(body=BytesPayload(b"data"))
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    writer.length = 0
+    await resp.write_eof()
+
+    writer.write.assert_called_once_with(b"data")
+    writer.write_eof.assert_called_once_with(b"")
+
+
+async def test_write_eof_repeated_continues_consumed_payload() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = (asyncio.CancelledError, None)
+    req = make_request("GET", "/", writer=writer)
+
+    async def gen() -> AsyncIterator[bytes]:
+        yield b"a"
+        yield b"b"
+
+    resp = web.Response(body=gen())
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    await resp.write_eof()
+
+    assert writer.write.call_args_list == [mock.call(b"a"), mock.call(b"b")]
+    writer.write_eof.assert_called_once_with(b"")
+
+
 def test_set_text_with_content_type() -> None:
     resp = Response()
     resp.content_type = "text/html"
