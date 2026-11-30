@@ -31,6 +31,7 @@ from .helpers import (
     validate_etag_value,
 )
 from .http import SERVER_SOFTWARE, HttpVersion10, HttpVersion11
+from .multipart import MultipartWriter
 from .payload import Payload
 from .typedefs import JSONBytesEncoder, JSONEncoder, LooseHeaders
 
@@ -721,7 +722,10 @@ class Response(StreamResponse):
                     await self._body.write(self._payload_writer)
                 except BaseException:
                     # A payload that is not consumed can be replayed.
-                    self._body_restarts = not self._body.consumed
+                    # A multipart writer always repeats its boundaries.
+                    self._body_restarts = not self._body.consumed or isinstance(
+                        self._body, MultipartWriter
+                    )
                     raise
                 finally:
                     await self._body.close()
