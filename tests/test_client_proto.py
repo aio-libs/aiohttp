@@ -289,21 +289,26 @@ async def test_resume_that_finishes_the_response_leaves_no_timeout() -> None:
     parser finishes the message and EOF drops the timer, after which the
     connection is released to the pool. A timer re-armed at that point
     fires while the connection idles and fails the next request using it.
+
+    The body is chunked because the pure-Python parser pauses on buffered
+    chunk count, while a Content-Length body only pauses the C parser.
     """
     loop = asyncio.get_running_loop()
     proto = ResponseHandler(loop=loop)
     transport = mock.Mock()
     transport.is_closing.return_value = False
     proto.connection_made(transport)
-    proto.set_response_params(read_timeout=30)
+    proto.set_response_params(read_timeout=30, read_bufsize=8192)
     proto.start_timeout()
-    body = b"x" * (1 << 20)
+    chunk = b"x" * 4096
     proto.data_received(
-        b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + b"".join(b"1000\r\n" + chunk + b"\r\n" for _ in range(64))
+        + b"0\r\n\r\n"
     )
 
     _, payload = await proto.read()
-    assert await payload.read() == body
+    assert await payload.read() == chunk * 64
 
     assert payload.is_eof()
     assert not proto.should_close
