@@ -1407,6 +1407,31 @@ async def test_write_eof_repeated_after_payload_interrupted(
     assert not writer.write_eof.called
 
 
+async def test_write_eof_repeated_after_multipart_interrupted() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = (None, None, asyncio.CancelledError)
+    req = make_request("GET", "/", writer=writer)
+    transport = req.transport
+    assert transport is not None
+
+    async def gen() -> AsyncIterator[bytes]:
+        yield b"data"
+
+    body = MultipartWriter()
+    body.append(gen())
+    resp = web.Response(body=body)
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    with pytest.raises(ConnectionResetError, match="payload write was interrupted"):
+        await resp.write_eof()
+
+    assert writer.write.call_count == 3
+    transport.close.assert_called_once_with()  # type: ignore[attr-defined]
+    assert not writer.write_eof.called
+
+
 async def test_write_eof_repeated_after_payload_reached_length() -> None:
     writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
     writer.write.side_effect = asyncio.CancelledError
