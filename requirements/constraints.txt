@@ -28,7 +28,7 @@ atheris==3.0.0
     # via -r requirements/lint.in
 attrs==26.1.0
     # via -r requirements/runtime-deps.in
-babel==2.18.0
+babel==2.19.0
     # via sphinx
 backports-zstd==1.8.0 ; implementation_name == "cpython" and python_version < "3.14"
     # via
