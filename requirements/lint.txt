@@ -38,7 +38,7 @@ filelock==4.2.11
     # via
     #   python-discovery
     #   virtualenv
-forbiddenfruit==0.1.4
+forbiddenfruit==0.1.5
     # via blockbuster
 freezegun==1.5.5
     # via -r requirements/lint.in
