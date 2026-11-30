@@ -1,0 +1,3 @@
+Fixed ``web.FileResponse`` failing with an ``AssertionError`` or sending the
+file a second time when a handler awaited ``prepare()`` and then returned the
+response -- by :user:`Dreamsorcerer`.
