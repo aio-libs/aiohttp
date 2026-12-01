@@ -64,7 +64,7 @@ packaging==26.4
     #   virtualenv
 pathspec==1.1.1
     # via mypy
-platformdirs==4.14.8
+platformdirs==4.14.9
     # via virtualenv
 pluggy==1.7.0
     # via pytest
