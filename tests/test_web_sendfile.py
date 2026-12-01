@@ -223,10 +223,7 @@ async def test_prepare_twice(tmp_path: Path) -> None:
     sendfile_fallback.assert_called_once()
 
 
-@pytest.mark.parametrize("interrupted", ("_make_response", "_write_headers"))
-async def test_prepare_after_interrupted_before_start(
-    tmp_path: Path, interrupted: str
-) -> None:
+async def test_prepare_after_interrupted_before_start(tmp_path: Path) -> None:
     filepath = tmp_path / "logo.png"
     filepath.write_bytes(b"data")
     writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
@@ -234,9 +231,9 @@ async def test_prepare_after_interrupted_before_start(
     file_sender = FileResponse(filepath)
 
     with mock.patch.object(
-        file_sender, interrupted, autospec=True, spec_set=True
-    ) as interrupted_call:
-        interrupted_call.side_effect = RuntimeError
+        file_sender, "_make_response", autospec=True, spec_set=True
+    ) as make_response:
+        make_response.side_effect = RuntimeError
         with pytest.raises(RuntimeError):
             await file_sender.prepare(request)
 
@@ -253,22 +250,28 @@ async def test_prepare_after_interrupted_before_start(
 
 
 @pytest.mark.parametrize("connection_lost", (False, True))
-async def test_prepare_after_interrupted(tmp_path: Path, connection_lost: bool) -> None:
+@pytest.mark.parametrize(
+    ("method", "interrupted"),
+    (("GET", "_sendfile_fallback"), ("HEAD", "_write_headers")),
+)
+async def test_prepare_after_interrupted(
+    tmp_path: Path, method: str, interrupted: str, connection_lost: bool
+) -> None:
     filepath = tmp_path / "logo.png"
     filepath.write_bytes(b"data")
     writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
-    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    request = make_mocked_request(method, "http://python.org/logo.png", writer=writer)
     transport = request.transport
     assert transport is not None
     file_sender = FileResponse(filepath)
 
     with (
         mock.patch.object(
-            file_sender, "_sendfile_fallback", autospec=True, spec_set=True
-        ) as sendfile_fallback,
+            file_sender, interrupted, autospec=True, spec_set=True
+        ) as interrupted_call,
         mock.patch("aiohttp.web_fileresponse.NOSENDFILE", True),
     ):
-        sendfile_fallback.side_effect = TimeoutError
+        interrupted_call.side_effect = TimeoutError
         with pytest.raises(TimeoutError):
             await file_sender.prepare(request)
         if connection_lost:
@@ -276,7 +279,7 @@ async def test_prepare_after_interrupted(tmp_path: Path, connection_lost: bool) 
         with pytest.raises(ConnectionResetError, match="was interrupted"):
             await file_sender.prepare(request)
 
-    sendfile_fallback.assert_called_once()
+    interrupted_call.assert_called_once()
     assert transport.close.called is not connection_lost  # type: ignore[attr-defined]
 
 
