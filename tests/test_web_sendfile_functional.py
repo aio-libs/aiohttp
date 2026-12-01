@@ -13,7 +13,7 @@ import pytest
 import aiohttp
 from aiohttp import web
 from aiohttp.compression_utils import ZLibBackend
-from aiohttp.pytest_plugin import AiohttpClient
+from aiohttp.pytest_plugin import AiohttpClient, AiohttpServer
 from aiohttp.typedefs import PathLike
 from aiohttp.web_fileresponse import NOSENDFILE
 
