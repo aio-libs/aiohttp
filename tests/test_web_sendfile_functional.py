@@ -136,6 +136,50 @@ async def test_static_file_ok(
     await client.close()
 
 
+async def test_static_file_returned_after_failed_prepare(
+    aiohttp_client: AiohttpClient, sender: _Sender
+) -> None:
+    """Test a handler that returns a file response whose prepare() failed.
+
+    The failed attempt sent nothing, so the file must still be served, once,
+    on a connection that is then reused.
+    """
+    filepath = pathlib.Path(__file__).parent / "data.unknown_mime_type"
+    transports: list[asyncio.Transport | None] = []
+    failures = [RuntimeError("signal failed")]
+
+    async def on_prepare(request: web.Request, response: web.StreamResponse) -> None:
+        if failures:
+            raise failures.pop()
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        transports.append(request.transport)
+        resp = sender(filepath)
+        with pytest.raises(RuntimeError, match="signal failed"):
+            await resp.prepare(request)
+        return resp
+
+    async def ping(request: web.Request) -> web.Response:
+        transports.append(request.transport)
+        return web.Response()
+
+    app = web.Application()
+    app.on_response_prepare.append(on_prepare)
+    app.router.add_get("/", handler)
+    app.router.add_get("/ping", ping)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        txt = await resp.text()
+        assert txt.rstrip() == "file content"
+    async with client.get("/ping") as resp:
+        assert resp.status == 200
+
+    failed, reused = transports
+    assert failed is reused
+
+
 async def test_zero_bytes_file_ok(
     aiohttp_client: AiohttpClient, sender: _Sender
 ) -> None:
@@ -1271,6 +1315,48 @@ async def test_static_file_compression(
     resp.release()
 
     await client.close()
+
+
+@pytest.mark.parametrize("not_modified", (False, True))
+async def test_static_file_compression_no_body_for_head_or_304(
+    aiohttp_server: AiohttpServer, sender: _Sender, not_modified: bool
+) -> None:
+    filepath = pathlib.Path(__file__).parent / "data.unknown_mime_type"
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        ret = sender(filepath)
+        ret.enable_compression()
+        return ret
+
+    async def other(request: web.Request) -> web.Response:
+        return web.Response(text="OTHER")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    app.router.add_get("/other", other)
+    server = await aiohttp_server(app)
+
+    first = b"GET / HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: *\r\n"
+    if not not_modified:
+        first = b"HEAD / HTTP/1.1\r\nHost: localhost\r\n"
+    reader, writer = await asyncio.open_connection(server.host, server.port)
+    try:
+        writer.write(
+            first
+            + b"Accept-Encoding: deflate\r\n\r\n"
+            + b"GET /other HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        await writer.drain()
+        data = await reader.read()
+    finally:
+        writer.close()
+        with contextlib.suppress(ConnectionResetError, BrokenPipeError):
+            await writer.wait_closed()
+
+    head, _, rest = data.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 304 " if not_modified else b"HTTP/1.1 200 ")
+    assert rest.startswith(b"HTTP/1.1 200 OK\r\n")
+    assert rest.endswith(b"\r\n\r\nOTHER")
 
 
 @pytest.mark.skip_blockbuster

@@ -4,6 +4,8 @@ from pathlib import Path
 from stat import S_IFREG, S_IRUSR, S_IWUSR
 from unittest import mock
 
+import pytest
+
 from aiohttp import hdrs
 from aiohttp.http_writer import StreamWriter
 from aiohttp.test_utils import make_mocked_request
@@ -197,3 +199,105 @@ async def test_sendfile_fallback_respects_count_boundary() -> None:
 
     assert bytes(written) == b"A" * 100
     assert len(written) == 100
+
+
+async def test_prepare_twice(tmp_path: Path) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    file_sender = FileResponse(filepath)
+
+    with (
+        mock.patch.object(
+            file_sender, "_sendfile_fallback", autospec=True, spec_set=True
+        ) as sendfile_fallback,
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", True),
+    ):
+        sendfile_fallback.return_value = writer
+        await file_sender.prepare(request)
+        assert await file_sender.prepare(request) is writer
+        await file_sender.write_eof()
+        assert await file_sender.prepare(request) is None
+
+    sendfile_fallback.assert_called_once()
+
+
+@pytest.mark.parametrize("interrupted", ("_make_response", "_write_headers"))
+async def test_prepare_after_interrupted_before_start(
+    tmp_path: Path, interrupted: str
+) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    file_sender = FileResponse(filepath)
+
+    with mock.patch.object(
+        file_sender, interrupted, autospec=True, spec_set=True
+    ) as interrupted_call:
+        interrupted_call.side_effect = RuntimeError
+        with pytest.raises(RuntimeError):
+            await file_sender.prepare(request)
+
+    with (
+        mock.patch.object(
+            file_sender, "_sendfile_fallback", autospec=True, spec_set=True
+        ) as sendfile_fallback,
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", True),
+    ):
+        sendfile_fallback.return_value = writer
+        assert await file_sender.prepare(request) is writer
+
+    sendfile_fallback.assert_called_once()
+
+
+@pytest.mark.parametrize("connection_lost", (False, True))
+async def test_prepare_after_interrupted(tmp_path: Path, connection_lost: bool) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    transport = request.transport
+    assert transport is not None
+    file_sender = FileResponse(filepath)
+
+    with (
+        mock.patch.object(
+            file_sender, "_sendfile_fallback", autospec=True, spec_set=True
+        ) as sendfile_fallback,
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", True),
+    ):
+        sendfile_fallback.side_effect = TimeoutError
+        with pytest.raises(TimeoutError):
+            await file_sender.prepare(request)
+        if connection_lost:
+            request.protocol.transport = None
+        with pytest.raises(ConnectionResetError, match="was interrupted"):
+            await file_sender.prepare(request)
+
+    sendfile_fallback.assert_called_once()
+    assert transport.close.called is not connection_lost  # type: ignore[attr-defined]
+
+
+async def test_interrupted_sendfile_aborts_transport(tmp_path: Path) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    transport = request.transport
+    assert transport is not None
+    file_sender = FileResponse(filepath)
+
+    with (
+        mock.patch.object(
+            request._loop, "sendfile", autospec=True, spec_set=True
+        ) as sendfile,
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", False),
+    ):
+        sendfile.side_effect = BaseException
+        with pytest.raises(BaseException):
+            await file_sender.prepare(request)
+
+    sendfile.assert_called_once()
+    transport.abort.assert_called_once_with()  # type: ignore[attr-defined]
