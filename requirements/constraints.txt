@@ -32,9 +32,9 @@ atheris==3.0.0
     # via -r requirements/lint.in
 attrs==26.1.0
     # via aiohttp
-babel==2.18.0
+babel==2.19.0
     # via sphinx
-backports-zstd==1.8.0 ; implementation_name == "cpython" and python_version < "3.14"
+backports-zstd==1.8.1 ; implementation_name == "cpython" and python_version < "3.14"
     # via
     #   -r requirements/lint.in
     #   -r requirements/runtime-deps.in
@@ -66,7 +66,7 @@ coverage==7.17.5
     #   pytest-cov
 cryptography==50.0.2
     # via trustme
-cython==3.3.1
+cython==3.3.2
     # via -r requirements/cython.in
 distlib==0.4.4
     # via virtualenv
