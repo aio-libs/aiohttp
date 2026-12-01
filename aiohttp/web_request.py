@@ -564,9 +564,13 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
             )
         else:
             for match in LIST_QUOTED_ETAG_RE.finditer(etag_header):
-                is_weak, value, garbage = match.group(2, 3, 4)
-                # Any symbol captured by 4th group means
-                # that the following sequence is invalid.
+                is_weak, value, empty_list, garbage = match.group(2, 3, 4, 5)
+                # An empty list element is skipped; RFC 9110 section 5.6.1.2
+                # allows a recipient to ignore a reasonable number of them.
+                if empty_list:
+                    continue
+                # Any symbol captured by the last group means that the
+                # following sequence is invalid.
                 if garbage:
                     break
 

@@ -1613,6 +1613,21 @@ def test_weakref_creation() -> None:
             (ETag(is_weak=False, value="ascii"),),
         ),
         pytest.param(
+            '"x",, "abc"',
+            (
+                ETag(is_weak=False, value="x"),
+                ETag(is_weak=False, value="abc"),
+            ),
+        ),
+        pytest.param(
+            ', "abc"',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+        pytest.param(
+            ',,,"abc",,,',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+        pytest.param(
             "*",
             (ETag(is_weak=False, value="*"),),
         ),
