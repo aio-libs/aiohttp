@@ -136,6 +136,50 @@ async def test_static_file_ok(
     await client.close()
 
 
+async def test_static_file_returned_after_failed_prepare(
+    aiohttp_client: AiohttpClient, sender: _Sender
+) -> None:
+    """Test a handler that returns a file response whose prepare() failed.
+
+    The failed attempt sent nothing, so the file must still be served, once,
+    on a connection that is then reused.
+    """
+    filepath = pathlib.Path(__file__).parent / "data.unknown_mime_type"
+    transports: list[asyncio.Transport | None] = []
+    failures = [RuntimeError("signal failed")]
+
+    async def on_prepare(request: web.Request, response: web.StreamResponse) -> None:
+        if failures:
+            raise failures.pop()
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        transports.append(request.transport)
+        resp = sender(filepath)
+        with pytest.raises(RuntimeError, match="signal failed"):
+            await resp.prepare(request)
+        return resp
+
+    async def ping(request: web.Request) -> web.Response:
+        transports.append(request.transport)
+        return web.Response()
+
+    app = web.Application()
+    app.on_response_prepare.append(on_prepare)
+    app.router.add_get("/", handler)
+    app.router.add_get("/ping", ping)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        txt = await resp.text()
+        assert txt.rstrip() == "file content"
+    async with client.get("/ping") as resp:
+        assert resp.status == 200
+
+    failed, reused = transports
+    assert failed is reused
+
+
 async def test_zero_bytes_file_ok(
     aiohttp_client: AiohttpClient, sender: _Sender
 ) -> None:
