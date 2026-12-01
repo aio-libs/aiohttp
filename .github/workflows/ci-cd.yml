@@ -143,6 +143,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v7
       with:
+        fetch-depth: 0  # get all commits for sphinxcontrib-spelling ref #14323
         submodules: true
     - name: Setup Python
       uses: actions/setup-python@v7.1.0
@@ -299,7 +300,7 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.3.3
+      uses: astral-sh/setup-uv@v10.4.0
       with:
         python-version: ${{ matrix.pyver }}
         activate-environment: true
@@ -311,13 +312,7 @@ jobs:
         uv pip install -U pip wheel setuptools build twine -r requirements/${{ env.DEPENDENCY_GROUP }}.in -c requirements/${{ env.DEPENDENCY_GROUP }}.txt
     - name: Set PYTHON_GIL=0 for free-threading builds
       if: ${{ endsWith(matrix.pyver, 't') }}
-      # NOTE: Blocking `_cov_contexts` disables `--cov-context=test`. Its
-      # NOTE: per-test `switch_context()` can deadlock a worker when the GC
-      # NOTE: runs a measured `__del__` while coverage holds its data lock.
-      # Ref: https://github.com/coveragepy/coveragepy/issues/2348
-      run: |
-        echo "PYTHON_GIL=0" >> $GITHUB_ENV
-        echo "PYTEST_ADDOPTS=-p no:_cov_contexts" >> $GITHUB_ENV
+      run: echo "PYTHON_GIL=0" >> $GITHUB_ENV
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
@@ -377,7 +372,7 @@ jobs:
           - os: ubuntu-latest
             platform: android
             archs: x86_64
-          - os: macos-14
+          - os: macos-latest
             platform: ios
             archs: arm64_iphonesimulator
     steps:
@@ -391,7 +386,7 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.3.3
+      uses: astral-sh/setup-uv@v10.4.0
       with:
         python-version: ${{ matrix.pyver }}
         activate-environment: true
@@ -400,7 +395,7 @@ jobs:
       # The Gradle version used by CPython's Android testbed cannot run
       # on the JDK that newer runner images ship by default.
       if: ${{ matrix.config.platform == 'android' }}
-      uses: actions/setup-java@v6.1.0
+      uses: actions/setup-java@v6.3.0
       with:
         distribution: temurin
         java-version: 21
@@ -464,7 +459,7 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.3.3
+      uses: astral-sh/setup-uv@v10.4.0
       with:
         python-version: ${{ matrix.pyver }}
         activate-environment: true
@@ -568,7 +563,7 @@ jobs:
         done
         exit 1
     - name: Run benchmarks
-      uses: CodSpeedHQ/action@v5.6.1
+      uses: CodSpeedHQ/action@v5.8.0
       with:
         mode: instrumentation
         run: >-
@@ -846,7 +841,7 @@ jobs:
       # Confusingly, this action also supports updating releases, not
       # just creating them. This is what we want here, since we've manually
       # created the release above.
-      uses: softprops/action-gh-release@v3.0.3
+      uses: softprops/action-gh-release@v3.0.4
       with:
         # dist/ contains the built packages plus the Sigstore signatures
         # and certificates emitted alongside them by the signing step above.

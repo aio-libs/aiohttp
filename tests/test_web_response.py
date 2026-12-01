@@ -16,6 +16,7 @@ from multidict import CIMultiDict, CIMultiDictProxy, MultiDict
 
 from aiohttp import HttpVersion, HttpVersion10, HttpVersion11, hdrs, web
 from aiohttp.abc import AbstractStreamWriter
+from aiohttp.client_exceptions import ClientConnectionResetError
 from aiohttp.helpers import ETag, HeadersDictProxy
 from aiohttp.http_writer import StreamWriter, _serialize_headers
 from aiohttp.multipart import BodyPartReader, MultipartWriter
@@ -1368,6 +1369,106 @@ async def test_write_eof_closes_payload_on_cancel() -> None:
     assert not writer.write_eof.called
 
 
+async def test_write_eof_repeated_after_payload_written() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write_eof.side_effect = (asyncio.CancelledError, None)
+    req = make_request("GET", "/", writer=writer)
+    resp = web.Response(body=BytesPayload(b"data"))
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    await resp.write_eof()
+
+    writer.write.assert_called_once_with(b"data")
+    assert writer.write_eof.call_count == 2
+
+
+@pytest.mark.parametrize("connection_lost", (False, True))
+async def test_write_eof_repeated_after_payload_interrupted(
+    connection_lost: bool,
+) -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = asyncio.CancelledError
+    req = make_request("GET", "/", writer=writer)
+    transport = req.transport
+    assert transport is not None
+    resp = web.Response(body=BytesPayload(b"data"))
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    if connection_lost:
+        req.protocol.transport = None
+    with pytest.raises(ConnectionResetError, match="payload write was interrupted"):
+        await resp.write_eof()
+
+    writer.write.assert_called_once_with(b"data")
+    assert transport.close.called is not connection_lost  # type: ignore[attr-defined]
+    assert not writer.write_eof.called
+
+
+async def test_write_eof_repeated_after_multipart_interrupted() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = (None, None, asyncio.CancelledError)
+    req = make_request("GET", "/", writer=writer)
+    transport = req.transport
+    assert transport is not None
+
+    async def gen() -> AsyncIterator[bytes]:
+        yield b"data"
+
+    body = MultipartWriter()
+    body.append(gen())
+    resp = web.Response(body=body)
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    with pytest.raises(ConnectionResetError, match="payload write was interrupted"):
+        await resp.write_eof()
+
+    assert writer.write.call_count == 3
+    transport.close.assert_called_once_with()  # type: ignore[attr-defined]
+    assert not writer.write_eof.called
+
+
+async def test_write_eof_repeated_after_payload_reached_length() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = asyncio.CancelledError
+    req = make_request("GET", "/", writer=writer)
+    resp = web.Response(body=BytesPayload(b"data"))
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    writer.length = 0
+    await resp.write_eof()
+
+    writer.write.assert_called_once_with(b"data")
+    writer.write_eof.assert_called_once_with(b"")
+
+
+async def test_write_eof_repeated_continues_consumed_payload() -> None:
+    writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
+    writer.write.side_effect = (asyncio.CancelledError, None)
+    req = make_request("GET", "/", writer=writer)
+
+    async def gen() -> AsyncIterator[bytes]:
+        yield b"a"
+        yield b"b"
+
+    resp = web.Response(body=gen())
+
+    await resp.prepare(req)
+    with pytest.raises(asyncio.CancelledError):
+        await resp.write_eof()
+    await resp.write_eof()
+
+    assert writer.write.call_args_list == [mock.call(b"a"), mock.call(b"b")]
+    writer.write_eof.assert_called_once_with(b"")
+
+
 def test_set_text_with_content_type() -> None:
     resp = web.Response()
     resp.content_type = "text/html"
@@ -1646,6 +1747,49 @@ async def test_passing_cimultidict_to_web_response_not_mutated(
     await resp.prepare(req)
     assert resp.content_length == 6
     assert not headers
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "discarded"),
+    (
+        ("HEAD", 200, True),
+        ("GET", 103, True),
+        ("GET", 204, True),
+        ("GET", 304, True),
+        ("GET", 101, False),
+        ("CONNECT", 200, False),
+        ("CONNECT", 204, False),
+    ),
+)
+async def test_stream_response_write_discarded_for_empty_body(
+    method: str, status: int, discarded: bool
+) -> None:
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    req = make_request(method, "/", writer=writer)
+    resp = web.StreamResponse(status=status)
+    await resp.prepare(req)
+    await resp.write(b"data")
+    await resp.write_eof(b"tail")
+
+    if discarded:
+        writer.write.assert_not_called()
+        writer.write_eof.assert_awaited_once_with(b"")
+    else:
+        writer.write.assert_awaited_once_with(b"data")
+        writer.write_eof.assert_awaited_once_with(b"tail")
+
+
+async def test_stream_response_discarded_write_after_connection_lost() -> None:
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    req = make_request("HEAD", "/", writer=writer)
+    resp = web.StreamResponse()
+    await resp.prepare(req)
+    await resp.write(b"data")
+
+    req._protocol.transport = None
+    with pytest.raises(ClientConnectionResetError):
+        await resp.write(b"data")
+    writer.write.assert_not_called()
 
 
 async def test_stream_response_sends_headers_immediately() -> None:
