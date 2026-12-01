@@ -5,7 +5,7 @@ import gzip
 import pathlib
 import socket
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Protocol
 from unittest import mock
 
 import pytest
@@ -34,6 +34,12 @@ try:
     import aiofastnet
 except ImportError:
     aiofastnet = None  # type: ignore[assignment]
+
+
+class _Sender(Protocol):
+    def __call__(
+        self, path: PathLike, chunk_size: int = 256 * 1024
+    ) -> web.FileResponse: ...
 
 
 HELLO_AIOHTTP = b"Hello aiohttp! :-)\n"
