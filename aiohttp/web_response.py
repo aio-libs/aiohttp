@@ -481,6 +481,8 @@ class StreamResponse(
             assert self._req is not None
             if self._req.transport is None:
                 raise ClientConnectionResetError("Cannot write to closing transport")
+            # Yield to event loop as we may not yield across writes after discarding body.
+            await asyncio.sleep(0)
             return
 
         await self._payload_writer.write(data)
