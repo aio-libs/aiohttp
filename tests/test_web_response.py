@@ -1174,11 +1174,13 @@ async def test_prepare_calls_signal() -> None:
 async def test_prepare_failure_leaves_response_unprepared(
     buf: bytearray, writer: AbstractStreamWriter
 ) -> None:
-    app = mock.create_autospec(web.Application, spec_set=True)
+    app = mock.Mock()
     sig = mock.AsyncMock(side_effect=(RuntimeError("boom"), None))
     app.on_response_prepare = aiosignal.Signal(app)
     app.on_response_prepare.append(sig)
-    req = make_request("GET", "/", app=app, writer=writer)
+    req = make_request(
+        "GET", "/", app=app, writer=writer, on_response_prepare=app.on_response_prepare
+    )
     resp = web.StreamResponse()
 
     with pytest.raises(RuntimeError, match="boom"):
