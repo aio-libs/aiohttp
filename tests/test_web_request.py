@@ -2,7 +2,6 @@ import asyncio
 import datetime
 import logging
 import ssl
-import sys
 import time
 import weakref
 from collections.abc import Iterator, MutableMapping
@@ -249,6 +248,31 @@ def test_absolute_url_with_tls_transport() -> None:
     assert req.host == "example.com"
 
 
+def test_absolute_url_host_ignores_host_header() -> None:
+    # https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2-8
+    req = make_mocked_request(
+        "GET", "http://example.com/path", {"Host": "other.example"}
+    )
+    assert req.host == "example.com"
+    assert req.url.host == "example.com"
+
+
+def test_absolute_url_host_port() -> None:
+    # The host of an absolute-form target keeps a non-default port,
+    # matching the shape of a Host header.
+    req = make_mocked_request("GET", "http://example.com:8080/path")
+    assert req.host == "example.com:8080"
+    # ...while a default port is elided.
+    req = make_mocked_request("GET", "http://example.com:80/path")
+    assert req.host == "example.com"
+
+
+def test_absolute_url_host_ipv6() -> None:
+    # An IPv6 host stays bracketed, as it would appear in a Host header.
+    req = make_mocked_request("GET", "http://[::1]:8080/path")
+    assert req.host == "[::1]:8080"
+
+
 def test_absolute_form_raw_path() -> None:
     # An absolute-form target (RFC 9112 3.2.2) must not leak the scheme/host
     # into raw_path. The path, query and fragment are kept byte-for-byte, the
@@ -307,7 +331,9 @@ def test_connect_authority_form_url_untouched(secure: bool) -> None:
     assert str(req.url) == "//example.com:443"
     assert req.url.scheme == ""
     assert req.url.port == 443
-    assert req.host == "example.com"
+    # The schemeless target has no default port to elide, so the port is
+    # kept, matching the Host header a client sends alongside CONNECT.
+    assert req.host == "example.com:443"
     assert req.scheme == ("https" if secure else "http")
     assert req.secure is secure
 
@@ -520,11 +546,14 @@ def test_request_cookies_many_invalid(caplog: pytest.LogCaptureFixture) -> None:
     cookie = "; ".join(f"{bad}{i}=1" for i in range(3000))
     req = make_mocked_request("GET", "/", headers=CIMultiDict(COOKIE=cookie))
 
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.DEBUG, logger="aiohttp.internal"):
         cookies = req.cookies
 
-    assert len(caplog.record_tuples) == 1
-    _, level, msg = caplog.record_tuples[0]
+    # Filter by logger: on PyPy, GC can finalize objects leaked by other
+    # tests (e.g. an unclosed ClientSession) and log to asyncio meanwhile.
+    records = [r for r in caplog.record_tuples if r[0] == "aiohttp.internal"]
+    assert len(records) == 1
+    _, level, msg = records[0]
     assert level is logging.DEBUG
     assert "Cannot load cookie" in msg
     assert cookies == {}
@@ -691,34 +720,20 @@ def test_requestkey_repr_concrete() -> None:
 
 def test_requestkey_repr_nonconcrete() -> None:
     key = web.RequestKey("key", Iterator[int])
-    if sys.version_info < (3, 11):
-        assert repr(key) in (
-            # pytest-xdist:
-            "<RequestKey(__channelexec__.key, type=collections.abc.Iterator)>",
-            "<RequestKey(__main__.key, type=collections.abc.Iterator)>",
-        )
-    else:
-        assert repr(key) in (
-            # pytest-xdist:
-            "<RequestKey(__channelexec__.key, type=collections.abc.Iterator[int])>",
-            "<RequestKey(__main__.key, type=collections.abc.Iterator[int])>",
-        )
+    assert repr(key) in (
+        # pytest-xdist:
+        "<RequestKey(__channelexec__.key, type=collections.abc.Iterator[int])>",
+        "<RequestKey(__main__.key, type=collections.abc.Iterator[int])>",
+    )
 
 
 def test_requestkey_repr_annotated() -> None:
     key = web.RequestKey[Iterator[int]]("key")
-    if sys.version_info < (3, 11):
-        assert repr(key) in (
-            # pytest-xdist:
-            "<RequestKey(__channelexec__.key, type=collections.abc.Iterator)>",
-            "<RequestKey(__main__.key, type=collections.abc.Iterator)>",
-        )
-    else:
-        assert repr(key) in (
-            # pytest-xdist:
-            "<RequestKey(__channelexec__.key, type=collections.abc.Iterator[int])>",
-            "<RequestKey(__main__.key, type=collections.abc.Iterator[int])>",
-        )
+    assert repr(key) in (
+        # pytest-xdist:
+        "<RequestKey(__channelexec__.key, type=collections.abc.Iterator[int])>",
+        "<RequestKey(__main__.key, type=collections.abc.Iterator[int])>",
+    )
 
 
 def test___repr__() -> None:
@@ -1626,7 +1641,7 @@ def test_etag_headers(
         pytest.param("Tue, 08 Oct 2000 00:56:80 GMT", None),
         pytest.param(
             "Tue, 08 Oct 2000 00:56:40 GMT",
-            datetime.datetime(2000, 10, 8, 0, 56, 40, tzinfo=datetime.timezone.utc),
+            datetime.datetime(2000, 10, 8, 0, 56, 40, tzinfo=datetime.UTC),
         ),
     ),
 )

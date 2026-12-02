@@ -118,6 +118,10 @@ and :ref:`aiohttp-web-signals` handlers.
       Host name of the request, resolved in this order:
 
       - Overridden value by :meth:`~BaseRequest.clone` call.
+      - Host of the request-target, if the target is in absolute or
+        authority form; a non-default port is included. The *Host*
+        HTTP header is ignored for such targets, as required by
+        :rfc:`9112#section-3.2.2-8`.
       - *Host* HTTP header
       - local socket address the request arrived on
         (transport ``sockname``)
@@ -138,6 +142,13 @@ and :ref:`aiohttp-web-signals` handlers.
          calls :func:`socket.getfqdn`, which performed blocking
          reverse-DNS resolution on the event loop. The local socket
          address (transport ``sockname``) is used instead.
+
+      .. versionchanged:: 3.15
+
+         The host of an absolute-form or authority-form request-target
+         now keeps a non-default port, brackets an IPv6 address and
+         stays in its *punycode* form, matching the shape of a
+         *Host* header value.
 
       .. seealso:: :ref:`aiohttp-web-forwarded-support`
 
@@ -851,6 +862,13 @@ and :ref:`aiohttp-web-signals` handlers::
       as an :class:`int` or a :class:`float` object, and the
       value ``None`` to unset the header.
 
+      Naive :class:`datetime.datetime` objects are interpreted as UTC.
+
+      .. deprecated:: 3.15
+
+         Naive :class:`datetime.datetime` objects, pass a timezone-aware
+         one instead.
+
    .. attribute:: etag
 
       *ETag* header for outgoing response.
@@ -1141,6 +1159,27 @@ and :ref:`aiohttp-web-signals` handlers::
 
       May be ``None`` if server and client protocols are
       not overlapping.
+
+   .. attribute:: max_msg_size
+
+      Read-only property, the maximum size of a received message.
+
+      .. versionadded:: 3.15
+
+   .. method:: set_max_msg_size(max_msg_size)
+
+      Change the maximum size of a received message, for example to accept
+      only small messages until the peer has authenticated. Can be called
+      before or after :meth:`prepare`; a message that is still being
+      received is checked against the new limit too. To disable the size
+      limit use ``0``.
+
+      :param int max_msg_size: maximum size of a received message, from
+                               ``0`` up to ``2**32 - 1``.
+
+      :raises ValueError: if *max_msg_size* is out of range.
+
+      .. versionadded:: 3.15
 
    .. method:: get_extra_info(name, default=None)
 
@@ -1681,7 +1720,9 @@ Application and Router
       Register nested sub-application that serves
       the domain name or domain name mask.
 
-      In resolving process if request.headers['host']
+      In resolving process if the host of the request (the *Host*
+      HTTP header, or the host of an absolute-form request-target,
+      which overrides the header per :rfc:`9112#section-3.2.2-8`)
       matches the pattern *domain* then
       further resolving is passed to *subapp*.
 
@@ -1698,6 +1739,11 @@ Application and Router
       :param Application subapp: nested application.
 
       :returns: a :class:`~aiohttp.web.MatchedSubAppResource` instance.
+
+      .. versionchanged:: 3.15
+
+         The host of an absolute-form request-target now takes
+         precedence over the *Host* header when matching *domain*.
 
    .. method:: add_routes(routes_table)
 
@@ -3293,7 +3339,7 @@ Constants
 .. class:: ContentCoding
    :canonical: aiohttp.web_response.ContentCoding
 
-   An :class:`enum.Enum` class of available Content Codings.
+   An :class:`enum.StrEnum` class of available Content Codings.
 
    .. attribute:: deflate
 

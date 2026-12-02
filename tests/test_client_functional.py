@@ -1,8 +1,9 @@
 # HTTP client functional tests against aiohttp.web server
-from __future__ import annotations  # TODO(PY311): Remove
+from __future__ import annotations  # TODO(PY314): Remove
 
 import asyncio
 import datetime
+import gzip
 import http.cookies
 import io
 import json
@@ -33,7 +34,10 @@ except ImportError:
     brotli = None
 
 try:
-    from backports.zstd import ZstdCompressor
+    if sys.version_info >= (3, 14):
+        from compression.zstd import ZstdCompressor  # noqa: I900
+    else:
+        from backports.zstd import ZstdCompressor
 except ImportError:
     ZstdCompressor = None  # type: ignore[assignment,misc]  # pragma: no cover
 
@@ -57,6 +61,7 @@ from aiohttp.client_exceptions import (
     TooManyRedirects,
 )
 from aiohttp.client_reqrep import ClientRequest
+from aiohttp.cookiejar import _MAX_COOKIES_PER_REQUEST
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE
 from aiohttp.payload import (
     AsyncIterablePayload,
@@ -753,9 +758,6 @@ async def test_server_hostname_override_not_reused(
             await session.get(url, server_hostname="second.example")
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 11), reason="ssl_shutdown_timeout requires Python 3.11+"
-)
 async def test_ssl_client_shutdown_timeout(
     aiohttp_server: AiohttpServer,
     ssl_ctx: ssl.SSLContext,
@@ -1692,6 +1694,62 @@ async def test_HTTP_302_max_redirects(aiohttp_client: AiohttpClient) -> None:
     assert ctx.value.request_info.method == "GET"
 
 
+async def test_redirect_cookie_storage_is_bounded(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """Large Set-Cookie fields across redirects keep jar and cache state bounded."""
+    redirect_count = 10
+    fields_per_response = 20
+    ignored_attribute = "x" * 7400
+    received_cookie_headers: list[str] = []
+
+    async def handler(request: web.Request) -> web.Response:
+        received_cookie_headers.append(request.headers.get(hdrs.COOKIE, ""))
+        count = int(request.match_info["count"])
+        if count:
+            response = web.Response(
+                status=302, headers={hdrs.LOCATION: f"/redirect/{count - 1}"}
+            )
+        else:
+            response = web.Response()
+        for index in range(fields_per_response):
+            response.headers.add(
+                hdrs.SET_COOKIE,
+                f"cookie{count}_{index}=value; junk={ignored_attribute}",
+            )
+        return response
+
+    app = web.Application()
+    app.router.add_get(r"/redirect/{count:\d+}", handler)
+    jar = aiohttp.CookieJar(unsafe=True)
+    client = await aiohttp_client(app, cookie_jar=jar)
+
+    async with client.get(
+        f"/redirect/{redirect_count}", max_redirects=redirect_count + 1
+    ) as response:
+        assert response.status == 200
+        assert len(response.history) == redirect_count
+        assert len(response.cookies) == fields_per_response
+        assert len(response.headers.getall(hdrs.SET_COOKIE)) == fields_per_response
+
+    response_bytes = (
+        (redirect_count + 1)
+        * fields_per_response
+        * len(f"Set-Cookie: cookie10_15=value; junk={ignored_attribute}".encode())
+    )
+    assert response_bytes > 1024 * 1024
+    max_cookies = aiohttp.cookiejar._MAX_COOKIES_PER_DOMAIN
+    assert redirect_count * fields_per_response > max_cookies
+    assert aiohttp.cookiejar._COOKIE_QUOTA_PER_DOMAIN < len(jar) <= max_cookies
+    assert sum(map(len, jar._morsel_cache.values())) <= max_cookies
+    assert all(
+        aiohttp.cookiejar._COOKIE_HEADER_PREFIX_LENGTH + len(value.encode())
+        <= aiohttp.cookiejar._MAX_COOKIE_HEADER_LENGTH
+        for value in received_cookie_headers
+        if value
+    )
+
+
 async def test_HTTP_200_GET_WITH_PARAMS(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.Response:
         return web.Response(
@@ -2549,6 +2607,113 @@ async def test_bad_payload_compression(aiohttp_client: AiohttpClient) -> None:
             await resp.read()
 
 
+async def test_multiple_content_codings(aiohttp_client: AiohttpClient) -> None:
+    """Chained Content-Encoding codings are decoded in reverse order.
+
+    Regression test for https://github.com/aio-libs/aiohttp/issues/13364:
+    some misconfigured servers compress twice, e.g. Content-Encoding: gzip,gzip.
+    """
+    body = gzip.compress(gzip.compress(b'{"hello": "world"}'))
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body, content_type="application/json")
+        resp.headers["Content-Encoding"] = "gzip,gzip"
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        assert await resp.json() == {"hello": "world"}
+
+
+def _zstd_compress(data: bytes) -> bytes:
+    assert ZstdCompressor is not None
+    compressor = ZstdCompressor()
+    return compressor.compress(data) + compressor.flush()
+
+
+@pytest.mark.parametrize(
+    ("encoding", "compress"),
+    (
+        pytest.param(
+            "deflate,br",
+            lambda data: brotli.compress(zlib.compress(data)),
+            marks=pytest.mark.skipif(brotli is None, reason="brotli is not installed"),
+            id="deflate,br",
+        ),
+        pytest.param(
+            "zstd,gzip",
+            lambda data: gzip.compress(_zstd_compress(data)),
+            marks=pytest.mark.skipif(
+                ZstdCompressor is None, reason="zstd is not installed"
+            ),
+            id="zstd,gzip",
+        ),
+    ),
+)
+async def test_mixed_content_codings(
+    aiohttp_client: AiohttpClient,
+    encoding: str,
+    compress: Callable[[bytes], bytes],
+) -> None:
+    body = compress(b'{"hello": "world"}')
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body, content_type="application/json")
+        resp.headers["Content-Encoding"] = encoding
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        assert await resp.json() == {"hello": "world"}
+
+
+async def test_too_many_content_codings(aiohttp_client: AiohttpClient) -> None:
+    """More codings than the decoder accepts fail loudly, not with garbage."""
+    body = gzip.compress(gzip.compress(gzip.compress(b"text")))
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body)
+        resp.headers["Content-Encoding"] = "gzip,gzip,gzip"
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(aiohttp.ClientResponseError):
+        await client.get("/")
+
+
+async def test_truncated_compressed_response(aiohttp_client: AiohttpClient) -> None:
+    """A gzip body missing its 8-byte trailer must error, not decode silently.
+
+    The truncated stream inflates in full, so this previously returned the
+    complete plaintext with a 200 and no error.
+    """
+    body = gzip.compress(b"payload " * 4096)[:-8]
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body)
+        resp.headers["Content-Encoding"] = "gzip"
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(aiohttp.ClientPayloadError):
+        async with client.get("/") as resp:
+            await resp.read()
+
+
 async def test_payload_decompress_size_limit(aiohttp_client: AiohttpClient) -> None:
     """Test that decompression size limit triggers DecompressSizeError.
 
@@ -2869,6 +3034,76 @@ async def test_cookies_per_request(aiohttp_client: AiohttpClient) -> None:
         assert 200 == resp.status
 
 
+async def test_per_request_cookies_are_not_jar_limited(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    cookies = {f"cookie{i}": "value" for i in range(_MAX_COOKIES_PER_REQUEST + 1)}
+
+    async def handler(request: web.Request) -> web.Response:
+        assert request.cookies.keys() == cookies.keys()
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/", cookies=cookies) as response:
+        assert response.status == 200
+
+
+async def test_explicit_cookie_header_is_not_jar_limited(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    count = _MAX_COOKIES_PER_REQUEST + 1
+    cookie_header = "; ".join(f"cookie{i}=value" for i in range(count))
+
+    async def handler(request: web.Request) -> web.Response:
+        assert request.headers[hdrs.COOKIE] == cookie_header
+        assert len(request.cookies) == count
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/", headers={hdrs.COOKIE: cookie_header}) as response:
+        assert response.status == 200
+
+
+@pytest.mark.parametrize(
+    ("set_cookie", "name", "value"),
+    (("path=unquoted", "path", "unquoted"), ('secure="quoted"', "secure", "quoted")),
+)
+async def test_reserved_cookie_name_round_trip(
+    aiohttp_client: AiohttpClient,
+    set_cookie: str,
+    name: str,
+    value: str,
+) -> None:
+    """Reserved attribute words are valid cookie names in first position."""
+    received_cookies: dict[str, str] = {}
+
+    async def set_handler(request: web.Request) -> web.Response:
+        response = web.Response(status=302, headers={hdrs.LOCATION: "/receive"})
+        response.headers.add(hdrs.SET_COOKIE, set_cookie)
+        return response
+
+    async def receive_handler(request: web.Request) -> web.Response:
+        received_cookies.update(request.cookies)
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/set", set_handler)
+    app.router.add_get("/receive", receive_handler)
+    client = await aiohttp_client(app, cookie_jar=aiohttp.CookieJar(unsafe=True))
+
+    async with client.get("/set") as response:
+        assert response.status == 200
+        assert response.history[0].cookies[name].value == value
+
+    assert received_cookies == {name: value}
+
+
 async def test_cookies_redirect(aiohttp_client: AiohttpClient) -> None:
     async def redirect1(request: web.Request) -> web.Response:
         ret = web.Response(status=301, headers={"Location": "/redirect2"})
@@ -3112,12 +3347,10 @@ async def test_set_cookies_max_age_overflow(aiohttp_client: AiohttpClient) -> No
         )
         return ret
 
-    overflow = int(
-        datetime.datetime.max.replace(tzinfo=datetime.timezone.utc).timestamp()
-    )
+    overflow = int(datetime.datetime.max.replace(tzinfo=datetime.UTC).timestamp())
     empty = None
     try:
-        empty = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+        empty = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
             seconds=overflow
         )
     except OverflowError as ex:
@@ -3271,7 +3504,8 @@ INVALID_URL_WITH_ERROR_MESSAGE_YARL_NEW = (
 
 # yarl.URL.origin raises ValueError. A redirect to "http:/" resolves against
 # the current URL instead, see test_redirect_same_scheme_without_authority().
-INVALID_URL_WITH_ERROR_MESSAGE_YARL_ORIGIN = (("http:/", "http:///"),)
+# Older yarl versions write the URL as "http:///", which the pattern matches.
+INVALID_URL_WITH_ERROR_MESSAGE_YARL_ORIGIN = (("http:/", "http:/"),)
 
 NON_HTTP_URL_WITH_ERROR_MESSAGE = (
     ("call:+380123456789", r"call:\+380123456789"),
@@ -3978,7 +4212,6 @@ async def test_aiohttp_request_ctx_manager_close_sess_on_error(
 
     assert cm._session.closed
     # Allow event loop to process transport cleanup
-    # on Python < 3.11
     await asyncio.sleep(0)
 
 
@@ -5613,7 +5846,8 @@ async def test_invalid_redirect_origin_closes_payload(
         # Read the payload to simulate server processing
         await request.read()
         # Return a URL that will fail origin() check - using a URL without host
-        return web.Response(status=307, headers={hdrs.LOCATION: "http://"})
+        # in another scheme, so that it is not resolved against the current URL
+        return web.Response(status=307, headers={hdrs.LOCATION: "https:"})
 
     app = web.Application()
     app.router.add_post("/redirect", redirect_handler)
