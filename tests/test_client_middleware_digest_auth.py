@@ -219,12 +219,9 @@ async def test_encode_digest_with_md5(
             "/p?q=a&b=1+2",
         ),
         (
-            URL.build(
-                scheme="http",
-                host="example.com",
-                path="/p",
-                query={"x": "[]"},
-            ),
+            # Written encoded: yarl keeps literal brackets in a query as
+            # written in WHATWG mode, as the WHATWG URL Standard does.
+            URL("http://example.com/p?x=%5B%5D"),
             "/p?x=%5B%5D",
         ),
     ],
