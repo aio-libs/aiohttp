@@ -162,7 +162,7 @@ def make_headers(
 async def test_incomplete_frame(connection: tuple[Http2Connection, MagicMock]) -> None:
     conn, _ = connection
     # frame header len - 1
-    frame = b"\0"*(9 - 1)
+    frame = b"\0" * (9 - 1)
     conn.data_received(frame)
     assert conn._frame_buffer == frame
 
