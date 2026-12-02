@@ -487,6 +487,9 @@ class StreamResponse(MutableMapping[str | ResponseKey[Any], Any], HeadersMixin):
         writer = self._payload_writer = request._payload_writer
 
         try:
+            # An earlier response may have been prepared and then never sent,
+            # leaving the writer set up for it.
+            writer.reset()
             await self._prepare_headers()
             await request._prepare_hook(self)
             await self._write_headers()
