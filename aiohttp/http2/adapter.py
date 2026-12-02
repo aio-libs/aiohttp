@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Union
+from typing import Any, Union
 
 from multidict import CIMultiDict
 
@@ -13,9 +13,6 @@ from ..helpers import HeadersDictProxy
 from ..http_parser import RawResponseMessage
 from ..http_writer import HttpVersion
 from .errors import ProtocolError
-
-if TYPE_CHECKING:
-    from ..client_reqrep import ClientRequest
 
 
 def get_version(protocol: BaseProtocol) -> str:
@@ -33,6 +30,7 @@ def _get_version(transport: asyncio.BaseTransport) -> str:
         if alpn_protocol:
             return alpn_protocol
     return "http/1.1"
+
 
 def feed_headers(headers: Iterable[tuple[str, str]]) -> RawResponseMessage:
     header_list = list(headers)

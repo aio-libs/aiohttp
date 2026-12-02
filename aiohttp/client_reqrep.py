@@ -1651,8 +1651,8 @@ class ClientRequest(ClientRequestBase):
         ):
             # we can get this from the status line
             # but it's less convenient
-            writer.url = self.url # type: ignore[union-attr]
-            writer.method = self.method # type: ignore[union-attr]
+            writer.url = self.url  # type: ignore[union-attr]
+            writer.method = self.method  # type: ignore[union-attr]
         return writer
 
     def _should_write(self, protocol: BaseProtocol) -> bool:

@@ -102,7 +102,6 @@ __all__ = (
 
 
 if TYPE_CHECKING:
-    from .abc import AbstractStreamWriter
     from .client import ClientTimeout
     from .client_reqrep import ConnectionKey
     from .http2.stream import Stream
@@ -821,7 +820,6 @@ class BaseConnector:
     async def _connection_factory(
         self, connector: Any, key: Any, proto: Any, loop: Any
     ) -> Connection:
-        conn: Connection
         if proto.version.major == 2:
             h2_stream = await proto.create_stream()
             return H2Connection(connector, key, proto, loop, h2_stream)
@@ -1236,7 +1234,6 @@ class TCPConnector(BaseConnector):
                 stacklevel=2,
             )
             self._ssl_shutdown_timeout = ssl_shutdown_timeout
-
 
     @property
     def http2_enabled(self) -> bool:

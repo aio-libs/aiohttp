@@ -24,7 +24,6 @@ Usage:
 import asyncio
 import logging
 import struct
-import traceback
 from collections.abc import Iterable
 
 try:
@@ -38,7 +37,11 @@ except ModuleNotFoundError as exc:
 from yarl import URL
 
 from ..base_protocol import BaseProtocol
-from ..client_exceptions import ClientConnectionError, SocketTimeoutError, ClientConnectionResetError
+from ..client_exceptions import (
+    ClientConnectionError,
+    ClientConnectionResetError,
+    SocketTimeoutError,
+)
 from ..helpers import (
     _EXC_SENTINEL,
     DEFAULT_CHUNK_SIZE,
@@ -195,7 +198,6 @@ class Http2Connection:
                     length,
                 )
 
-
             try:
                 self._dispatch_frame(frame_type_val, flags, stream_id, payload)
             except Exception as exc:
@@ -203,9 +205,11 @@ class Http2Connection:
                     "Critical error when dispatching frame: %s "
                     "(frame_type=%s, flags=%d, stream_id=%d)",
                     exc,
-                    FrameType(frame_type_val).name
-                    if 0 <= frame_type_val <= 9
-                    else frame_type_val,
+                    (
+                        FrameType(frame_type_val).name
+                        if 0 <= frame_type_val <= 9
+                        else frame_type_val
+                    ),
                     flags,
                     stream_id,
                 )
@@ -240,7 +244,6 @@ class Http2Connection:
                 return
             self._handle_continuation_frame(flags, stream_id, payload)
             return
-
 
         if frame_type == FrameType.DATA:
             self._handle_data_frame(flags, stream_id, payload)
@@ -312,18 +315,14 @@ class Http2Connection:
 
         stream.receive_data(data, end_stream, payload_len=payload_len)
 
-    def _handle_headers_frame(
-        self, flags: int, stream_id: int, payload: bytes
-    ) -> None:
+    def _handle_headers_frame(self, flags: int, stream_id: int, payload: bytes) -> None:
         if flags & FlagHeaders.PRIORITY:
             payload = payload[5:]
 
         if not (flags & FlagHeaders.END_HEADERS):
             self._pending_headers = bytearray(payload)
             self._pending_headers_stream_id = stream_id
-            self._pending_headers_end_stream = bool(
-                flags & FlagHeaders.END_STREAM
-            )
+            self._pending_headers_end_stream = bool(flags & FlagHeaders.END_STREAM)
             return
 
         self._decode_headers(flags, stream_id, payload)
@@ -337,9 +336,7 @@ class Http2Connection:
             block = bytes(self._pending_headers)
             end_stream = self._pending_headers_end_stream
             self._pending_headers = None
-            self._decode_headers(
-                0, stream_id, block, end_stream=end_stream
-            )
+            self._decode_headers(0, stream_id, block, end_stream=end_stream)
 
     def _decode_headers(
         self,
@@ -352,9 +349,7 @@ class Http2Connection:
             headers = self.hpack_decoder.decode(payload)
         except Exception as exc:
             logger.error("HPACK decode error: %s", exc)
-            self._send_goaway(
-                self._last_peer_stream_id, ErrorCode.COMPRESSION_ERROR
-            )
+            self._send_goaway(self._last_peer_stream_id, ErrorCode.COMPRESSION_ERROR)
             return
 
         if end_stream is None:
@@ -415,9 +410,7 @@ class Http2Connection:
                 continue
             setting = Setting(identifier)
 
-            if setting == Setting.MAX_FRAME_SIZE and not (
-                16384 <= value <= 16777215
-            ):
+            if setting == Setting.MAX_FRAME_SIZE and not (16384 <= value <= 16777215):
                 logger.error("Invalid MAX_FRAME_SIZE: %d", value)
                 self._protocol_error()
                 return
@@ -911,9 +904,7 @@ class Http2Protocol(BaseProtocol):
             transport.abort()
         self.transport = None
         if self._connection is not None:
-            self._connection._cancel_streams(
-                0, ConnectionError("Connection aborted")
-            )
+            self._connection._cancel_streams(0, ConnectionError("Connection aborted"))
 
     def is_connected(self) -> bool:
         if self._connection is not None:

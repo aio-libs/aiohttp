@@ -302,7 +302,6 @@ async def _connect_and_send_request(req: ClientRequest) -> ClientResponse:
     except TimeoutError as exc:
         raise ConnectionTimeoutError(f"Connection timeout to host {req.url}") from exc
 
-
     assert conn.protocol is not None
     assert conn.protocol.transport is not None
 
