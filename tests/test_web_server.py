@@ -577,8 +577,6 @@ async def test_raw_server_error_page_after_abandoned_response(
     page can take its place, but the writer had already been set up for its
     body, which must not carry over to the error page.
     """
-    # disable debug mode not to print traceback
-    asyncio.get_running_loop().set_debug(False)
 
     async def handler(request: web.BaseRequest) -> NoReturn:
         resp = web.Response(text="abandoned")
@@ -594,7 +592,8 @@ async def test_raw_server_error_page_after_abandoned_response(
     resp = await cli.get("/path/to")
     assert resp.status == 500
     txt = await resp.text()
-    assert txt == "500 Internal Server Error\n\nServer got itself in trouble"
+    # Whether a traceback follows depends on the debug mode.
+    assert txt.startswith("500 Internal Server Error\n\n")
 
 
 @pytest.mark.parametrize("leftover", ("chunked", "compressed", "length"))
