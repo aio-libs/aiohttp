@@ -97,6 +97,7 @@ class FileResponse(StreamResponse):
     """A response object can be used to send files."""
 
     _preparing = False
+    _started = False
 
     def __init__(
         self,
@@ -271,7 +272,7 @@ class FileResponse(StreamResponse):
         return file_path if S_ISREG(st.st_mode) else None, st, None
 
     async def prepare(self, request: "BaseRequest") -> AbstractStreamWriter | None:
-        if self.prepared:
+        if self._started:
             if self._preparing:
                 # The earlier call was interrupted after starting the response.
                 transport = request.transport
@@ -285,6 +286,12 @@ class FileResponse(StreamResponse):
         writer = await self._prepare(request)
         self._preparing = False
         return writer
+
+    async def _start(self, request: "BaseRequest") -> AbstractStreamWriter:
+        # prepare() has set the status and headers for the file as it is now, and
+        # a second attempt would build on them, so this can only be tried once.
+        self._started = True
+        return await super()._start(request)
 
     async def _prepare(self, request: "BaseRequest") -> AbstractStreamWriter | None:
         loop = asyncio.get_running_loop()
