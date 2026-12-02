@@ -161,7 +161,8 @@ def make_headers(
 @pytest.mark.asyncio
 async def test_incomplete_frame(connection: tuple[Http2Connection, MagicMock]) -> None:
     conn, _ = connection
-    frame = b"111111111"
+    # frame header len - 1
+    frame = b"\0"*(9 - 1)
     conn.data_received(frame)
     assert conn._frame_buffer == frame
 
@@ -1049,9 +1050,10 @@ class TestConnectionEdgeCases:
         proto, transport = protocol
         proto.close()
         transport.close.assert_called_once()
-        # abort is same as close
         proto.abort()
-        assert transport.close.call_count == 2
+        assert transport.close.call_count == 1
+        # abort doesn't propagate because the transport was already
+        # closed gracefully
 
     @pytest.mark.asyncio
     async def test_protocol_should_close_no_connection(

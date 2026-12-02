@@ -114,7 +114,8 @@ def transport(buf: bytearray) -> mock.Mock:
 def conn(transport: asyncio.Transport, protocol: BaseProtocol) -> Connection:
     mk = mock.Mock(transport=transport, protocol=protocol)
     # the request no longer knows which writer will be used
-    mk.create_writer = lambda *args, **kwargs: StreamWriter(protocol, protocol._loop)
+    # also, we need to use `aiohttp.client_reqrep.StreamWriter` because the tests mock it
+    mk.create_writer = lambda *args, **kwargs: aiohttp.client_reqrep.StreamWriter(protocol, protocol._loop) # type: ignore[attr-defined]
     return mk
 
 
