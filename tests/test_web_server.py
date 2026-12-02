@@ -552,7 +552,7 @@ async def test_raw_server_error_page_after_failed_prepare(
         assert False
 
     logger = mock.Mock()
-    server = await aiohttp_raw_server(handler, logger=logger)
+    server = await aiohttp_raw_server(handler, logger=logger, debug=False)
     cli = await aiohttp_client(server)  # type: ignore[var-annotated]
     resp = await cli.get("/path/to")
     assert resp.status == 500
