@@ -265,8 +265,8 @@ class AbstractStreamWriter(ABC):
     def reset(self) -> None:
         """Undo enable_compression() and enable_chunking(), and clear the length.
 
-        Called when a message is abandoned before any of it has been sent, so that
-        another one can be written instead.
+        Called before a message is set up, and when one is abandoned before any of
+        it has been sent, so that another one can be written instead.
         For backwards compatibility, this method does nothing by default.
         """
 
