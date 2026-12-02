@@ -1,4 +1,0 @@
-Fixed a response body being sent without a status line or headers when
-``prepare()`` failed or was cancelled part-way (e.g. by a timeout while
-compressing the body) and the same response was then sent anyway
--- by :user:`Dreamsorcerer`.
