@@ -571,12 +571,6 @@ async def test_other_response_after_failed_prepare(
 async def test_raw_server_error_page_after_abandoned_response(
     compress: bool, aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
 ) -> None:
-    """Test the error page sent after a handler prepared a response and failed.
-
-    The headers of the prepared response had not been sent yet, so the error
-    page can take its place, but the writer had already been set up for its
-    body, which must not carry over to the error page.
-    """
 
     async def handler(request: web.BaseRequest) -> NoReturn:
         resp = web.Response(text="abandoned")
@@ -600,12 +594,6 @@ async def test_raw_server_error_page_after_abandoned_response(
 async def test_other_response_after_abandoned_response(
     leftover: str, aiohttp_client: AiohttpClient
 ) -> None:
-    """Test a handler that prepares a response and then sends another one.
-
-    The prepared response had already set the writer up for its own body, which
-    must not carry over, or the response sent instead is chunked, compressed
-    or cut short like it on a connection that is then reused.
-    """
     transports: list[asyncio.Transport | None] = []
 
     async def handler(request: web.Request) -> web.StreamResponse:
