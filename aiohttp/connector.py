@@ -102,8 +102,10 @@ __all__ = (
 
 
 if TYPE_CHECKING:
+    from .abc import AbstractStreamWriter
     from .client import ClientTimeout
     from .client_reqrep import ConnectionKey
+    from .http2.stream import Stream
     from .tracing import Trace
 
 
@@ -211,8 +213,6 @@ class Connection:
 
             self._abandon()
 
-            self._connector._release(self._key, self._protocol, should_close=True)
-
             context = {"client_connection": self, "message": "Unclosed connection"}
             if self._source_traceback is not None:
                 context["source_traceback"] = self._source_traceback
@@ -266,8 +266,10 @@ class Connection:
     def closed(self) -> bool:
         return self._protocol is None or not self._protocol.is_connected()
 
-    def create_writer(self, **kwargs) -> "AbstractStreamWriter":
-        return StreamWriter(self._protocol, self._loop, **kwargs)
+    def create_writer(self, **kwargs: Any) -> "StreamWriter | Http2StreamWriter":
+        protocol = self._protocol
+        assert protocol is not None
+        return StreamWriter(protocol, self._loop, **kwargs)
 
     async def send_request(self, req: "ClientRequest") -> "ClientResponse":
         protocol = self._protocol
@@ -301,10 +303,13 @@ class H2Connection(Connection):
         if not self._h2_stream.closed_event.is_set():
             self._h2_stream.cancel(ClientConnectionError("Unclosed connection"))
 
-    def create_writer(self, **kwargs):
-        return Http2StreamWriter(self._protocol, self._loop, self.stream_id, **kwargs)
+    def create_writer(self, **kwargs: Any) -> "Http2StreamWriter":
+        protocol = self._protocol
+        assert protocol is not None
+        assert self.stream_id is not None
+        return Http2StreamWriter(protocol, self._loop, self.stream_id, **kwargs)
 
-    async def send_request(self, req):
+    async def send_request(self, req: "ClientRequest") -> "ClientResponse":
         if req._continue is not None:
             raise NotImplementedError("expect100 is not supported over HTTP/2")
         protocol = self._protocol
@@ -312,18 +317,18 @@ class H2Connection(Connection):
         protocol.set_response_params(**req._response_params)
         return await req._send(self)
 
-    async def read_response(self):
+    async def read_response(self) -> tuple["RawResponseMessage", "StreamReader"]:
         protocol = self._protocol
         assert protocol is not None
-        return await protocol.read_stream(self.stream_id)  # type: ignore[attr-defined]
+        return await protocol.read_stream(self.stream_id)  # type: ignore[attr-defined,no-any-return]
 
-    def close(self):
+    def close(self) -> None:
         self._notify_release()
         if self._protocol is not None and not self._h2_stream.closed_event.is_set():
             self._h2_stream.cancel(ClientConnectionError("Stream closed"))
         self._protocol = None
 
-    def release(self):
+    def release(self) -> None:
         self._notify_release()
         if self._protocol is not None and not self._h2_stream.closed_event.is_set():
             self._h2_stream.cancel(ClientConnectionError("Stream released"))
@@ -484,6 +489,11 @@ class BaseConnector:
         # same host
         # (HTTP/2 doesn't need connection pooling to send multiple requests)
         self.semaphore = HostProbeSynchronizer()
+
+    @property
+    def http2_enabled(self) -> bool:
+        """Is HTTP/2 support enabled on this connector."""
+        return False
 
     def __del__(self, _warnings: Any = warnings) -> None:
         if self._closed:
@@ -813,7 +823,7 @@ class BaseConnector:
     ) -> Connection:
         conn: Connection
         if proto.version.major == 2:
-            h2_stream = await proto.create_stream()  # type: ignore[attr-defined]
+            h2_stream = await proto.create_stream()
             return H2Connection(connector, key, proto, loop, h2_stream)
         return Connection(connector, key, proto, loop)
 
@@ -1226,6 +1236,12 @@ class TCPConnector(BaseConnector):
                 stacklevel=2,
             )
             self._ssl_shutdown_timeout = ssl_shutdown_timeout
+
+
+    @property
+    def http2_enabled(self) -> bool:
+        """Is HTTP/2 support enabled on this connector."""
+        return self._http2_enabled
 
     async def close(self, *, abort_ssl: bool = False) -> None:
         """Close all opened transports.

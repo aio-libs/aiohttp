@@ -2,7 +2,7 @@
 
 import asyncio
 from http.cookies import BaseCookie
-from typing import TYPE_CHECKING, Protocol, Unpack
+from typing import TYPE_CHECKING, Protocol, Unpack, Any
 
 import pytest
 from multidict import CIMultiDict
@@ -204,8 +204,8 @@ def test_send_client_request_one_hundred(
             self.protocol = MockProtocol()
             self._connector = MockConnector()
 
-        def create_writer(self, **kwargs):
-            return StreamWriter(self.protocol, None, **kwargs)
+        def create_writer(self, **kwargs: Any) -> Any:
+            return StreamWriter(self.protocol, None, **kwargs) # type: ignore[arg-type]
 
     conn = MockConnection()
 

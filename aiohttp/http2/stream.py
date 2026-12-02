@@ -167,7 +167,7 @@ class Stream:
             # Buffer until we know the content-encoding.
             if len(self._pending_data) + len(data) > self.limit:
                 msg = "Received too much data before headers."
-                logging.warning(msg)
+                logger.warning(msg)
                 self.conn._send_rst_stream(self.stream_id, ErrorCode.INTERNAL_ERROR)
                 return
             self._pending_data.extend(data)

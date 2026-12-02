@@ -286,16 +286,22 @@ async def _connect_and_send_request(req: ClientRequest) -> ClientResponse:
 
     if (tracker := req._upload_tracker) is not None:
         req._upload_gen = tracker._attempt_started()
+
     try:
+        if connector.http2_enabled:
+            await connector.semaphore.acquire(key)
         # only the first connection to a host blocks
-        # the rest of the connection requests are done
-        # concurrently
-        await connector.semaphore.acquire(key)
-        conn = await connector.connect(req, traces=req._traces, timeout=req._timeout)
+        # the rest connect concurrently
+        try:
+            conn = await connector.connect(
+                req, traces=req._traces, timeout=req._timeout
+            )
+        finally:
+            if connector.http2_enabled:
+                connector.semaphore.release(key)
     except TimeoutError as exc:
         raise ConnectionTimeoutError(f"Connection timeout to host {req.url}") from exc
-    finally:
-        connector.semaphore.release(key)
+
 
     assert conn.protocol is not None
     assert conn.protocol.transport is not None
@@ -1688,7 +1694,8 @@ else:
         connector_owner = False
         if connector is None:
             connector_owner = True
-            http2_enabled = kwargs.get("http2_enabled", False)
+            # _request doesn't accept http2_enabled
+            http2_enabled = kwargs.pop("http2_enabled", False)
             connector = TCPConnector(force_close=True, http2_enabled=http2_enabled)
 
         session = ClientSession(

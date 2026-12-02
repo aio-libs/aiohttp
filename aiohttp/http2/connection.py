@@ -1,5 +1,5 @@
 """
-Complete HTTP/2 client implementation (RFC 7540).
+Complete HTTP/2 client implementation (RFC 9113).
 
 This module provides:
 - Frame-level binary wire protocol with debug logging.
@@ -29,12 +29,16 @@ from collections.abc import Iterable
 
 try:
     from hpack import Decoder, Encoder
-except ImportError:
-    pass
+except ModuleNotFoundError as exc:
+    if exc.name != "hpack":
+        raise
+    Decoder = None  # type: ignore[assignment,misc]
+    Encoder = None  # type: ignore[assignment,misc]
+
 from yarl import URL
 
 from ..base_protocol import BaseProtocol
-from ..client_exceptions import ClientConnectionError, SocketTimeoutError
+from ..client_exceptions import ClientConnectionError, SocketTimeoutError, ClientConnectionResetError
 from ..helpers import (
     _EXC_SENTINEL,
     DEFAULT_CHUNK_SIZE,
@@ -59,9 +63,7 @@ from .settings import (
 from .stream import Stream, StreamState
 
 # convenience flag
-# If we place this inside the ImportError
-# flake8 complains that "E402 module level import not at top of file"
-HTTP2_ENABLED = "Decoder" in globals()
+HTTP2_ENABLED = Decoder is not None
 
 # ----------------------------------------------------------------------
 # Logging – plaintext wire‑format emission for debugging
@@ -135,8 +137,10 @@ class Http2Connection:
         self._last_stream_id: int = 0
         self._error_code: int = 0
 
-        # Closed streams cleanup
-        self._closed_streams: set[int] = set()
+        # Fragmented header block state (RFC 9113 6.2 / 6.10)
+        self._pending_headers: bytearray | None = None
+        self._pending_headers_stream_id: int = 0
+        self._pending_headers_end_stream: bool = False
 
     @property
     def _last_peer_stream_id(self) -> int:
@@ -165,6 +169,8 @@ class Http2Connection:
                     max_frame,
                 )
                 self._send_goaway(0, ErrorCode.FRAME_SIZE_ERROR)
+                self._frame_buffer.clear()
+                self._transport.close()
                 return
 
             frame_type_val = self._frame_buffer[3]
@@ -189,21 +195,24 @@ class Http2Connection:
                     length,
                 )
 
+
             try:
                 self._dispatch_frame(frame_type_val, flags, stream_id, payload)
             except Exception as exc:
-                # this should catch any protocol violation
-                # so we really don't want to swallow this exception
-                logger.error("\n".join(traceback.format_exception(exc)))
                 logger.error(
-                    "Critical error when dispatching frame: exception=%s. (frame_type=%s, flags=%d, stream_id=%d, payload=%s)",
-                    str(exc),
-                    FrameType(frame_type_val),
+                    "Critical error when dispatching frame: %s "
+                    "(frame_type=%s, flags=%d, stream_id=%d)",
+                    exc,
+                    FrameType(frame_type_val).name
+                    if 0 <= frame_type_val <= 9
+                    else frame_type_val,
                     flags,
                     stream_id,
-                    payload,
                 )
-                self._send_rst_stream(stream_id, ErrorCode.PROTOCOL_ERROR)
+                if stream_id == 0:
+                    self._protocol_error()
+                else:
+                    self._send_rst_stream(stream_id, ErrorCode.PROTOCOL_ERROR)
 
     def eof_received(self) -> bool:
         logger.debug("EOF received from server")
@@ -220,14 +229,29 @@ class Http2Connection:
     def _dispatch_frame(
         self, frame_type: int, flags: int, stream_id: int, payload: bytes
     ) -> None:
+        # While a header block is in progress, only CONTINUATION on the
+        # same stream is permitted (RFC 9113 6.2).
+        if self._pending_headers is not None:
+            if (
+                frame_type != FrameType.CONTINUATION
+                or stream_id != self._pending_headers_stream_id
+            ):
+                self._protocol_error()
+                return
+            self._handle_continuation_frame(flags, stream_id, payload)
+            return
+
+
         if frame_type == FrameType.DATA:
             self._handle_data_frame(flags, stream_id, payload)
         elif frame_type == FrameType.HEADERS:
             self._handle_headers_frame(flags, stream_id, payload)
+        elif frame_type == FrameType.CONTINUATION:
+            # CONTINUATION without a preceding HEADERS is a protocol error
+            self._protocol_error()
         elif frame_type in {
             FrameType.PRIORITY,
             FrameType.PUSH_PROMISE,
-            FrameType.CONTINUATION,
         }:
             logger.warning("%d frame ignored (not implemented)", frame_type)
         elif frame_type == FrameType.RST_STREAM:
@@ -288,28 +312,60 @@ class Http2Connection:
 
         stream.receive_data(data, end_stream, payload_len=payload_len)
 
-    def _handle_headers_frame(self, flags: int, stream_id: int, payload: bytes) -> None:
+    def _handle_headers_frame(
+        self, flags: int, stream_id: int, payload: bytes
+    ) -> None:
         if flags & FlagHeaders.PRIORITY:
-            # Exclusive flag + stream dependency + weight
-            # exclude priority data
             payload = payload[5:]
 
-        # Decode headers with HPACK
-        try:
-            headers = self.hpack_decoder.decode(payload)
-        except Exception as exc:  # too general?
-            logger.error(f"HPACK decode error: {exc}")
-            self._send_goaway(self._last_peer_stream_id, ErrorCode.COMPRESSION_ERROR)
+        if not (flags & FlagHeaders.END_HEADERS):
+            self._pending_headers = bytearray(payload)
+            self._pending_headers_stream_id = stream_id
+            self._pending_headers_end_stream = bool(
+                flags & FlagHeaders.END_STREAM
+            )
             return
 
-        end_stream = bool(flags & FlagHeaders.END_STREAM)
+        self._decode_headers(flags, stream_id, payload)
+
+    def _handle_continuation_frame(
+        self, flags: int, stream_id: int, payload: bytes
+    ) -> None:
+        assert self._pending_headers is not None
+        self._pending_headers.extend(payload)
+        if flags & FlagHeaders.END_HEADERS:
+            block = bytes(self._pending_headers)
+            end_stream = self._pending_headers_end_stream
+            self._pending_headers = None
+            self._decode_headers(
+                0, stream_id, block, end_stream=end_stream
+            )
+
+    def _decode_headers(
+        self,
+        flags: int,
+        stream_id: int,
+        payload: bytes,
+        end_stream: bool | None = None,
+    ) -> None:
+        try:
+            headers = self.hpack_decoder.decode(payload)
+        except Exception as exc:
+            logger.error("HPACK decode error: %s", exc)
+            self._send_goaway(
+                self._last_peer_stream_id, ErrorCode.COMPRESSION_ERROR
+            )
+            return
+
+        if end_stream is None:
+            end_stream = bool(flags & FlagHeaders.END_STREAM)
 
         stream = self.streams.get(stream_id)
-
         if stream is None:
             logger.error("Unknown stream_id: %d", stream_id)
-        else:
-            stream.receive_headers(headers, end_stream)
+            self._send_rst_stream(stream_id, ErrorCode.PROTOCOL_ERROR)
+            return
+        stream.receive_headers(headers, end_stream)
 
     def _handle_rst_stream_frame(
         self, flags: int, stream_id: int, payload: bytes
@@ -358,6 +414,18 @@ class Http2Connection:
                 logger.warning("Unknown setting identifier %d", identifier)
                 continue
             setting = Setting(identifier)
+
+            if setting == Setting.MAX_FRAME_SIZE and not (
+                16384 <= value <= 16777215
+            ):
+                logger.error("Invalid MAX_FRAME_SIZE: %d", value)
+                self._protocol_error()
+                return
+            if setting == Setting.INITIAL_WINDOW_SIZE and value > 0x7FFFFFFF:
+                logger.error("Invalid INITIAL_WINDOW_SIZE: %d", value)
+                self._protocol_error()
+                return
+
             old_value = self.remote_settings.get(setting, value)
             self.remote_settings[setting] = value
             logger.debug(f"Server SETTINGS: {setting.name} = {value}")
@@ -451,6 +519,11 @@ class Http2Connection:
         stream_id: int,
         payload: bytes = b"",
     ) -> None:
+        if len(payload) > 0xFFFFFF:
+            raise ProtocolError(
+                f"Frame payload of {len(payload)} bytes exceeds 24-bit maximum"
+            )
+
         length = len(payload) & 0x00FFFFFF  # 24 bits -> 3 bytes
         header = struct.pack("!I", length)[
             1:
@@ -507,7 +580,6 @@ class Http2Connection:
             stream.cancel(reason)
 
         self.streams.pop(stream.stream_id, None)
-        self._closed_streams.add(stream.stream_id)
         # Release stream concurrency slot
         self._maybe_unblock_streams()
 
@@ -605,7 +677,7 @@ class Http2Connection:
             offset += chunk_size
 
             # avoid sending infinite zero-length DATA frames
-            if end_stream:
+            if total == 0 and end_stream:
                 break
 
             # there is space available
@@ -832,7 +904,16 @@ class Http2Protocol(BaseProtocol):
         self.transport = None
 
     def abort(self) -> None:
-        self.close()
+        self._should_close = True
+        self._drop_timeout()
+        transport = self.transport
+        if transport is not None:
+            transport.abort()
+        self.transport = None
+        if self._connection is not None:
+            self._connection._cancel_streams(
+                0, ConnectionError("Connection aborted")
+            )
 
     def is_connected(self) -> bool:
         if self._connection is not None:
@@ -939,4 +1020,9 @@ class Http2Protocol(BaseProtocol):
     ) -> tuple[RawResponseMessage, StreamReader]:
         if self._connection is None:
             raise ConnectionError("Connection is not active")
-        return await self._connection.streams[stream_id].response_future
+        stream = self._connection.streams.get(stream_id)
+        if stream is None:
+            raise ClientConnectionResetError(
+                f"Stream {stream_id} was reset or closed before reading"
+            )
+        return await stream.response_future

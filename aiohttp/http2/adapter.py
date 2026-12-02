@@ -20,19 +20,19 @@ if TYPE_CHECKING:
 
 def get_version(protocol: BaseProtocol) -> str:
     """Helper to get the negotiated HTTP version from the protocol."""
-    # backwards compatibility
-    if not hasattr(protocol, "transport"):
+    transport = getattr(protocol, "transport", None)
+    if transport is None:
         return "http/1.1"
-    transport = protocol.transport
-    assert transport is not None
     return _get_version(transport)
 
 
 def _get_version(transport: asyncio.BaseTransport) -> str:
     ssl_object = transport.get_extra_info("ssl_object")
-    alpn_protocol = ssl_object.selected_alpn_protocol() if ssl_object else "http/1.1"
-    return alpn_protocol
-
+    if ssl_object is not None:
+        alpn_protocol: str | None = ssl_object.selected_alpn_protocol()
+        if alpn_protocol:
+            return alpn_protocol
+    return "http/1.1"
 
 def feed_headers(headers: Iterable[tuple[str, str]]) -> RawResponseMessage:
     header_list = list(headers)
