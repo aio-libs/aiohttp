@@ -1,2 +1,4 @@
 Fixed the ``%%`` escape in the access log format, which made every access
-log line fail with ``Error in logging`` -- by :user:`ArnabDutta01`.
+log line fail with ``Error in logging``. ``%%`` followed by a format letter,
+such as ``%%P``, is now logged as a literal ``%P`` instead of ``%`` and the
+substituted value -- by :user:`ArnabDutta01`.
