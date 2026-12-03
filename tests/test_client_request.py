@@ -113,9 +113,8 @@ def transport(buf: bytearray) -> mock.Mock:
 @pytest.fixture
 def conn(transport: asyncio.Transport, protocol: BaseProtocol) -> Connection:
     mk = mock.Mock(transport=transport, protocol=protocol)
-    # the request no longer knows which writer will be used
-    # also, we need to use `aiohttp.client_reqrep.StreamWriter` because the tests mock it
-    mk.create_writer = lambda *args, **kwargs: aiohttp.client_reqrep.StreamWriter(protocol, protocol._loop)  # type: ignore[attr-defined]
+    mk._writer = StreamWriter
+    mk.create_writer = lambda *args, **kwargs: mk._writer(protocol, protocol._loop)
     return mk
 
 
@@ -976,10 +975,8 @@ async def test_content_encoding(
     req = make_client_request(
         "post", URL("http://python.org/"), data="foo", compress="deflate", loop=loop
     )
-    with mock.patch(
-        "aiohttp.client_reqrep.StreamWriter", autospec=True, spec_set=True
-    ) as m_writer:
-        resp = await req._send(conn)
+    m_writer = conn._writer = mock.create_autospec(StreamWriter)
+    resp = await req._send(conn)
     assert req.headers["TRANSFER-ENCODING"] == "chunked"
     assert req.headers["CONTENT-ENCODING"] == "deflate"
     m_writer.return_value.enable_compression.assert_called_with("deflate")
@@ -1028,10 +1025,8 @@ async def test_content_encoding_header(
         headers=CIMultiDict({"Content-Encoding": "deflate"}),
         loop=asyncio.get_running_loop(),
     )
-    with mock.patch(
-        "aiohttp.client_reqrep.StreamWriter", autospec=True, spec_set=True
-    ) as m_writer:
-        resp = await req._send(conn)
+    m_writer = conn._writer = mock.create_autospec(StreamWriter)
+    resp = await req._send(conn)
 
     assert not m_writer.return_value.enable_compression.called
     assert not m_writer.return_value.enable_chunking.called
@@ -1104,10 +1099,8 @@ async def test_chunked_explicit(
     req = make_client_request(
         "post", URL("http://python.org/"), chunked=True, loop=asyncio.get_running_loop()
     )
-    with mock.patch(
-        "aiohttp.client_reqrep.StreamWriter", autospec=True, spec_set=True
-    ) as m_writer:
-        resp = await req._send(conn)
+    m_writer = conn._writer = mock.create_autospec(StreamWriter)
+    resp = await req._send(conn)
 
     assert "chunked" == req.headers["TRANSFER-ENCODING"]
     m_writer.return_value.enable_chunking.assert_called_with()

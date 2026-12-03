@@ -49,8 +49,9 @@ def test_zip_bomb_protection(connection: Any, event_loop: Any) -> None:
 
     # Create the stream
     stream = h2_stream.Stream(
-        stream_id=1, conn=conn, loop=event_loop, protocol=protocol, limit=65535
+        stream_id=1, conn=conn, loop=event_loop, protocol=protocol
     )
+    stream.limit = 65535
     stream.state = StreamState.OPEN
 
     # Send headers indicating gzip compression

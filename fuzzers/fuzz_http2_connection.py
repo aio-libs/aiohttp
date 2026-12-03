@@ -60,7 +60,7 @@ def _drain_stream(stream: "Stream") -> None:
 
 
 def _drain_connection(conn: "Http2Connection") -> None:
-    for fut in list(conn._pending_streams):
+    for fut, _ in list(conn._pending_streams):
         _drain_future(fut)
     for stream in list(conn.streams.values()):
         _drain_stream(stream)
@@ -131,7 +131,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
             # 0: create a new client stream
             if op == 0:
                 if len(conn.streams) >= conn.max_concurrent_streams:
-                    conn._pending_streams.append(conn._loop.create_future())
+                    conn._pending_streams.append((conn._loop.create_future(), None))
                 else:
                     stream = await wait_or_none(conn.create_stream())
                     if stream is not None:
@@ -290,7 +290,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                 stream.cancel(ConnectionError("fuzz end"))
             _drain_stream(stream)
 
-        for fut in list(conn._pending_streams):
+        for fut, _ in list(conn._pending_streams):
             _drain_future(fut)
             if not fut.done():
                 fut.cancel()

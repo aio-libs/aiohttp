@@ -566,7 +566,7 @@ class TestProtocolCompliance:
         conn, _ = connection
         fut = conn._loop.create_future()
         fut.set_result(None)
-        conn._pending_streams.append(fut)
+        conn._pending_streams.append((fut, None))
         conn._maybe_unblock_streams()
         assert len(conn.streams) == 0  # no new stream created
 

@@ -2,7 +2,7 @@ import asyncio
 import logging
 from collections.abc import Iterable
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..http_exceptions import ContentEncodingError
 from ..http_parser import DeflateBuffer, RawResponseMessage
@@ -26,6 +26,12 @@ logger = logging.getLogger("aiohttp.http2.stream")
 # so it's important to protect
 # the client against them.
 MAX_DECOMPRESS_SIZE = 2**27 - 1  # 128 MiB
+
+
+class StreamConfig(NamedTuple):
+    auto_decompress: bool | None = None
+    read_bufsize: int | None = None
+    max_decompress_size: int | None = None
 
 
 class _StreamFlowControl:
@@ -107,8 +113,9 @@ class Stream:
         conn: "Http2Connection",
         loop: asyncio.AbstractEventLoop,
         protocol: "Http2Protocol",
-        limit: int = MAX_DECOMPRESS_SIZE,
+        config: StreamConfig | None = None,
     ) -> None:
+        config = config or StreamConfig()
         self.stream_id = stream_id
         self.state = StreamState.IDLE
         self.conn = conn
@@ -129,14 +136,32 @@ class Stream:
         # make us run out of memory the process might be OOM killed
         self._pending_data: bytearray = bytearray()
         self._headers_received = False
-        self._auto_decompress = protocol._auto_decompress
-        self.limit = limit
 
+        # !
+        self._auto_decompress = (
+            protocol._auto_decompress
+            if config.auto_decompress is None
+            else config.auto_decompress
+        )
+        self.limit = (
+            MAX_DECOMPRESS_SIZE
+            if config.max_decompress_size is None
+            else config.max_decompress_size
+        )
+
+        # Reader water marks.
+        # A smaller read_bufsize makes the reader fire
+        # resume_reading more often (more WINDOW_UPDATEs, lower peak
+        # buffering), a larger one makes it fire less often.
+        low_water = (
+            conn.local_settings[Setting.INITIAL_WINDOW_SIZE]
+            if config.read_bufsize is None
+            else config.read_bufsize
+        )
         self.body_reader = StreamReader(
             # Only implements flow control logic
             _StreamFlowControl(self),  # type: ignore[arg-type]
-            # low_water == window size so pause is never called
-            conn.local_settings[Setting.INITIAL_WINDOW_SIZE],
+            low_water,
             loop=loop,
         )
 

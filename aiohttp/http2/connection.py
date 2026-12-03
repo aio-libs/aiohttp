@@ -64,7 +64,7 @@ from .settings import (
     FrameType,
     Setting,
 )
-from .stream import Stream, StreamState
+from .stream import Stream, StreamConfig, StreamState
 
 # convenience flag
 HTTP2_ENABLED = Decoder is not None
@@ -131,7 +131,9 @@ class Http2Connection:
         self.max_concurrent_streams: int = DEFAULT_SETTINGS[
             Setting.MAX_CONCURRENT_STREAMS
         ]
-        self._pending_streams: list[asyncio.Future[Stream]] = []
+        self._pending_streams: list[
+            tuple[asyncio.Future[Stream], StreamConfig | None]
+        ] = []
 
         # Frame buffers
         self._frame_buffer: bytearray = bytearray()
@@ -516,7 +518,7 @@ class Http2Connection:
         # doesn't unblock them
         # Cancel streams with higher IDs
         exc = exc or RuntimeError("GOAWAY sent or received")
-        for fut in self._pending_streams:
+        for fut, _ in self._pending_streams:
             if not fut.done():
                 fut.set_exception(exc)
         self._pending_streams.clear()
@@ -619,19 +621,19 @@ class Http2Connection:
             # to not wake them up if we are closing
             and not self.should_close
         ):
-            fut = self._pending_streams.pop(0)
+            fut, config = self._pending_streams.pop(0)
             if not fut.done():
-                stream = self._create_stream_internal()
+                stream = self._create_stream_internal(config)
                 fut.set_result(stream)
 
-    def _create_stream_internal(self) -> Stream:
+    def _create_stream_internal(self, config: StreamConfig | None = None) -> Stream:
         sid = self.next_stream_id
         self.next_stream_id += 2  # next client stream
-        stream = Stream(sid, self, self._loop, self._protocol)
+        stream = Stream(sid, self, self._loop, self._protocol, config=config)
         self.streams[sid] = stream
         return stream
 
-    async def create_stream(self) -> Stream:
+    async def create_stream(self, config: StreamConfig | None = None) -> Stream:
         """Return a new client stream, waiting if concurrency limit is reached."""
         if self._goaway_sent or self._goaway_received:
             raise ConnectionError("Connection is shutting down")
@@ -645,10 +647,10 @@ class Http2Connection:
             )
 
         if len(self.streams) < self.max_concurrent_streams:
-            return self._create_stream_internal()
+            return self._create_stream_internal(config)
         # Queue the request
         fut: asyncio.Future[Stream] = self._loop.create_future()
-        self._pending_streams.append(fut)
+        self._pending_streams.append((fut, config))
         return await fut
 
     # -------------------- Request sending --------------------
@@ -1034,12 +1036,12 @@ class Http2Protocol(BaseProtocol):
         self._auto_decompress = auto_decompress
 
     # ------------------------------------------------------------------
-    # Existing HTTP/2 API
+    # HTTP/2 API
     # ------------------------------------------------------------------
-    async def create_stream(self) -> Stream:
+    async def create_stream(self, config: StreamConfig | None = None) -> Stream:
         if self._connection is None:
             raise ConnectionError("Connection is not active")
-        return await self._connection.create_stream()
+        return await self._connection.create_stream(config)
 
     async def read_stream(
         self, stream_id: int

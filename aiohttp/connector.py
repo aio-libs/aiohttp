@@ -55,6 +55,7 @@ from .helpers import (
 )
 from .http2.adapter import Http2StreamWriter
 from .http2.connection import HTTP2_ENABLED
+from .http2.stream import StreamConfig
 from .http2.synchro import HostProbeSynchronizer
 from .http_parser import RawResponseMessage
 from .http_protocol import HttpDispatcherProtocol
@@ -796,7 +797,7 @@ class BaseConnector:
                     proto.close()
                     raise ClientConnectionError("Connector is closed.")
 
-        conn = await self._connection_factory(self, key, proto, self._loop)
+        conn = await self._connection_factory(self, key, proto, self._loop, req=req)
         # The connection was successfully created, drop the placeholder
         # and add the real connection to the acquired set. There should
         # be no awaits after the proto is added to the acquired set
@@ -818,10 +819,31 @@ class BaseConnector:
         return conn
 
     async def _connection_factory(
-        self, connector: Any, key: Any, proto: Any, loop: Any
+        self,
+        connector: Any,
+        key: Any,
+        proto: Any,
+        loop: Any,
+        req: ClientRequest | None = None,
     ) -> Connection:
         if proto.version.major == 2:
-            h2_stream = await proto.create_stream()
+            config: StreamConfig
+            if req is not None:
+                params = req._response_params
+                max_decompress_size = (
+                    params.get("read_bufsize") * 64
+                    if params.get("read_bufsize") is not None
+                    else None
+                )
+                config = StreamConfig(
+                    auto_decompress=params.get("auto_decompress"),
+                    read_bufsize=params.get("read_bufsize"),
+                    # could be a session-level param
+                    max_decompress_size=max_decompress_size,
+                )
+            else:
+                config = StreamConfig()
+            h2_stream = await proto.create_stream(config=config)
             return H2Connection(connector, key, proto, loop, h2_stream)
         return Connection(connector, key, proto, loop)
 
