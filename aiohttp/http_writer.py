@@ -27,17 +27,6 @@ SKIP_WRITELINES = IS_PY313_BEFORE_313_2 or IS_PY_BEFORE_312_9
 # and on older versions it not any faster than write
 # CVE-2024-12254: https://github.com/python/cpython/pull/127656
 
-
-class HttpVersion(NamedTuple):
-    major: int
-    minor: int
-
-
-HttpVersion10 = HttpVersion(1, 0)
-HttpVersion11 = HttpVersion(1, 1)
-HttpVersion2 = HttpVersion(2, 0)
-
-
 _T_OnChunkSent = (
     Callable[
         ["bytes | bytearray | memoryview[int] | memoryview[bytes]"],

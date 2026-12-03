@@ -11,7 +11,7 @@ from ..abc import AbstractStreamWriter
 from ..base_protocol import BaseProtocol
 from ..helpers import HeadersDictProxy
 from ..http_parser import RawResponseMessage
-from ..http_writer import HttpVersion
+from ..http_version import HttpVersion2
 from .errors import ProtocolError
 
 
@@ -62,7 +62,7 @@ def feed_headers(headers: Iterable[tuple[str, str]]) -> RawResponseMessage:
         encoding = enc
 
     msg = RawResponseMessage(
-        version=HttpVersion(2, 0),  # HTTP/2.0
+        version=HttpVersion2,
         code=code,
         # HTTP/2 has no reason phrase
         reason="",

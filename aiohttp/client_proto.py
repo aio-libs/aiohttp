@@ -23,7 +23,7 @@ from .helpers import (
 )
 from .http import HttpResponseParser, RawResponseMessage, WebSocketReader
 from .http_exceptions import HttpProcessingError
-from .http_writer import HttpVersion11
+from .http_version import HttpVersion11
 from .streams import EMPTY_PAYLOAD, DataQueue, StreamReader
 
 

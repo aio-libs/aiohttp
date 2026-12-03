@@ -50,7 +50,8 @@ from ..helpers import (
     set_result,
 )
 from ..http_parser import RawResponseMessage
-from ..http_writer import HttpVersion2, _safe_header
+from ..http_version import HttpVersion2
+from ..http_writer import _safe_header
 from ..streams import StreamReader
 from .errors import ErrorCode, ProtocolError
 from .settings import (

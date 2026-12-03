@@ -1119,9 +1119,7 @@ class ClientRequestBase:
             stream_writer=stream_writer,
         )
 
-    def _create_writer(
-        self, connection: "Connection"
-    ) -> StreamWriter | Http2StreamWriter:
+    def _create_writer(self, connection: "Connection") -> AbstractStreamWriter:
         return connection.create_writer()
 
     def _should_write(self, protocol: BaseProtocol) -> bool:
@@ -1621,9 +1619,7 @@ class ClientRequest(ClientRequestBase):
             stream_writer=stream_writer,
         )
 
-    def _create_writer(
-        self, connection: "Connection"
-    ) -> StreamWriter | Http2StreamWriter:
+    def _create_writer(self, connection: "Connection") -> AbstractStreamWriter:
         writer = connection.create_writer(
             on_chunk_sent=(
                 functools.partial(self._on_chunk_request_sent, self.method, self.url)
@@ -1644,11 +1640,7 @@ class ClientRequest(ClientRequestBase):
             writer.enable_chunking()
 
         # patch for http/2
-        if (
-            hasattr(connection.protocol, "version")
-            and connection.protocol is not None
-            and connection.protocol.version.major == 2
-        ):
+        if connection.protocol is not None and connection.protocol.version.major == 2:
             # we can get this from the status line
             # but it's less convenient
             writer.url = self.url  # type: ignore[union-attr]
