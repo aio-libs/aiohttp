@@ -106,28 +106,14 @@ cdef inline object extend(object buf, const char* at, size_t length):
     memcpy(ptr + s, at, length)
 
 
-# The method-name table and its length come straight from llhttp's canonical
-# HTTP_ALL_METHOD_MAP, so they track the vendored llhttp version automatically
-# instead of relying on a hand-maintained method count.
-cdef extern from *:
-    """
-    #include "llhttp.h"
-
-    #define _AIOHTTP_METHOD_NAME(NUM, NAME, STRING) [NUM] = #STRING,
-    static const char* const _aiohttp_method_names[] = {
-        HTTP_ALL_METHOD_MAP(_AIOHTTP_METHOD_NAME)
-    };
-    #undef _AIOHTTP_METHOD_NAME
-    """
-    const char* _aiohttp_method_names[]
-    const int METHODS_COUNT "((int)(sizeof(_aiohttp_method_names) / sizeof(_aiohttp_method_names[0])))"
-
-
 cdef list _http_method = []
+cdef const char* _method_name
 
-for i in range(METHODS_COUNT):
-    assert _aiohttp_method_names[i] is not NULL
-    _http_method.append(_aiohttp_method_names[i].decode('ascii'))
+for i in range(cparser.HTTP_ALL_METHOD_COUNT):
+    _method_name = cparser.llhttp_method_name(<cparser.llhttp_method_t> i)
+    # NULL means llhttp has no method with this id, so the parser never reports it.
+    _http_method.append(
+        None if _method_name is NULL else _method_name.decode('ascii'))
 
 
 # Header names missing from hdrs, as the istr that CIMultiDict would build
