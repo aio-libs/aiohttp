@@ -25,8 +25,29 @@ logger = logging.getLogger("aiohttp.http2.stream")
 # defense tactic against scrapers
 # so it's important to protect
 # the client against them.
-MAX_DECOMPRESS_SIZE = 2**31 - 1
 MAX_DECOMPRESS_SIZE = 2**27 - 1  # 128 MiB
+
+
+class _StreamFlowControl:
+    __slots__ = ("_stream", "_paused")
+
+    def __init__(self, stream: "Stream") -> None:
+        self._stream = stream
+        self._paused = False
+
+    @property
+    def connected(self) -> bool:
+        return self._stream.conn.is_connected()
+
+    def pause_reading(self) -> None:
+        # Not used in a correct HTTP/2 flow-control implementation; the
+        # window, not TCP backpressure, limits the sender.
+        self._paused = True
+
+    def resume_reading(self, *args: object, **kwargs: object) -> None:
+        self._paused = False
+        self._stream.maybe_reset_window()
+        self._stream.conn.maybe_reset_window()
 
 
 # ----------------------------------------------------------------------
@@ -112,7 +133,8 @@ class Stream:
         self.limit = limit
 
         self.body_reader = StreamReader(
-            protocol,
+            # Only implements flow control logic
+            _StreamFlowControl(self),  # type: ignore[arg-type]
             # low_water == window size so pause is never called
             conn.local_settings[Setting.INITIAL_WINDOW_SIZE],
             loop=loop,
@@ -137,20 +159,7 @@ class Stream:
     # Data and header reception
     # ------------------------------------------------------------------
     def maybe_reset_window(self) -> None:
-        """
-        Reset stream-level window.
-
-        Currently, this is done naively.
-        """
-        # Fine-grained, stream-level flow-control ensures
-        # all streams get a fair share of the bandwidth.
-        # It requires synchronizing the `Stream`, the protocol, and the payload.
-        # Given we are using the HTTP/1.1 payload which resumes the read at a protocol level
-        # we can't have this kind of control without changing the `StreamReader` class.
-        # Thus, flow-control is not enforced here.
-        # Unless the user has different consumers for the streams
-        # (e.g., is acting as a proxy for multiple hosts)
-        # this doesn't hurt throughput.
+        """Reset stream-level window."""
         if self.inbound_window < self._inbound_window_initial // 2:
             increment = self._inbound_window_initial - self.inbound_window
             self.inbound_window = self._inbound_window_initial
@@ -160,8 +169,6 @@ class Stream:
         """Process incoming DATA frame payload."""
         # len(data) <= payload_len
         self.inbound_window -= max(len(data), payload_len)
-        # --- stream-level flow control refill ---
-        self.maybe_reset_window()
 
         if not self._headers_received:
             # Buffer until we know the content-encoding.
@@ -209,6 +216,9 @@ class Stream:
             # info, skip
             # some CDNs (e.g., assets.twitch.tv) send these
             # so browsers can preload resources
+            if end_stream:
+                # RFC 9113 8.1: a 1xx response MUST NOT carry END_STREAM.
+                self.conn._send_rst_stream(self.stream_id, ErrorCode.PROTOCOL_ERROR)
             return
         self._headers_received = True
 

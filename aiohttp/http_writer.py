@@ -4,7 +4,7 @@ import asyncio
 import re
 import sys
 from collections.abc import Awaitable, Callable, Iterable
-from typing import TYPE_CHECKING, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from multidict import CIMultiDict
 
@@ -14,7 +14,7 @@ from .client_exceptions import ClientConnectionResetError
 from .compression_utils import ZLibCompressor
 from .helpers import NO_EXTENSIONS
 
-__all__ = ("StreamWriter", "HttpVersion", "HttpVersion10", "HttpVersion11")
+__all__ = ("StreamWriter",)
 
 
 MIN_PAYLOAD_FOR_WRITELINES = 2048

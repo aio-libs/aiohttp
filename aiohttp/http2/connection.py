@@ -76,6 +76,7 @@ logger = logging.getLogger("aiohttp.http2.connection")
 
 FRAME_HEADER_LENGTH = 9  # 9 octets
 STREAM_ID_MASK = 0x7FFFFFFF  # to avoid setting the reserved bit to 1
+MAX_HEADER_BLOCK_SIZE = 128 * 1024  # 8 * default MAX_FRAME_SIZE
 
 
 # ----------------------------------------------------------------------
@@ -297,6 +298,17 @@ class Http2Connection:
         payload_len = len(payload)
         end_stream = bool(flags & FlagData.END_STREAM)
 
+        # RFC 9113 5.2.1: exceeding the available window is a connection error.
+        if payload_len > self.session_inbound_window:
+            logger.error(
+                "Session flow-control violation: payload=%d window=%d",
+                payload_len,
+                self.session_inbound_window,
+            )
+            self._send_goaway(0, ErrorCode.FLOW_CONTROL_ERROR)
+            self._transport.close()
+            return
+
         # Update session flow control
         self.session_inbound_window -= payload_len
 
@@ -314,11 +326,28 @@ class Http2Connection:
             self._send_rst_stream(stream_id, ErrorCode.PROTOCOL_ERROR)
             return
 
+        # Per-stream flow control (RFC 9113 5.2.1). Stream.receive_data
+        # performs the decrement; we only check.
+        if payload_len > stream.inbound_window:
+            logger.error(
+                "Stream flow-control violation: payload=%d window=%d",
+                payload_len,
+                stream.inbound_window,
+            )
+            self._send_goaway(0, ErrorCode.FLOW_CONTROL_ERROR)
+            self._transport.close()
+            return
+
         stream.receive_data(data, end_stream, payload_len=payload_len)
 
     def _handle_headers_frame(self, flags: int, stream_id: int, payload: bytes) -> None:
         if flags & FlagHeaders.PRIORITY:
             payload = payload[5:]
+
+        if len(payload) > MAX_HEADER_BLOCK_SIZE:
+            logger.error("HEADERS block exceeds %d bytes", MAX_HEADER_BLOCK_SIZE)
+            self._protocol_error()
+            return
 
         if not (flags & FlagHeaders.END_HEADERS):
             self._pending_headers = bytearray(payload)
@@ -332,6 +361,11 @@ class Http2Connection:
         self, flags: int, stream_id: int, payload: bytes
     ) -> None:
         assert self._pending_headers is not None
+        if len(self._pending_headers) + len(payload) > MAX_HEADER_BLOCK_SIZE:
+            logger.error("CONTINUATION block exceeds %d bytes", MAX_HEADER_BLOCK_SIZE)
+            self._protocol_error()
+            return
+
         self._pending_headers.extend(payload)
         if flags & FlagHeaders.END_HEADERS:
             block = bytes(self._pending_headers)

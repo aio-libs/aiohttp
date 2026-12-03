@@ -59,9 +59,7 @@ from .http import (
     HttpVersion,
     HttpVersion10,
     HttpVersion11,
-    StreamWriter,
 )
-from .http2.adapter import Http2StreamWriter
 from .streams import EMPTY_PAYLOAD, StreamReader
 from .typedefs import DEFAULT_JSON_DECODER, JSONDecoder, RawHeaders
 

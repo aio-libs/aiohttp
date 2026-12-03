@@ -65,5 +65,5 @@ DEFAULT_SETTINGS: dict[Setting, int] = {
     Setting.MAX_CONCURRENT_STREAMS: 2**32 - 1,
     Setting.INITIAL_WINDOW_SIZE: 1048576,  # from 65535
     Setting.MAX_FRAME_SIZE: 16384,
-    Setting.MAX_HEADER_LIST_SIZE: 2**32 - 1,
+    Setting.MAX_HEADER_LIST_SIZE: 128 * 1024,  # from 2**32 - 1
 }
