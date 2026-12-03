@@ -71,6 +71,7 @@ if TYPE_CHECKING:
 
 
 _T = TypeVar("_T")
+_U = TypeVar("_U")
 
 
 class _CloneKwargs(TypedDict, total=False):
@@ -327,6 +328,18 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
     def __iter__(self) -> Iterator[str | RequestKey[Any]]:
         return iter(self._state)
+
+    @overload  # type: ignore[override]
+    def get(self, key: RequestKey[_T], default: None = ...) -> _T | None: ...
+
+    @overload
+    def get(self, key: RequestKey[_T], default: _U) -> _T | _U: ...
+
+    @overload
+    def get(self, key: str, default: Any = ...) -> Any: ...
+
+    def get(self, key: str | RequestKey[_T], default: Any = None) -> Any:
+        return self._state.get(key, default)
 
     ########
 
