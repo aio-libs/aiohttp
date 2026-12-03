@@ -169,10 +169,18 @@ Multipart reference
       Readonly :class:`str` property.
 
 
-.. class:: MultipartReader(headers, content)
+.. class:: MultipartReader(headers, content, *, max_nesting_depth=10)
    :canonical: aiohttp.multipart.MultipartReader
 
    Multipart body reader.
+
+   :param int max_nesting_depth: how many levels of nested ``multipart/*``
+      parts the reader accepts below itself. Each nested reader gets one
+      level less; a part nested deeper raises
+      ``BadHttpMessage`` instead of building
+      another reader. ``0`` rejects any nested multipart part.
+
+      .. versionadded:: 3.15
 
    .. classmethod:: from_response(cls, response)
 

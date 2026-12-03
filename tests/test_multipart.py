@@ -25,6 +25,7 @@ from aiohttp.hdrs import (
     CONTENT_TYPE,
 )
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE, HeadersDictProxy, parse_mimetype
+from aiohttp.http_exceptions import BadHttpMessage
 from aiohttp.multipart import (
     _QP_BLOCK_SIZE,
     BodyPartReader,
@@ -104,6 +105,17 @@ class Stream(StreamReader):
         traceback: TracebackType | None,
     ) -> None:
         self.content.close()
+
+
+def nested_multipart_body(depth: int) -> bytes:
+    """Build a multipart/mixed body with ``depth`` nested multipart parts."""
+    head = "".join(
+        f"--b{i}\r\nContent-Type: multipart/mixed; boundary=b{i + 1}\r\n\r\n"
+        for i in range(depth)
+    )
+    inner = f"--b{depth}\r\nContent-Type: text/plain\r\n\r\nx\r\n--b{depth}--\r\n"
+    tail = "".join(f"\r\n--b{i}--\r\n" for i in reversed(range(depth)))
+    return (head + inner + tail).encode()
 
 
 class Response:
@@ -1004,6 +1016,64 @@ class TestMultipartReader:
             )
             await reader.release()
             assert reader.at_eof()
+
+    async def test_nesting_within_max_nesting_depth(self) -> None:
+        with Stream(nested_multipart_body(3)) as stream:
+            reader: MultipartReader | BodyPartReader | None
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/mixed; boundary=b0"},
+                stream,
+                max_nesting_depth=3,
+            )
+            for _ in range(3):
+                assert isinstance(reader, MultipartReader)
+                reader = await reader.next()
+            assert isinstance(reader, MultipartReader)
+            part = await reader.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.read() == b"x"
+
+    async def test_nesting_beyond_max_nesting_depth(self) -> None:
+        with Stream(nested_multipart_body(4)) as stream:
+            reader: MultipartReader | BodyPartReader | None
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/mixed; boundary=b0"},
+                stream,
+                max_nesting_depth=3,
+            )
+            for _ in range(3):
+                assert isinstance(reader, MultipartReader)
+                reader = await reader.next()
+            assert isinstance(reader, MultipartReader)
+            with pytest.raises(BadHttpMessage, match="nested too deeply"):
+                await reader.next()
+
+    async def test_nesting_depth_with_custom_reader_cls(self) -> None:
+        class CustomReader(aiohttp.MultipartReader):
+            pass
+
+        CustomReader.multipart_reader_cls = CustomReader
+        with Stream(nested_multipart_body(2)) as stream:
+            reader = CustomReader(
+                {CONTENT_TYPE: "multipart/mixed; boundary=b0"},
+                stream,
+                max_nesting_depth=1,
+            )
+            nested = await reader.next()
+            assert isinstance(nested, CustomReader)
+            with pytest.raises(BadHttpMessage, match="nested too deeply"):
+                await nested.next()
+
+    async def test_release_deeply_nested_body(self) -> None:
+        # Without a depth limit, release() recursed once per nesting level
+        # and a ~70 KB body raised RecursionError.
+        with Stream(nested_multipart_body(1000)) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/mixed; boundary=b0"},
+                stream,
+            )
+            with pytest.raises(BadHttpMessage, match="nested too deeply"):
+                await reader.release()
 
     async def test_release_release(self) -> None:
         with Stream(b"--:\r\n\r\necho\r\n--:--") as stream:

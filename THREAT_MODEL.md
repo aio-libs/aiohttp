@@ -693,7 +693,7 @@ boundary at which user-supplied strings can become wire bytes.
 | :--- | :--- | :--- | :--- |
 | 4.1 | Boundary parameter | 70-char cap; missing-boundary raises; HTTP header layer ([§5.1](#51-http1-parser)) catches CR/LF/NUL. | None. |
 | 4.2 | Many small parts | `client_max_size` caps total bytes. `Request.post()` additionally caps the number of form fields at `client_max_fields` (default `1000`, `0` disables) since PR #13738: multipart parts are counted before each part is read, and urlencoded bodies are rejected by `yarl.query_to_pairs` before any pair is materialised. Both paths raise `HTTPRequestEntityTooLarge`. | The cap only covers `Request.post()`. Direct `MultipartReader` / `Request.multipart()` users still get an unbounded part count; a `max_parts` parameter on `MultipartReader` would close that path. **User**: operators sensitive to live-object count should reduce `client_max_fields` and `client_max_size`. |
-| 4.3 | Nested-multipart recursion | `Request.post()` rejects any nested multipart with `ValueError` ("To decode nested multipart you need to use custom reader") (`web_request.py:BaseRequest.post`). | **Direct `MultipartReader` users get unlimited recursion. Add a `max_nesting_depth` parameter (default e.g. 10) to fail cleanly before `RecursionError`.** |
+| 4.3 | Nested-multipart recursion | `Request.post()` rejects any nested multipart with `ValueError` ("To decode nested multipart you need to use custom reader") (`web_request.py:BaseRequest.post`). `MultipartReader` takes `max_nesting_depth` (default `10`) since PR #14585: each nested reader gets one level less, and a part nested deeper raises `BadHttpMessage` before another reader is built (`multipart.py:MultipartReader._get_part_reader`). | None. |
 | 4.4 | Per-part headers bounded | `max_field_size` / `max_headers` plumbed since 5fe9dfb64 (Mar 2026). | None. |
 | 4.5 | Per-part body bounded | Per-iteration size check since 9cc4b917c (Mar 2026). | None. |
 | 4.6 | Filename path traversal | None; verbatim return is the documented behaviour. | **User**: sanitise `BodyPartReader.filename` before opening / saving / reflecting (strip path components, control bytes, known-bad sequences). |
@@ -733,6 +733,9 @@ boundary at which user-supplied strings can become wire bytes.
   multipart header-injection path through `MultipartWriter.append(headers=...)`
   and `Payload(headers=...)` that the main HTTP writer's `_safe_header`
   check did not cover (threat 4.13).
+- **Hardening, no advisory** (PR #14585) — `MultipartReader` gained
+  `max_nesting_depth` (default `10`), so deeply nested `multipart/*`
+  input raises `BadHttpMessage` instead of `RecursionError` (threat 4.3).
 - **PR #12721** (3.14.0) — companion to GHSA-m6qw-4cw2-hm4m:
   `FormData.add_field` now rejects CR / LF / NUL in `name` and
   `filename` (in addition to the previous `content_type` check), so the
