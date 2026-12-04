@@ -428,7 +428,10 @@ class DynamicResource(Resource):
 
             part = _requote_path(part)
             formatter += part
-            pattern += re.escape(part)
+            # Match against the decoded request path (request.rel_url.path_safe),
+            # so the pattern uses the decoded form of the fixed part while
+            # the formatter keeps the encoded form for url_for().
+            pattern += re.escape(_unquote_path(part))
 
         try:
             compiled = re.compile(pattern)
@@ -480,6 +483,10 @@ class PrefixResource(AbstractResource):
         super().__init__(name=name)
         self._prefix = _requote_path(prefix)
         self._prefix2 = self._prefix + "/"
+        # Decoded form of the prefix, used to match the decoded request path
+        # (request.rel_url.path_safe) in StaticResource.resolve().
+        self._decoded_prefix = _unquote_path(self._prefix)
+        self._decoded_prefix2 = self._decoded_prefix + "/"
 
     @property
     def canonical(self) -> str:
@@ -491,6 +498,8 @@ class PrefixResource(AbstractResource):
         assert len(prefix) > 1
         self._prefix = prefix + self._prefix
         self._prefix2 = self._prefix + "/"
+        self._decoded_prefix = _unquote_path(self._prefix)
+        self._decoded_prefix2 = self._decoded_prefix + "/"
 
     def raw_match(self, prefix: str) -> bool:
         return False
@@ -611,14 +620,19 @@ class StaticResource(PrefixResource):
         norm_path = os.path.normpath(path)
         if IS_WINDOWS:
             norm_path = norm_path.replace("\\", "/")
-        if not norm_path.startswith(self._prefix2) and norm_path != self._prefix:
+        if (
+            not norm_path.startswith(self._decoded_prefix2)
+            and norm_path != self._decoded_prefix
+        ):
             return None, set()
 
         allowed_methods = self._allowed_methods
         if method not in allowed_methods:
             return None, allowed_methods
 
-        match_dict = {"filename": _unquote_path_safe(path[len(self._prefix) + 1 :])}
+        match_dict = {
+            "filename": _unquote_path_safe(path[len(self._decoded_prefix) + 1 :])
+        }
         return (UrlMappingMatchInfo(match_dict, self._routes[method]), allowed_methods)
 
     def __len__(self) -> int:
@@ -1102,7 +1116,16 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
             # the index key will be `/core` since index is based on the
             # url parts split by `/`
             index_key = index_key.partition("{")[0].rpartition("/")[0]
-        return index_key.rstrip("/") or "/"
+        index_key = index_key.rstrip("/") or "/"
+        if isinstance(resource, (DynamicResource, PrefixResource)):
+            # Dynamic and prefix resources are registered by their encoded
+            # canonical path, but resolution walks the decoded request path
+            # (request.rel_url.path_safe), so index them by the decoded form
+            # or routes with percent-encodable fixed segments (space,
+            # non-ASCII) can never be found. Plain resources keep the
+            # registered path as-is.
+            index_key = _unquote_path(index_key)
+        return index_key
 
     def index_resource(self, resource: AbstractResource) -> None:
         """Add a resource to the resource index."""
@@ -1265,3 +1288,16 @@ def _requote_path(value: str) -> str:
     if "%" in value:
         result = result.replace("%25", "%")
     return result
+
+
+def _unquote_path(value: str) -> str:
+    """Return the decoded form of an encoded path.
+
+    Decodes percent-encoded sequences the same way ``yarl.URL.path_safe``
+    presents the request path used for matching, i.e. every sequence except
+    ``%2F`` and ``%25`` is decoded. This makes the encoded canonical path
+    of a resource comparable with the decoded path resolution walks.
+    """
+    if "%" not in value:
+        return value
+    return URL.build(path=value, encoded=True).path_safe
