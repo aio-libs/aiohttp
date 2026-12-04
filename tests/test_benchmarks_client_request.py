@@ -2,7 +2,7 @@
 
 import asyncio
 from http.cookies import BaseCookie
-from typing import TYPE_CHECKING, Protocol, Unpack
+from typing import TYPE_CHECKING, Any, Protocol, Unpack
 
 import pytest
 from multidict import CIMultiDict
@@ -17,7 +17,8 @@ from aiohttp.client_reqrep import (
 )
 from aiohttp.cookiejar import CookieJar
 from aiohttp.helpers import TimerNoop
-from aiohttp.http_writer import HttpVersion11
+from aiohttp.http_version import HttpVersion11
+from aiohttp.http_writer import StreamWriter
 from aiohttp.tracing import Trace
 
 
@@ -181,6 +182,8 @@ def test_send_client_request_one_hundred(
             """Swallow writes."""
 
     class MockProtocol(asyncio.BaseProtocol):
+        version = HttpVersion11
+
         def __init__(self) -> None:
             self.transport = MockTransport()
 
@@ -203,6 +206,9 @@ def test_send_client_request_one_hundred(
             self.transport = None
             self.protocol = MockProtocol()
             self._connector = MockConnector()
+
+        def create_writer(self, **kwargs: Any) -> Any:
+            return StreamWriter(self.protocol, None, **kwargs)  # type: ignore[arg-type]
 
     conn = MockConnection()
 

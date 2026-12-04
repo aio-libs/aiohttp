@@ -43,8 +43,8 @@ from .helpers import (
     sentinel,
     set_exception,
 )
+from .http import HttpVersion
 from .http_parser import RawRequestMessage
-from .http_writer import HttpVersion
 from .multipart import BodyPartReader, MultipartReader
 from .streams import EmptyStreamReader, StreamReader
 from .typedefs import (

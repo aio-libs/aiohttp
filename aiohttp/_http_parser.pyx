@@ -36,7 +36,7 @@ from .http_parser import (
     _has_authority,
     parse_content_encoding as _parse_content_encoding,
 )
-from .http_writer import (
+from .http_version import (
     HttpVersion as _HttpVersion,
     HttpVersion10 as _HttpVersion10,
     HttpVersion11 as _HttpVersion11,
