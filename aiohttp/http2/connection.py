@@ -977,6 +977,7 @@ class Http2Protocol(BaseProtocol):
         # cancel all
         if self._connection is not None:
             self._connection._cancel_streams(0, exc)
+            self._connection.close()
 
     # ------------------------------------------------------------------
     # Backpressure
@@ -1033,6 +1034,7 @@ class Http2Protocol(BaseProtocol):
         del max_line_size, max_field_size, max_headers  # HTTP/1.1
 
         self._read_timeout = read_timeout
+        # we probably want to remove this
         self._auto_decompress = auto_decompress
 
     # ------------------------------------------------------------------

@@ -775,7 +775,7 @@ class BaseConnector:
     ) -> Connection:
         """Get from pool or create new connection."""
         key = req.connection_key
-        if (conn := await self._get(key, traces)) is not None:
+        if (conn := await self._get(key, traces, req)) is not None:
             # If we do not have to wait and we can get a connection from the pool
             # we can avoid the timeout ceil logic and directly return the connection
             if req.proxy:
@@ -785,7 +785,7 @@ class BaseConnector:
         async with ceil_timeout(timeout.connect, timeout.ceil_threshold):
             if self._available_connections(key) <= 0:
                 await self._wait_for_available_connection(key, traces)
-                if (conn := await self._get(key, traces)) is not None:
+                if (conn := await self._get(key, traces, req)) is not None:
                     if req.proxy:
                         self._update_proxy_auth_header_and_build_proxy_req(req)
                     return conn
@@ -909,7 +909,10 @@ class BaseConnector:
             attempts += 1
 
     async def _get(
-        self, key: "ConnectionKey", traces: list["Trace"]
+        self,
+        key: "ConnectionKey",
+        traces: list["Trace"],
+        req: ClientRequest | None = None,
     ) -> Connection | None:
         """Get next reusable connection for the key or None.
 
@@ -957,7 +960,7 @@ class BaseConnector:
                         except BaseException:
                             self._release_acquired(key, proto)
                             raise
-                return await self._connection_factory(self, key, proto, self._loop)
+                return await self._connection_factory(self, key, proto, self._loop, req)
 
             # Connection cannot be reused, close it
             transport = proto.transport

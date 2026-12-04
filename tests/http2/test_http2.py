@@ -8,6 +8,7 @@ Categories:
 """
 
 import asyncio
+import gzip
 import struct
 from collections.abc import Generator
 from typing import Any
@@ -870,6 +871,79 @@ class TestIncomingResponses:
         r1, r2 = await asyncio.gather(t1, t2)
         assert r1.status == 200
         assert r2.status == 201
+
+    async def test_reused_connection_uses_current_request_stream_config(
+        self, h2_client: Any, monkeypatch: Any
+    ) -> None:
+        """A reused HTTP/2 connection must configure each stream from its request.
+
+        The first request leaves auto_decompress=True on the shared protocol.
+        The second request opts out and supplies a different read_bufsize. Its
+        stream must use those new values rather than inheriting protocol state.
+        """
+        session, transport, _ = h2_client
+
+        stream_configs: list[Any] = []
+        stream_protocols: list[Http2Protocol] = []
+        original_create_stream = Http2Protocol.create_stream
+
+        async def capture_create_stream(
+            proto: Http2Protocol, *args: Any, **kwargs: Any
+        ) -> Stream:
+            stream_configs.append(kwargs.get("config"))
+            stream_protocols.append(proto)
+            return await original_create_stream(proto, *args, **kwargs)
+
+        monkeypatch.setattr(Http2Protocol, "create_stream", capture_create_stream)
+
+        # Complete a first request with the default auto_decompress=True.
+        first_request = asyncio.create_task(session.get(URL))
+        await asyncio.sleep(0.01)
+        proto = transport._protocol
+        assert proto is not None
+        assert len(stream_configs) == 1
+        proto.data_received(
+            build_headers_frame(1, [(":status", "200")], end_stream=True)
+        )
+        first_response = await first_request
+        await first_response.read()
+        h2_connection = proto._connection
+        assert h2_connection is not None
+
+        # Reuse the same multiplexed connection, but change both per-request
+        # stream settings. The body lets us verify that decompression is truly
+        # disabled, not merely that the config object was populated correctly.
+        read_bufsize = 4096
+        second_request = asyncio.create_task(
+            session.get(URL, auto_decompress=False, read_bufsize=read_bufsize)
+        )
+        await asyncio.sleep(0.01)
+
+        assert len(stream_configs) == 2
+        assert stream_protocols == [proto, proto]
+        assert proto._connection is h2_connection
+
+        config = stream_configs[1]
+        assert config is not None
+        assert config.auto_decompress is False
+        assert config.read_bufsize == read_bufsize
+
+        stream_id = next(iter(h2_connection.streams))
+        original_body = b"this response must remain compressed"
+        compressed_body = gzip.compress(original_body)
+        proto.data_received(
+            build_headers_frame(
+                stream_id,
+                [(":status", "200"), ("content-encoding", "gzip")],
+                end_stream=False,
+            )
+        )
+        proto.data_received(
+            build_data_frame(stream_id, compressed_body, end_stream=True)
+        )
+
+        second_response = await second_request
+        assert await second_response.read() == compressed_body
 
     @pytest.mark.asyncio
     async def test_redirect_headers(self, h2_client: Any) -> None:  # type: ignore[misc]
