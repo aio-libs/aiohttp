@@ -901,7 +901,7 @@ async def test_decoded_raw_match_regex(aiohttp_client: AiohttpClient) -> None:
     ("route_definition", "request_path"),
     (
         ("/hello world/{name}", "/hello%20world/john"),
-        ("/café/{name}", "/caf%C3%A9/john"),
+        ("/naïve/{name}", "/na%C3%AFve/john"),
         ("/a,b/{name}", "/a%2Cb/john"),
     ),
 )
