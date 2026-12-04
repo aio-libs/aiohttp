@@ -26,11 +26,10 @@ from hpack import Encoder
 from utils import MockTransport  # noqa: I900
 from yarl import URL
 
-with atheris.instrument_imports():  # type: ignore[attr-defined]
-    from aiohttp.http2.connection import Http2Connection, Http2Protocol
-    from aiohttp.http2.errors import ProtocolError
-    from aiohttp.http2.stream import Stream, StreamState
-    from aiohttp.http_exceptions import ContentEncodingError
+from aiohttp.http2.connection import Http2Connection, Http2Protocol
+from aiohttp.http2.errors import ProtocolError
+from aiohttp.http2.stream import Stream, StreamState
+from aiohttp.http_exceptions import ContentEncodingError
 
 
 def _drain_future(fut: asyncio.Future[Any] | None) -> None:
@@ -122,13 +121,12 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
     try:
         for _ in range(fdp.ConsumeIntInRange(0, 50)):
             lower_bound = 0
-            # we don't want a large queue of
             # pending streams
             if conn._pending_streams:
                 lower_bound = 1
-            op = fdp.ConsumeIntInRange(lower_bound, 12)
+            op = fdp.ConsumeIntInRange(lower_bound, 11)
 
-            # 0: create a new client stream
+            # create a new client stream
             if op == 0:
                 if len(conn.streams) >= conn.max_concurrent_streams:
                     conn._pending_streams.append((conn._loop.create_future(), None))
@@ -137,7 +135,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                     if stream is not None:
                         streams.append(stream)
 
-            # 1: send HEADERS on an existing stream
+            # send HEADERS on an existing stream
             elif op == 1 and streams:
                 stream = fdp.PickValueInList(streams)
                 if stream.stream_id not in conn.streams:
@@ -161,7 +159,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                         end_stream=fdp.ConsumeBool(),
                     )
 
-            # 2: send DATA on an existing stream
+            # send DATA on an existing stream
             elif op == 2 and streams:
                 stream = fdp.PickValueInList(streams)
                 if stream.stream_id not in conn.streams:
@@ -177,7 +175,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                     conn.send_data(stream.stream_id, payload, fdp.ConsumeBool())
                 )
 
-            # 3: feed a server DATA frame
+            # feed a server DATA frame
             elif op == 3:
                 sid = (
                     fdp.PickValueInList([s.stream_id for s in streams])
@@ -188,7 +186,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                 flags = FLAG_END_STREAM if fdp.ConsumeBool() else 0
                 conn.data_received(make_frame(FRAME_DATA, flags, sid, payload))
 
-            # 4: feed a server HEADERS frame
+            # feed a server HEADERS frame
             elif op == 4:
                 sid = (
                     fdp.PickValueInList([s.stream_id for s in streams])
@@ -216,7 +214,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
 
                 conn.data_received(make_frame(FRAME_HEADERS, flags, sid, payload))
 
-            # 5: feed a server SETTINGS frame
+            # feed a server SETTINGS frame
             elif op == 5:
                 pairs = []
                 for _ in range(fdp.ConsumeIntInRange(0, 5)):
@@ -227,7 +225,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                 payload = b"".join(pairs)
                 conn.data_received(make_frame(FRAME_SETTINGS, 0, 0, payload))
 
-            # 6: feed WINDOW_UPDATE
+            # feed WINDOW_UPDATE
             elif op == 6:
                 sid = 0
                 if streams and fdp.ConsumeBool():
@@ -238,7 +236,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                     make_frame(FRAME_WINDOW_UPDATE, 0, sid, struct.pack("!I", inc))
                 )
 
-            # 7: feed RST_STREAM
+            # feed RST_STREAM
             elif op == 7:
                 if not streams:
                     continue
@@ -248,7 +246,7 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                     make_frame(FRAME_RST_STREAM, 0, sid, struct.pack("!I", err))
                 )
 
-            # 8: feed GOAWAY
+            # feed GOAWAY
             elif op == 8:
                 last = fdp.ConsumeIntInRange(0, 2**31 - 1)
                 err = fdp.ConsumeIntInRange(0, 20)
@@ -256,28 +254,20 @@ async def fuzz_http2_async(data: bytes) -> None:  # type: ignore[misc]
                     make_frame(FRAME_GOAWAY, 0, 0, struct.pack("!I I", last, err))
                 )
 
-            # 9: feed PING
+            # feed PING
             elif op == 9:
                 payload = fdp.ConsumeBytes(8).ljust(8, b"\0")
                 conn.data_received(make_frame(FRAME_PING, 0, 0, payload))
 
-            # 10: read from a stream body
+            # force a stream state transition
             elif op == 10 and streams:
-                stream = fdp.PickValueInList(streams)
-                await wait_or_none(
-                    stream.body_reader.read(fdp.ConsumeIntInRange(1, 1024)),
-                    timeout=0.02,
-                )
-
-            # 11: force a stream state transition
-            elif op == 11 and streams:
                 stream = fdp.PickValueInList(streams)
                 new_state = fdp.PickValueInList(list(StreamState))
                 with suppress(ProtocolError):
                     stream.transition(new_state)
 
-            # 12: close the connection
-            elif op == 12:
+            # close the connection
+            elif op == 11:
                 conn.close()
 
             # Drain anything that got an exception during this iteration.

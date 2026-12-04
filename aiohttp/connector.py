@@ -323,13 +323,16 @@ class H2Connection(Connection):
         return await protocol.read_stream(self.stream_id)  # type: ignore[attr-defined,no-any-return]
 
     def close(self) -> None:
-        self._notify_release()
+        # non-fatal unless the protocol is closing
+        super().release()
+
         if self._protocol is not None and not self._h2_stream.closed_event.is_set():
             self._h2_stream.cancel(ClientConnectionError("Stream closed"))
         self._protocol = None
 
     def release(self) -> None:
-        self._notify_release()
+        super().release()
+
         if self._protocol is not None and not self._h2_stream.closed_event.is_set():
             self._h2_stream.cancel(ClientConnectionError("Stream released"))
         self._protocol = None
@@ -906,11 +909,14 @@ class BaseConnector:
         else:
             return None
 
-        conns = target[key].copy()
-
         t1 = monotonic()
-        while conns:
-            proto, t0 = conns.popleft()
+        while target[key]:
+            if not multiplexed:
+                proto, t0 = target[key].popleft()
+            else:
+                # peek; we will break later if the connection
+                # can't be reused
+                proto, t0 = target[key][0]
             # We will we reuse the connection if its connected and
             # the keepalive timeout has not been exceeded
             if proto.is_connected() and (
@@ -922,7 +928,7 @@ class BaseConnector:
                 # is "reclaimed"
                 # The key should be only dropped if the connection
                 # can not be reused at all (e.g., because of a timeout or another exception)
-                if not conns and key in self._conns:
+                if not multiplexed and not self._conns[key]:
                     # The very last connection was reclaimed: drop the key
                     del self._conns[key]
                 self._acquired.add(proto)
@@ -935,9 +941,6 @@ class BaseConnector:
                         except BaseException:
                             self._release_acquired(key, proto)
                             raise
-                if not multiplexed and key in self._conns:
-                    # persist changes
-                    self._conns[key] = conns
                 return await self._connection_factory(self, key, proto, self._loop)
 
             # Connection cannot be reused, close it
@@ -946,6 +949,9 @@ class BaseConnector:
             # only for SSL transports
             if not self._cleanup_closed_disabled and key.is_ssl:
                 self._cleanup_closed_transports.append(transport)
+
+            if multiplexed:
+                break
 
         # No more connections: drop the key
         # if multiplexed is True, there is a risk that

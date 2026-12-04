@@ -112,6 +112,8 @@ class LiveConn:
 
 
 class MockRequest:
+    _response_params: dict[str, Any] = {}
+
     def __init__(self, host_id: int) -> None:
         host = f"127.0.0.{host_id + 1}"
         self.connection_key = ConnectionKey(
