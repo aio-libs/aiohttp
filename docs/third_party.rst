@@ -309,3 +309,7 @@ ask to raise the status.
 
 - `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+- `aiohttp-allswap-sdk <https://github.com/mh185/aiohttp-allswap-sdk>`_
+  Async ``aiohttp`` client and middleware for
+  `AllSwap multi-chain address & memo validation <https://allswap.io/tools/address-validator>`_
+  across 46 blockchains.
