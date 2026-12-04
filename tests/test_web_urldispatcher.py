@@ -896,6 +896,64 @@ async def test_decoded_raw_match_regex(aiohttp_client: AiohttpClient) -> None:
         assert resp.status == 404  # should only match decoded url
 
 
+@pytest.mark.parametrize(
+    ("route_definition", "request_path"),
+    (
+        ("/hello world/{name}", "/hello%20world/john"),
+        ("/café/{name}", "/caf%C3%A9/john"),
+        ("/a,b/{name}", "/a%2Cb/john"),
+    ),
+)
+async def test_dynamic_route_with_percent_encoded_fixed_segment(
+    aiohttp_client: AiohttpClient, route_definition: str, request_path: str
+) -> None:
+    # Regression test for #13433: dynamic routes whose fixed segment contains
+    # characters that need percent-encoding (space, non-ASCII, comma) were
+    # unreachable because registration indexed them by the encoded form
+    # while resolution walked the decoded request path.
+    app = web.Application()
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.match_info["name"])
+
+    app.router.add_get(route_definition, handler, name="resource")
+    client = await aiohttp_client(app)
+
+    async with client.get(request_path) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "john"
+
+    # The URL produced by url_for() must route back to the resource.
+    url = str(app.router["resource"].url_for(name="john"))
+    async with client.get(url) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "john"
+
+
+async def test_static_prefix_with_percent_encoded_segment(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+) -> None:
+    # Regression test for #13433: the same mismatch as for dynamic routes
+    # applied to static prefixes, which were stored encoded but compared
+    # against the decoded request path.
+    my_file = tmp_path / "file.txt"
+    my_file.write_text("static-ok")
+
+    app = web.Application()
+    app.router.add_static("/static dir", tmp_path, name="static")
+    client = await aiohttp_client(app)
+
+    async with client.get("/static%20dir/file.txt") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "static-ok"
+
+    # The URL produced by url_for() must route back to the resource.
+    url = str(app.router["static"].url_for(filename="file.txt"))
+    async with client.get(url) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "static-ok"
+
+
 async def test_order_is_preserved(aiohttp_client: AiohttpClient) -> None:
     """Test route order is preserved.
 
