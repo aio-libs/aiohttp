@@ -1,0 +1,1 @@
+Implemented multidict C-API for the http writer -- by :user:`Vizonex`.
