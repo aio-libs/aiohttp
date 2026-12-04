@@ -90,6 +90,12 @@ _TARGET_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
 VERSRE: Final[Pattern[str]] = re.compile(r"HTTP/(\d)\.(\d)", re.ASCII)
 DIGITS: Final[Pattern[str]] = re.compile(r"\d+", re.ASCII)
 HEXDIGITS: Final[Pattern[bytes]] = re.compile(rb"[0-9a-fA-F]+")
+# "close" as an element of the Connection list. As in llhttp, it may be
+# followed by whitespace and anything else: that is not a valid connection
+# option, but wrongly keeping a connection open is riskier than closing it.
+_CONNECTION_CLOSE_RE: Final[Pattern[str]] = re.compile(
+    r"(?:^|,)[ \t]*close(?![^ \t,])", re.ASCII | re.IGNORECASE
+)
 
 
 def _has_authority(target: str) -> bool:
@@ -673,7 +679,7 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                 if token and token.isascii()
             }
 
-            if "close" in conn_tokens:
+            if _CONNECTION_CLOSE_RE.search(conn_values):
                 close_conn = True
             elif "keep-alive" in conn_tokens:
                 close_conn = False
