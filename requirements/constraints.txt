@@ -60,7 +60,7 @@ click==8.5.1
     # via
     #   pip-tools
     #   towncrier
-coverage==7.17.5
+coverage==7.18.0
     # via
     #   -r requirements/test-common.in
     #   pytest-cov
