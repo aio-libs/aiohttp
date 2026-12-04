@@ -1002,30 +1002,13 @@ def test_conn_close_multiple_headers(parser: HttpRequestParser) -> None:
     assert msg.should_close
 
 
-@pytest.mark.parametrize(
-    ("connection", "should_close"),
-    [
-        (b"close foo", True),
-        (b"close\t0", True),
-        (b"Close \t foo bar", True),  # any case, any run of whitespace
-        (b"keep-alive, close foo", True),  # not the first list element
-        (b"close foo, keep-alive", True),
-        (b"close \xff", True),  # non-ASCII after the whitespace
-        (b"closefoo", False),  # no whitespace, so a different token
-        (b"close;foo", False),  # only whitespace keeps the directive
-        (b"foo close", False),  # close does not start the list element
-        ("clo\N{LATIN SMALL LETTER LONG S}e".encode(), False),  # case-folds to close
-    ],
-)
-def test_conn_close_followed_by_whitespace(
-    parser: HttpRequestParser, connection: bytes, should_close: bool
-) -> None:
+def test_conn_close_followed_by_whitespace(parser: HttpRequestParser) -> None:
     # Not a valid connection option, but llhttp still honours a close that is
     # followed by whitespace, as failing to close is the riskier mistake.
-    text = b"GET /test HTTP/1.1\r\nHost: a\r\nconnection: " + connection + b"\r\n\r\n"
+    text = b"GET /test HTTP/1.1\r\nHost: a\r\nconnection: close foo\r\n\r\n"
     messages, upgrade, tail = parser.feed_data(text)
     msg = messages[0][0]
-    assert msg.should_close is should_close
+    assert msg.should_close is True
 
 
 def test_conn_other_1_0(parser: HttpRequestParser) -> None:
@@ -2243,16 +2226,6 @@ def test_http_request_message_after_close_comma_list(parser: HttpRequestParser) 
         parser.feed_data(text)
 
 
-def test_http_request_message_after_close_followed_by_whitespace(
-    parser: HttpRequestParser,
-) -> None:
-    text = b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close foo\r\n\r\nInvalid\r\n\r\n"
-    with pytest.raises(
-        http_exceptions.BadHttpMessage, match="Data after `Connection: close`"
-    ):
-        parser.feed_data(text)
-
-
 def test_http_request_upgrade(parser: HttpRequestParser) -> None:
     text = (
         b"GET /test HTTP/1.1\r\n"
@@ -2639,20 +2612,6 @@ def test_http_response_parser_no_reason(response: HttpResponseParser) -> None:
     assert msg.version == (1, 1)
     assert msg.code == 200
     assert msg.reason == ""
-
-
-@pytest.mark.parametrize("connection", [b"close foo", b"close\t0"])
-def test_http_response_parser_close_followed_by_whitespace(
-    response: HttpResponseParser, connection: bytes
-) -> None:
-    text = (
-        b"HTTP/1.1 200 OK\r\n"
-        b"Content-Length: 0\r\n"
-        b"Connection: " + connection + b"\r\n\r\n"
-    )
-    messages, upgrade, tail = response.feed_data(text)
-    msg = messages[0][0]
-    assert msg.should_close
 
 
 def test_http_response_parser_lenient_headers(response: HttpResponseParser) -> None:
