@@ -1,1 +1,1 @@
-Fixed dynamic routes and static prefixes with percent-encodable fixed segments (e.g. a space or non-ASCII characters) being unreachable -- requests returned 404 and URLs produced by ``url_for()`` could not be routed back -- by :user:`shengwen0928`.
+Fixed dynamic routes and static prefixes whose fixed segments need percent-encoding (e.g. a space or non-ASCII characters) being unreachable -- requests returned 404 and URLs produced by ``url_for()`` could not be routed back -- by :user:`shengwen0928`.
