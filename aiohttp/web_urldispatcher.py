@@ -450,8 +450,17 @@ class DynamicResource(Resource):
         assert prefix.startswith("/")
         assert not prefix.endswith("/")
         assert len(prefix) > 1
-        self._pattern = re.compile(re.escape(prefix) + self._pattern.pattern)
-        self._formatter = prefix + self._formatter
+        # Match against the decoded request path (request.rel_url.path_safe),
+        # so the pattern uses the decoded form of the prefix while the
+        # formatter keeps the encoded form for url_for() — the same split
+        # as in __init__. Otherwise a subapp mounted at a percent-encodable
+        # prefix (e.g. '/app%20dir') leaves its dynamic children
+        # unreachable: the pattern would expect the encoded prefix while
+        # resolve() passes the decoded path.
+        self._pattern = re.compile(
+            re.escape(_unquote_path(prefix)) + self._pattern.pattern
+        )
+        self._formatter = _requote_path(prefix) + self._formatter
 
     def _match(self, path: str) -> dict[str, str] | None:
         match = self._pattern.fullmatch(path)
@@ -703,7 +712,18 @@ class StaticResource(PrefixResource):
         for _file in sorted(dir_index):
             # show file url as relative to static path
             rel_path = _file.relative_to(self._directory).as_posix()
-            quoted_file_url = _quote_path(f"{self._prefix}/{rel_path}")
+            # Build the link with url_for(): self._prefix is already
+            # encoded, so quoting it again would double-encode it
+            # (e.g. '/static%2520dir/file.txt'). url_for() keeps the
+            # encoded prefix as-is and quotes the filename once.
+            # append_version=False preserves the listing's previous
+            # behaviour of not adding a version query string.
+            # url_for() returns a relative URL when the resource is
+            # mounted at the root (empty prefix), so make the link
+            # absolute in that case.
+            quoted_file_url = str(self.url_for(filename=rel_path, append_version=False))
+            if not quoted_file_url.startswith("/"):
+                quoted_file_url = f"/{quoted_file_url}"
 
             # if file is a directory, add '/' to the end of the name
             if _file.is_dir():
