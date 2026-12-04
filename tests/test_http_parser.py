@@ -926,7 +926,16 @@ def test_conn_close_multiple_headers(parser) -> None:
     assert msg.should_close
 
 
-def test_conn_other_1_0(parser) -> None:
+def test_conn_close_followed_by_whitespace(parser: HttpRequestParser) -> None:
+    # Not a valid connection option, but llhttp still honours a close that is
+    # followed by whitespace, as failing to close is the riskier mistake.
+    text = b"GET /test HTTP/1.1\r\nHost: a\r\nconnection: close foo\r\n\r\n"
+    messages, upgrade, tail = parser.feed_data(text)
+    msg = messages[0][0]
+    assert msg.should_close is True
+
+
+def test_conn_other_1_0(parser: HttpRequestParser) -> None:
     text = b"GET /test HTTP/1.0\r\nconnection: test\r\n\r\n"
     messages, upgrade, tail = parser.feed_data(text)
     msg = messages[0][0]
