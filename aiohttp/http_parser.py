@@ -87,6 +87,9 @@ _FIELD_VALUE_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(
     r"[\x00-\x08\x0a-\x1f\x7f]"
 )
 _TARGET_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
+_CONNECTION_CLOSE_RE: Final[Pattern[str]] = re.compile(
+    r"(?:^|,)[ \t]*close(?![^ \t,])", re.ASCII | re.IGNORECASE
+)
 
 
 def _has_authority(target: str) -> bool:
@@ -639,7 +642,7 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                 if token and token.isascii()
             }
 
-            if "close" in conn_tokens:
+            if _CONNECTION_CLOSE_RE.search(conn_values):
                 close_conn = True
             elif "keep-alive" in conn_tokens:
                 close_conn = False
