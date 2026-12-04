@@ -4744,7 +4744,7 @@ async def test_create_connection_uses_loop_when_aiofastnet_missing() -> None:
         )
 
     r1, r2 = loop.create_connection.return_value
-    assert result == (r1, r2._handler)
+    assert result == (r1, r2)
     expected_kwargs: dict[str, Any] = {
         "ssl": None,
         "sock": sock,

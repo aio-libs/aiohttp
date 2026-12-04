@@ -4,60 +4,46 @@ from typing import Any
 from .client_proto import ResponseHandler
 from .http2.adapter import _get_version
 from .http2.connection import Http2Protocol
+from .log import client_logger
 
 
-class HttpDispatcherProtocol(asyncio.Protocol):
-    """Protocol that switches between HTTP/1.1 and HTTP/2 based on ALPN."""
+class _PreNegotiationProtocol(asyncio.Protocol):
+    """Placeholder that holds the transport until ALPN is resolved.
 
-    __slots__ = ("_loop", "_transport", "_handler")
+    Exists only to prevent the transport from delivering application data
+    before the real protocol is chosen. Reading is paused in
+    ``connection_made`` and only resumed by the caller once a real handler
+    is installed. Not used when ALPN is not needed (plain HTTP, no h2
+    support on our side, Unix sockets, named pipes).
+    """
 
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
-        self._transport: asyncio.Transport | None = None
-        self._handler: asyncio.Protocol | None = None
+    __slots__ = ()
 
-    # ---- Transport callbacks forwarded to the real handler ----
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        if self._handler:
-            return self._handler.connection_made(transport)
+        # apparently, BaseTransport doesn't have `pause_reading`
+        transport.pause_reading()
 
-        self._transport = transport  # type: ignore[assignment]
+    def data_received(self, data: bytes) -> None:  # pragma: no cover
+        raise RuntimeError("data received before ALPN negotiation completed")
 
-        # Determine ALPN after TLS is established
-        alpn_protocol: str = _get_version(transport)
+    def eof_received(self) -> bool:
+        return False
 
-        if alpn_protocol == "h2":
-            self._handler = Http2Protocol(self._loop)
-        else:
-            self._handler = ResponseHandler(self._loop)
+    def connection_lost(self, exc: BaseException | None) -> None:
+        pass
 
-        # Hand the real transport to the handler. The handler will now own
-        # all incoming data and callbacks.
-        self._handler.connection_made(transport)
 
-    def __getattribute__(self, name: str) -> Any:
-        if (
-            not name.startswith("__")
-            and name
-            not in {
-                "connection_made",
-                "__getattribute__",
-                "_handler",
-                "_transport",
-                "_loop",
-            }
-            and self._handler is not None
-        ):
-            return getattr(self._handler, name)
-        return super().__getattribute__(name)
+def _select_protocol(
+    loop: asyncio.AbstractEventLoop, transport: asyncio.BaseTransport
+) -> Any:
+    """Return the handler for the negotiated ALPN protocol.
 
-    def __setattr__(self, name: str, value: Any) -> None:
-        if (
-            name not in {"_handler", "_transport", "_loop"}
-            and self._handler is not None
-        ):
-            return self._handler.__setattr__(name, value)
-        return super().__setattr__(name, value)
-
-    def __delattr__(self, name: str) -> None:
-        return self._handler.__delattr__(name)
+    ``transport`` must already be in the post-handshake state (either a
+    freshly-created TLS transport or the transport returned by
+    ``loop.start_tls``).
+    """
+    alpn = _get_version(transport)
+    client_logger.debug("negotiated ALPN protocol: %r", alpn)
+    if alpn == "h2":
+        return Http2Protocol(loop)
+    return ResponseHandler(loop)

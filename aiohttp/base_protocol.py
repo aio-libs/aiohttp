@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from .client_exceptions import ClientConnectionResetError
 from .helpers import set_exception
+from .http_version import HttpVersion, HttpVersion11
 from .tcp_helpers import tcp_nodelay
 
 if TYPE_CHECKING:
@@ -44,8 +45,7 @@ class BaseProtocol(asyncio.Protocol):
 
         self.transport: asyncio.Transport | None = None
         # proto version
-        # we can't set the default due to a circular import
-        self.version: Any = None
+        self.version: HttpVersion = HttpVersion11
 
     @property
     def connected(self) -> bool:

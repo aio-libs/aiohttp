@@ -40,6 +40,7 @@ from aiohttp.http2.settings import (
 )
 from aiohttp.http2.stream import MAX_DECOMPRESS_SIZE, Stream, StreamState
 from aiohttp.http_exceptions import ContentEncodingError
+from aiohttp.http_protocol import _select_protocol
 
 # if it's a real URL it hangs (missing mock?)
 URL = "https://127.3.3.3"
@@ -101,7 +102,10 @@ async def h2_client() -> Any:  # returns a generator of (session, transport, pro
         protocol_factory: Any, *args: Any, **kwargs: Any
     ) -> tuple[MockH2Transport, Http2Protocol]:
         nonlocal protocol_instance
-        protocol_instance = protocol_factory()  # Http2Protocol()
+        # Bypasses the placeholder pause/swap; picks the handler the way
+        # create_connection() would.
+        protocol_instance = _select_protocol(asyncio.get_running_loop(), transport)
+        assert isinstance(protocol_instance, Http2Protocol)
         protocol_instance.connection_made(transport)
         transport._protocol = protocol_instance
         return transport, protocol_instance

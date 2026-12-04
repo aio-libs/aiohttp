@@ -58,7 +58,7 @@ from .http2.connection import HTTP2_ENABLED
 from .http2.stream import StreamConfig
 from .http2.synchro import HostProbeSynchronizer
 from .http_parser import RawResponseMessage
-from .http_protocol import HttpDispatcherProtocol
+from .http_protocol import _PreNegotiationProtocol, _select_protocol
 from .http_writer import StreamWriter
 from .log import client_logger
 from .resolver import DefaultResolver
@@ -111,13 +111,17 @@ if TYPE_CHECKING:
 
 async def create_connection(
     loop: asyncio.AbstractEventLoop,
-    protocol_factory: Callable[[], ResponseHandler],
+    protocol_factory: Callable[[], Any],
     *,
     ssl: SSLContext | None,
     sock: socket.socket,
     server_hostname: str | None,
     ssl_shutdown_timeout: float | None = None,
-) -> tuple[asyncio.Transport, ResponseHandler]:
+    negotiate_alpn: bool = False,
+) -> tuple[asyncio.Transport, Any]:
+    if negotiate_alpn:
+        protocol_factory = _PreNegotiationProtocol
+
     if aiofastnet is not None:
         transport, proto = await aiofastnet.create_connection(
             loop,
@@ -135,13 +139,25 @@ async def create_connection(
             server_hostname=server_hostname,
             ssl_shutdown_timeout=ssl_shutdown_timeout,
         )
-    return transport, proto._handler  # type: ignore[attr-defined]
+
+    if not negotiate_alpn:
+        return transport, proto
+
+    handler = _select_protocol(loop, transport)
+    transport.set_protocol(handler)
+    try:
+        handler.connection_made(transport)
+        transport.resume_reading()
+    except BaseException:
+        transport.close()
+        raise
+    return transport, handler
 
 
 async def start_tls(
     loop: asyncio.AbstractEventLoop,
     transport: asyncio.Transport,
-    protocol: HttpDispatcherProtocol | ResponseHandler,
+    protocol: ResponseHandler,
     sslcontext: SSLContext,
     *,
     server_hostname: str | None,
@@ -460,7 +476,7 @@ class BaseConnector:
         ] = defaultdict(OrderedDict)
 
         self._loop = loop
-        self._factory = functools.partial(HttpDispatcherProtocol, loop=loop)
+        self._factory = functools.partial(ResponseHandler, loop=loop)
 
         # start keep-alive connection cleanup task
         self._cleanup_handle: asyncio.TimerHandle | None = None
@@ -1522,8 +1538,11 @@ class TCPConnector(BaseConnector):
         req: ClientRequestBase,
         timeout: "ClientTimeout",
         client_error: type[Exception] = ClientConnectorError,
+        negotiate_alpn: bool | None = None,
         **kwargs: Any,
-    ) -> tuple[asyncio.Transport, ResponseHandler]:
+    ) -> tuple[asyncio.Transport, Any]:
+        if negotiate_alpn is None:
+            negotiate_alpn = self._http2_enabled and kwargs.get("ssl") is not None
         try:
             async with ceil_timeout(
                 timeout.sock_connect, ceil_threshold=timeout.ceil_threshold
@@ -1538,7 +1557,13 @@ class TCPConnector(BaseConnector):
                 )
                 if kwargs.get("ssl") and self._ssl_shutdown_timeout:
                     kwargs["ssl_shutdown_timeout"] = self._ssl_shutdown_timeout
-                return await create_connection(self._loop, *args, **kwargs, sock=sock)
+                return await create_connection(
+                    self._loop,
+                    *args,
+                    **kwargs,
+                    sock=sock,
+                    negotiate_alpn=negotiate_alpn,
+                )
         except cert_errors as exc:
             raise ClientConnectorCertificateError(req.connection_key, exc) from exc
         except ssl_errors as exc:
@@ -1554,15 +1579,21 @@ class TCPConnector(BaseConnector):
         req: ClientRequest,
         timeout: "ClientTimeout",
         client_error: type[Exception] = ClientConnectorError,
-    ) -> tuple[asyncio.BaseTransport, ResponseHandler]:
+    ) -> tuple[asyncio.BaseTransport, Any]:
         """Wrap the raw TCP transport with TLS."""
-        tls_proto = self._factory()  # Create a brand new proto for TLS
         sslcontext = self._get_ssl_context(req)
         if TYPE_CHECKING:
             # _start_tls_connection is unreachable in the current code path
             # if sslcontext is None.
             assert sslcontext is not None
 
+        if self._http2_enabled:
+            tls_proto: Any = _PreNegotiationProtocol()
+        else:
+            tls_proto = self._factory()
+
+        tls_transport: asyncio.Transport | None = None
+        proto: Any = None
         try:
             async with ceil_timeout(
                 timeout.sock_connect, ceil_threshold=timeout.ceil_threshold
@@ -1596,7 +1627,16 @@ class TCPConnector(BaseConnector):
                     else:
                         underlying_transport.close()
                     raise
+
                 if tls_transport is not None:
+                    if self._http2_enabled:
+                        proto = _select_protocol(self._loop, tls_transport)
+                        # switch dummy pre-negotiation protocol for the real
+                        # protocol
+                        tls_transport.set_protocol(proto)
+                    else:
+                        proto = tls_proto
+
                     fingerprint = self._get_fingerprint(req)
                     if fingerprint:
                         try:
@@ -1625,17 +1665,16 @@ class TCPConnector(BaseConnector):
                 f"to an HTTPS proxy {req.proxy!s} ssl:{req.ssl or 'default'} "
                 f"[{type_err!s}]"
             ) from type_err
-        else:
-            if tls_transport is None:
-                msg = "Failed to start TLS (possibly caused by closing transport)"
-                raise client_error(req.connection_key, OSError(msg))
-            tls_proto.connection_made(
-                tls_transport
-            )  # Kick the state machine of the new TLS protocol
 
-        # HACK use the correct type
-        proto = tls_proto._handler
-        return tls_transport, proto  # type: ignore[return-value]
+        if tls_transport is None:
+            msg = "Failed to start TLS (possibly caused by closing transport)"
+            raise client_error(req.connection_key, OSError(msg))
+
+        # kick the state machine of the new TLS protocol
+        proto.connection_made(tls_transport)
+        if self._http2_enabled:
+            tls_transport.resume_reading()
+        return tls_transport, proto
 
     def _convert_hosts_to_addr_infos(
         self, hosts: list[ResolveResult]
@@ -1665,6 +1704,7 @@ class TCPConnector(BaseConnector):
         timeout: "ClientTimeout",
         *,
         client_error: type[Exception] = ClientConnectorError,
+        negotiate_alpn: bool | None = None,
     ) -> tuple[asyncio.Transport, ResponseHandler]:
         sslcontext = self._get_ssl_context(req)
         fingerprint = self._get_fingerprint(req)
@@ -1708,6 +1748,7 @@ class TCPConnector(BaseConnector):
                     server_hostname=server_hostname,
                     req=req,
                     client_error=client_error,
+                    negotiate_alpn=negotiate_alpn,
                 )
             except (ClientConnectorError, TimeoutError) as exc:
                 last_exc = exc
@@ -1738,7 +1779,12 @@ class TCPConnector(BaseConnector):
 
         # create connection to proxy server
         transport, proto = await self._create_direct_connection(
-            proxy_req, [], timeout, client_error=ClientProxyConnectionError
+            proxy_req,
+            [],
+            timeout,
+            client_error=ClientProxyConnectionError,
+            # proxy connections are h11
+            negotiate_alpn=False,
         )
 
         if req.is_ssl():
@@ -1864,7 +1910,7 @@ class UnixConnector(BaseConnector):
                 raise
             raise UnixClientConnectorError(self.path, req.connection_key, exc) from exc
 
-        return proto  # type: ignore[return-value]
+        return proto
 
 
 class NamedPipeConnector(BaseConnector):
