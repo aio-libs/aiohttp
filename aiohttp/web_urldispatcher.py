@@ -505,7 +505,14 @@ class PrefixResource(AbstractResource):
         assert prefix.startswith("/")
         assert not prefix.endswith("/")
         assert len(prefix) > 1
-        self._prefix = prefix + self._prefix
+        # Quote the incoming prefix the same way __init__ quotes its own:
+        # a raw '#' or '?' in a subapp prefix would otherwise land
+        # unquoted in the canonical (encoded) prefix, and url_for() /
+        # the directory listing would then emit links the browser reads
+        # as a fragment or a query string (e.g. '/app#dir/static/...').
+        # Matching is unaffected: _decoded_prefix is recomputed from the
+        # encoded prefix below, exactly as in __init__.
+        self._prefix = _requote_path(prefix) + self._prefix
         self._prefix2 = self._prefix + "/"
         self._decoded_prefix = _unquote_path(self._prefix)
         self._decoded_prefix2 = self._decoded_prefix + "/"
