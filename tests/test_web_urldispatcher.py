@@ -2,6 +2,7 @@ import asyncio
 import functools
 import os
 import pathlib
+import re
 import socket
 import sys
 from collections.abc import Generator
@@ -952,6 +953,85 @@ async def test_static_prefix_with_percent_encoded_segment(
     async with client.get(url) as resp:
         assert resp.status == 200
         assert await resp.text() == "static-ok"
+
+
+async def test_dynamic_route_under_subapp_with_percent_encoded_prefix(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    # Regression test for review feedback on #14587: a dynamic route mounted
+    # under a subapp whose prefix needs percent-encoding was unreachable,
+    # because DynamicResource.add_prefix() put the encoded prefix into the
+    # match pattern while resolve() passes the decoded request path.
+    app = web.Application()
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.match_info["name"])
+
+    subapp = web.Application()
+    subapp.router.add_get("/item/{name}", handler, name="sub-item")
+    app.add_subapp("/app%20dir", subapp)
+
+    # Plain-ASCII subapp as a control: mounting must keep working there.
+    subapp2 = web.Application()
+    subapp2.router.add_get("/item/{name}", handler, name="sub2-item")
+    app.add_subapp("/app", subapp2)
+
+    client = await aiohttp_client(app)
+
+    async with client.get("/app%20dir/item/42") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "42"
+
+    # The URL produced by url_for() must route back to the resource.
+    url = str(subapp.router["sub-item"].url_for(name="42"))
+    assert url == "/app%20dir/item/42"
+    async with client.get(url) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "42"
+
+    async with client.get("/app/item/42") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "42"
+
+
+async def test_static_directory_listing_links_with_percent_encoded_prefix(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+) -> None:
+    # Regression test for review feedback on #14587: with show_index=True
+    # the directory page opened, but its links double-encoded the already
+    # encoded static prefix ('/static%2520dir/file.txt') and 404'd.
+    my_file = tmp_path / "file.txt"
+    my_file.write_text("static-ok")
+    spaced_file = tmp_path / "my file.txt"
+    spaced_file.write_text("spaced-ok")
+    subdir = tmp_path / "sub"
+    subdir.mkdir()
+    (subdir / "inner.txt").write_text("inner-ok")
+
+    app = web.Application()
+    app.router.add_static("/static dir", tmp_path, name="static", show_index=True)
+    client = await aiohttp_client(app)
+
+    async with client.get("/static%20dir/") as resp:
+        assert resp.status == 200
+        html = await resp.text()
+
+    hrefs = re.findall(r'href="([^"]+)"', html)
+    assert hrefs, "directory page must list links"
+    assert not any("%25" in href for href in hrefs)
+    for href in hrefs:
+        async with client.get(href) as resp:
+            assert resp.status == 200
+
+    # Links from a subdirectory listing must resolve too.
+    async with client.get("/static%20dir/sub/") as resp:
+        assert resp.status == 200
+        sub_html = await resp.text()
+    sub_hrefs = re.findall(r'href="([^"]+)"', sub_html)
+    assert sub_hrefs == ["/static%20dir/sub/inner.txt"]
+    async with client.get(sub_hrefs[0]) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "inner-ok"
 
 
 async def test_order_is_preserved(aiohttp_client: AiohttpClient) -> None:
