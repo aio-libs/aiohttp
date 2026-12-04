@@ -642,7 +642,9 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                 if token and token.isascii()
             }
 
-            if _CONNECTION_CLOSE_RE.search(conn_values):
+            if any(
+                _CONNECTION_CLOSE_RE.search(value) for value in conn_values
+            ):
                 close_conn = True
             elif "keep-alive" in conn_tokens:
                 close_conn = False
