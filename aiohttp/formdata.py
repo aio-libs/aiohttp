@@ -54,9 +54,6 @@ class FormData:
         content_type: str | None = None,
         filename: str | None = None,
     ) -> None:
-        if isinstance(value, (io.IOBase, bytes, bytearray, memoryview)):
-            self._is_multipart = True
-
         _safe_header(name)
         type_options: MultiDict[str] = MultiDict({"name": name})
         if filename is not None and not isinstance(filename, str):
@@ -66,7 +63,6 @@ class FormData:
         if filename is not None:
             _safe_header(filename)
             type_options["filename"] = filename
-            self._is_multipart = True
 
         headers = {}
         if content_type is not None:
@@ -76,9 +72,14 @@ class FormData:
                 )
             _safe_header(content_type)
             headers[hdrs.CONTENT_TYPE] = content_type
-            self._is_multipart = True
 
         self._fields.append((type_options, headers, value))
+        if (
+            filename is not None
+            or content_type is not None
+            or isinstance(value, (io.IOBase, bytes, bytearray, memoryview))
+        ):
+            self._is_multipart = True
 
     def add_fields(self, *fields: Any) -> None:
         to_add: deque[Any] = deque(fields)
