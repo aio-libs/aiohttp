@@ -1034,6 +1034,53 @@ async def test_static_directory_listing_links_with_percent_encoded_prefix(
         assert await resp.text() == "inner-ok"
 
 
+@pytest.mark.parametrize(
+    ("subapp_prefix", "encoded_prefix"),
+    (
+        ("/app#dir", "/app%23dir"),
+        ("/app?dir", "/app%3Fdir"),
+    ),
+)
+async def test_static_directory_listing_links_with_special_subapp_prefix(
+    aiohttp_client: AiohttpClient,
+    tmp_path: pathlib.Path,
+    subapp_prefix: str,
+    encoded_prefix: str,
+) -> None:
+    # Regression test for review feedback on #14587: a static resource
+    # mounted under a subapp whose prefix contains a raw '#' or '?'
+    # emitted directory-listing links with the raw character, because
+    # PrefixResource.add_prefix() prepended the prefix without quoting
+    # it. Browsers read everything after '#' as a fragment (or after
+    # '?' as a query string), so following the links 404'd.
+    my_file = tmp_path / "file.txt"
+    my_file.write_text("static-ok")
+
+    app = web.Application()
+    subapp = web.Application()
+    subapp.router.add_static("/static", tmp_path, name="static", show_index=True)
+    app.add_subapp(subapp_prefix, subapp)
+    client = await aiohttp_client(app)
+
+    async with client.get(f"{encoded_prefix}/static/") as resp:
+        assert resp.status == 200
+        html = await resp.text()
+
+    hrefs = re.findall(r'href="([^"]+)"', html)
+    assert hrefs == [f"{encoded_prefix}/static/file.txt"]
+    for href in hrefs:
+        async with client.get(href) as resp:
+            assert resp.status == 200
+            assert await resp.text() == "static-ok"
+
+    # The URL produced by url_for() must route back to the resource.
+    url = str(subapp.router["static"].url_for(filename="file.txt"))
+    assert url == f"{encoded_prefix}/static/file.txt"
+    async with client.get(url) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "static-ok"
+
+
 async def test_order_is_preserved(aiohttp_client: AiohttpClient) -> None:
     """Test route order is preserved.
 
