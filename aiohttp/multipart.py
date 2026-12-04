@@ -787,6 +787,7 @@ class MultipartReader:
         max_field_size: int = 8190,
         max_headers: int = 128,
         max_size_error_cls: type[Exception] = ValueError,
+        max_nesting_depth: int = 10,
     ) -> None:
         self._mimetype = parse_mimetype(headers[CONTENT_TYPE])
         assert self._mimetype.type == "multipart", "multipart/* content type expected"
@@ -804,6 +805,7 @@ class MultipartReader:
         self._max_field_size = max_field_size
         self._max_headers = max_headers
         self._max_size_error_cls = max_size_error_cls
+        self._max_nesting_depth = max_nesting_depth
         self._at_eof = False
         self._at_bof = True
         self._unread: list[bytes] = []
@@ -902,6 +904,8 @@ class MultipartReader:
         mimetype = parse_mimetype(ctype)
 
         if mimetype.type == "multipart":
+            if self._max_nesting_depth <= 0:
+                raise BadHttpMessage("Multipart body is nested too deeply")
             if self.multipart_reader_cls is None:
                 return type(self)(
                     headers,
@@ -910,6 +914,7 @@ class MultipartReader:
                     max_field_size=self._max_field_size,
                     max_headers=self._max_headers,
                     max_size_error_cls=self._max_size_error_cls,
+                    max_nesting_depth=self._max_nesting_depth - 1,
                 )
             return self.multipart_reader_cls(
                 headers,
@@ -918,6 +923,7 @@ class MultipartReader:
                 max_field_size=self._max_field_size,
                 max_headers=self._max_headers,
                 max_size_error_cls=self._max_size_error_cls,
+                max_nesting_depth=self._max_nesting_depth - 1,
             )
         else:
             return self.part_reader_cls(
