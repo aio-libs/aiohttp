@@ -70,6 +70,10 @@ cdef extern from "llhttp.h":
         HTTP_CONNECT,
         HTTP_OPTIONS
 
+    ctypedef llhttp_method llhttp_method_t
+
+    const int HTTP_ALL_METHOD_COUNT
+
     void llhttp_settings_init(llhttp_settings_t* settings)
     void llhttp_init(llhttp_t* parser, llhttp_type type,
                  const llhttp_settings_t* settings)
@@ -84,6 +88,8 @@ cdef extern from "llhttp.h":
     llhttp_errno_t llhttp_get_errno(const llhttp_t* parser)
     const char* llhttp_get_error_reason(const llhttp_t* parser)
     const char* llhttp_get_error_pos(const llhttp_t* parser)
+
+    const char* llhttp_method_name(llhttp_method_t method)
 
     void llhttp_set_lenient_headers(llhttp_t* parser, int enabled)
     void llhttp_set_lenient_optional_cr_before_lf(llhttp_t* parser, int enabled)
