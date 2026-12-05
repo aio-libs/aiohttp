@@ -1,0 +1,6 @@
+Fixed :class:`~aiohttp.MultipartReader` and
+:meth:`BodyPartReader.read_chunk() <aiohttp.BodyPartReader.read_chunk>`
+checking their input with ``assert``: a ``Content-Type`` that is not
+``multipart/*`` and a chunk size smaller than the boundary now raise
+:exc:`ValueError`, also when Python runs with ``-O``
+-- by :user:`Franco944796`.

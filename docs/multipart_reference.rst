@@ -55,6 +55,10 @@ Multipart reference
 
       :rtype: bytearray
 
+      :raises ValueError: if the part has no ``Content-Length`` and
+                          *size* is smaller than the length of the
+                          boundary plus 4.
+
    .. method:: readline()
       :async:
 
@@ -173,6 +177,9 @@ Multipart reference
    :canonical: aiohttp.multipart.MultipartReader
 
    Multipart body reader.
+
+   :raises ValueError: if the ``Content-Type`` header is not
+                       ``multipart/*`` or has no valid ``boundary``.
 
    .. classmethod:: from_response(cls, response)
 

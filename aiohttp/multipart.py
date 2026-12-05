@@ -503,9 +503,10 @@ class BodyPartReader:
     async def _read_chunk_from_stream(self, size: int) -> bytes:
         # Reads content chunk of body part with unknown length.
         # The Content-Length header for body part is not necessary.
-        assert (
-            size >= self._boundary_len
-        ), "Chunk size must be greater or equal than boundary length + 2"
+        if size < self._boundary_len:
+            raise ValueError(
+                "Chunk size must be greater or equal than boundary length + 2"
+            )
         first_chunk = self._prev_chunk is None
         if first_chunk:
             # We need to re-add the CRLF that got removed from headers parsing.
@@ -789,7 +790,8 @@ class MultipartReader:
         max_size_error_cls: type[Exception] = ValueError,
     ) -> None:
         self._mimetype = parse_mimetype(headers[CONTENT_TYPE])
-        assert self._mimetype.type == "multipart", "multipart/* content type expected"
+        if self._mimetype.type != "multipart":
+            raise ValueError("multipart/* content type expected")
         if "boundary" not in self._mimetype.parameters:
             raise ValueError(
                 "boundary missed for Content-Type: %s" % headers[CONTENT_TYPE]
