@@ -3654,6 +3654,49 @@ async def test_connect_waiters_cleanup_key_error(
     await conn.close()
 
 
+async def test_connect_cancelled_after_waiter_woken_wakes_next_waiter(
+    make_client_request: _RequestMaker,
+) -> None:
+    loop = asyncio.get_running_loop()
+    req = make_client_request("GET", URL("http://host:80"), loop=loop)
+    key = req.connection_key
+    conn = aiohttp.BaseConnector(limit=1)
+
+    def create_connection(*args: object, **kwargs: object) -> mock.Mock:
+        proto = create_mocked_conn(loop, should_close=False)
+        proto.is_connected.return_value = True
+        return proto
+
+    with mock.patch.object(
+        conn,
+        "_create_connection",
+        autospec=True,
+        spec_set=True,
+        side_effect=create_connection,
+    ):
+        first = await conn.connect(req, [], ClientTimeout())
+        t1 = asyncio.create_task(conn.connect(req, [], ClientTimeout()))
+        t2 = asyncio.create_task(conn.connect(req, [], ClientTimeout()))
+        try:
+            await asyncio.sleep(0)
+            assert len(conn._waiters[key]) == 2
+
+            # Releasing the slot wakes the first waiter, which is cancelled
+            # before it gets a chance to run.
+            first.close()
+            t1.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await t1
+
+            async with asyncio.timeout(1):
+                second = await t2
+            second.release()
+        finally:
+            t2.cancel()
+            await asyncio.gather(t2, return_exceptions=True)
+            await conn.close()
+
+
 async def test_close_with_acquired_connection(
     key: ConnectionKey, make_client_request: _RequestMaker
 ) -> None:
