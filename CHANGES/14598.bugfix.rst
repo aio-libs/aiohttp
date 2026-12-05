@@ -1,0 +1,4 @@
+Fixed ``AccessLogger`` raising :exc:`KeyError` for
+every connection when the access log format contained ``%{FOO}e`` or
+``%O``, which are no longer supported and are now logged literally
+-- by :user:`SHURIKA6`.
