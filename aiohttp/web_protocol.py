@@ -751,7 +751,7 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                     self._waiter = None
 
                 if self._force_close:
-                    break
+                    break  # type: ignore[unreachable]
 
             message, payload = self._messages.popleft()
 
