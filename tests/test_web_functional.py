@@ -3297,6 +3297,39 @@ async def test_keepalive_race_condition(aiohttp_client: AiohttpClient) -> None:
             assert resp.status == 200
 
 
+async def test_keepalive_reschedules_when_fired_early(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """Test that a keepalive check firing before the deadline is rescheduled."""
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+    protocol = client.server.handler.connections[0]
+    handle = protocol._keepalive_handle
+    assert handle is not None
+    close_time = protocol._next_keepalive_close_time
+
+    # Requests move the deadline without rescheduling the pending check, so it
+    # can fire too early. Run it now, long before the deadline, in its place.
+    handle.cancel()
+    protocol._process_keepalive()
+
+    new_handle = protocol._keepalive_handle
+    assert isinstance(new_handle, asyncio.TimerHandle)
+    assert new_handle.when() == close_time
+    # The connection was kept open and serves the next request.
+    async with client.get("/") as resp:
+        assert resp.status == 200
+    assert client.server.handler.connections == [protocol]
+
+
 async def test_keepalive_expires_on_time(aiohttp_client: AiohttpClient) -> None:
     """Test that the keepalive handle expires on time."""
 
