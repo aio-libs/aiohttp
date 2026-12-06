@@ -346,9 +346,8 @@ A compromise of GitHub Actions, repository settings, or branch protections.
    top-level permissions and that ``id-token: write`` is scoped to the deploy
    job only.
 #. **Diff recently changed workflows** with ``git log -- .github/workflows/``,
-   especially the release workflow, the auto-merge workflow (which runs in the
-   privileged ``pull_request_target`` context), and the CodeQL workflow. Look
-   for added steps, changed action references, or new triggers.
+   especially the release workflow, the auto-merge workflow, and the CodeQL workflow.
+   Look for added steps, changed action references, or new triggers.
 #. **Check the committed Cython sources** as in `Supply-chain or release
    compromise`_ -- regenerate them and ``git diff``.
 #. **Re-pin and rebuild.** If a third-party action was compromised, pin the
