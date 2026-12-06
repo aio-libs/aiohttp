@@ -456,10 +456,6 @@ class CookieJar(AbstractCookieJar):
         self, headers: Sequence[str], response_url: URL
     ) -> None:
         """Update cookies from raw Set-Cookie headers."""
-        hostname = response_url.raw_host
-        if not self._unsafe and is_ip_address(hostname):
-            # Reject IP-origin cookies before parsing the fields.
-            return
         if headers and (cookies_to_update := parse_set_cookie_headers(headers)):
             # The freshly parsed Morsels are not shared with the caller,
             # so they can be stored and normalized without a defensive copy.
@@ -481,10 +477,6 @@ class CookieJar(AbstractCookieJar):
         check_sendable: bool = True,
     ) -> None:
         hostname = response_url.raw_host
-
-        if not self._unsafe and is_ip_address(hostname):
-            # Don't accept cookies from IPs
-            return
 
         if isinstance(cookies, Mapping):
             cookies = cookies.items()
@@ -513,6 +505,11 @@ class CookieJar(AbstractCookieJar):
             if domain and hostname and not self._is_domain_match(domain, hostname):
                 # Setting cookies for different domains is not allowed
                 continue
+
+            if domain and hostname and is_ip_address(hostname):
+                # An IP address has no subdomains: a Domain=<same IP> cookie is
+                # kept host-only so it cannot reach DNS names like a.1.2.3.4.
+                domain = ""
 
             path = cookie["path"]
             if not path or path[0] != "/":
@@ -661,10 +658,10 @@ class CookieJar(AbstractCookieJar):
             domains: Iterable[str] = itertools.accumulate(
                 reversed(hostname.split(".")), _FORMAT_DOMAIN_REVERSED
             )
-        elif self._unsafe:
-            domains = (hostname,)
         else:
-            domains = ()
+            # IP addresses only match themselves exactly (RFC 6265 5.1.3);
+            # suffix matching must not leak cookies to other addresses.
+            domains = (hostname,)
 
         # Get all the path prefixes that might match a cookie (e.g. "", "/foo", "/foo/bar")
         paths = itertools.accumulate(request_url.path.split("/"), _FORMAT_PATH)
