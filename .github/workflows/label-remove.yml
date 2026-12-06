@@ -19,8 +19,10 @@ jobs:
 
     steps:
       - name: Remove label
-        uses: actions-ecosystem/action-remove-labels@v1.3.0
-        with:
-          labels: |
-            needs-info
-            pr-unfinished
+        run: |
+          for label in needs-info pr-unfinished; do
+            gh api --method DELETE --silent "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/$label" || true
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
