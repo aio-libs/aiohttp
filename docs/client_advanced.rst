@@ -300,18 +300,11 @@ Cookie Jar
 Cookie Safety
 ^^^^^^^^^^^^^
 
-By default :class:`~aiohttp.ClientSession` uses strict version of
-:class:`aiohttp.CookieJar`. :rfc:`2109` explicitly forbids cookie
-accepting from URLs with IP address instead of DNS name
-(e.g. ``http://127.0.0.1:80/cookie``).
-
-It's good but sometimes for testing we need to enable support for such
-cookies. It should be done by passing ``unsafe=True`` to
-:class:`aiohttp.CookieJar` constructor::
-
-
-   jar = aiohttp.CookieJar(unsafe=True)
-   session = aiohttp.ClientSession(cookie_jar=jar)
+Cookies from URLs with an IP address instead of a DNS name
+(e.g. ``http://127.0.0.1:80/cookie``) are accepted and are only sent
+back to the exact same IP address, as required by :rfc:`6265`.
+The ``unsafe=True`` parameter of :class:`aiohttp.CookieJar` is kept
+for backwards compatibility and no longer changes this behavior.
 
 
 .. _aiohttp-client-cookie-quoting-routine:

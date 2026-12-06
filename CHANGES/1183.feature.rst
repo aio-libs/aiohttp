@@ -1,0 +1,4 @@
+Accepted cookies from IP addresses without requiring
+``CookieJar(unsafe=True)``. Such cookies are host-only, also when their
+``Domain`` attribute names the same IP address, so they are sent back only
+to that exact address -- by :user:`SantaiSampaiSelesai`.
