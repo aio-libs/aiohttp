@@ -695,6 +695,11 @@ def proxy_env_vars(
             r"Proxying is disallowed for `'aiohttp.io'`",
         ),
         (
+            {"no_proxy": "aiohttp.io"},
+            "wss://aiohttp.io/socket",
+            r"Proxying is disallowed for `'aiohttp.io'`",
+        ),
+        (
             {"http_proxy": "http://example.com"},
             "https://aiohttp.io/path",
             r"No proxies found for `https://aiohttp.io/path` in the env",
@@ -719,6 +724,7 @@ def proxy_env_vars(
     ids=(
         "url_matches_the_no_proxy_list",
         "url_matches_the_no_proxy_list_multiple",
+        "wss_url_matches_the_no_proxy_list",
         "url_scheme_does_not_match_http_proxy_list",
         "url_scheme_does_not_match_https_proxy_list",
         "no_proxies_are_set",
@@ -733,13 +739,26 @@ def test_get_env_proxy_for_url_negative(url_input: str, expected_err_msg: str) -
 
 
 @pytest.mark.parametrize(
-    ("proxy_env_vars", "url_input"),
+    ("proxy_env_vars", "url_input", "expected_proxy_env_var"),
     (
-        ({"http_proxy": "http://example.com"}, "http://aiohttp.io/path"),
-        ({"https_proxy": "http://example.com"}, "https://aiohttp.io/path"),
+        ({"http_proxy": "http://example.com"}, "http://aiohttp.io/path", "http_proxy"),
+        ({"https_proxy": "http://example.com"}, "https://aiohttp.io/path", "https_proxy"),
         (
             {"http_proxy": "http://example.com,http://proxy.org"},
             "http://aiohttp.io/path",
+            "http_proxy",
+        ),
+        ({"https_proxy": "http://example.com"}, "wss://aiohttp.io/socket", "https_proxy"),
+        ({"http_proxy": "http://example.com"}, "ws://aiohttp.io/socket", "http_proxy"),
+        (
+            {"wss_proxy": "http://wss.example.com", "https_proxy": "http://https.example.com"},
+            "wss://aiohttp.io/socket",
+            "wss_proxy",
+        ),
+        (
+            {"ws_proxy": "http://ws.example.com", "http_proxy": "http://http.example.com"},
+            "ws://aiohttp.io/socket",
+            "ws_proxy",
         ),
     ),
     indirect=["proxy_env_vars"],
@@ -747,13 +766,18 @@ def test_get_env_proxy_for_url_negative(url_input: str, expected_err_msg: str) -
         "url_scheme_match_http_proxy_list",
         "url_scheme_match_https_proxy_list",
         "url_scheme_match_http_proxy_list_multiple",
+        "wss_falls_back_to_https_proxy",
+        "ws_falls_back_to_http_proxy",
+        "wss_proxy_takes_precedence",
+        "ws_proxy_takes_precedence",
     ),
 )
-def test_get_env_proxy_for_url(proxy_env_vars: dict[str, str], url_input: str) -> None:
+def test_get_env_proxy_for_url(
+    proxy_env_vars: dict[str, str], url_input: str, expected_proxy_env_var: str
+) -> None:
     url = URL(url_input)
     proxy, proxy_auth = helpers.get_env_proxy_for_url(url)
-    proxy_list = proxy_env_vars[url.scheme + "_proxy"]
-    assert proxy == URL(proxy_list)
+    assert proxy == URL(proxy_env_vars[expected_proxy_env_var])
     assert proxy_auth is None
 
 

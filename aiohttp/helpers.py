@@ -276,12 +276,17 @@ def get_env_proxy_for_url(url: URL) -> tuple[URL, str | None]:
         raise LookupError(f"Proxying is disallowed for `{url.host!r}`")
 
     proxies_in_env = proxies_from_env()
-    try:
-        proxy_info = proxies_in_env[url.scheme]
-    except KeyError:
+    proxy_info = proxies_in_env.get(url.scheme)
+
+    if proxy_info is None:
+        fallback_scheme = {"ws": "http", "wss": "https"}.get(url.scheme)
+        if fallback_scheme is not None:
+            proxy_info = proxies_in_env.get(fallback_scheme)
+
+    if proxy_info is None:
         raise LookupError(f"No proxies found for `{url!s}` in the env")
-    else:
-        return proxy_info.proxy, proxy_info.proxy_auth
+
+    return proxy_info.proxy, proxy_info.proxy_auth
 
 
 @frozen_dataclass_decorator
