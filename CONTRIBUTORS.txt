@@ -43,8 +43,10 @@ Anas El Amraoui
 Anders Melchiorsen
 Andrei Ursulenko
 Andrej Antonov
+Andrew Krylosov
 Andrew Leech
 Andrew Lytvyn
+Andrew Stellman
 Andrew Svetlov
 Andrew Top
 Andrew Zhou
@@ -70,6 +72,7 @@ Ben Greiner
 Ben Kallus
 Ben Timby
 Benedikt Reinartz
+Birol Cin
 Bob Haddleton
 Boris Feld
 Borys Vorona
@@ -137,6 +140,7 @@ Enrique Saez
 Eric Sheng
 Erich Healy
 Erik Peterson
+Erwin Douna
 Eugene Chernyshov
 Eugene Ershov
 Eugene Naydenov
@@ -188,6 +192,8 @@ Illia Volochii
 Ilya Chichak
 Ilya Gruzinov
 Ingmar Steen
+Ishan Katoch
+istoolsfox
 Ivan Lakovic
 Ivan Larin
 J. Nick Koston
@@ -260,6 +266,7 @@ Luis Pedrosa
 Lukasz Marcin Dobrzanski
 Lukshya Supyal
 Lénárd Szolnoki
+Mahammad Insaf
 Makc Belousow
 Manny7717
 Manuel Miranda
@@ -383,6 +390,7 @@ Sunghyun Hwang
 Sunit Deshpande
 Sviatoslav Bulbakha
 Sviatoslav Sydorenko
+Syed Mohammad Ibrahim
 Taha Jahangir
 Taras Kozlov
 Taras Voinarovskyi

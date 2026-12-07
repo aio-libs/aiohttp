@@ -31,7 +31,7 @@ Key public APIs (non-exhaustive):
 | Surface | Entry points |
 | --- | --- |
 | Server | `aiohttp.web.Application`, `web.RouteTableDef`, `web.run_app`, `web.AppRunner`, `web.WebSocketResponse`, `web.FileResponse` |
-| Client | `aiohttp.ClientSession`, `aiohttp.TCPConnector`, `aiohttp.ClientResponse`, `aiohttp.WSMessage`, `aiohttp.BasicAuth` |
+| Client | `aiohttp.ClientSession`, `aiohttp.TCPConnector`, `aiohttp.ClientResponse`, `aiohttp.UploadTracker`, `aiohttp.WSMessage`, `aiohttp.BasicAuth` |
 | Shared | `aiohttp.MultipartReader`/`MultipartWriter`, `aiohttp.CookieJar`, `aiohttp.TraceConfig`, `aiohttp.resolver.AsyncResolver` |
 
 ---
@@ -179,8 +179,7 @@ the library. Out of scope here: WebSocket framing ([§5.3](#53-websocket-framing
 - `aiohttp/http_exceptions.py` — `BadHttpMessage`, `BadHttpMethod`,
   `BadStatusLine`, `LineTooLong`, `InvalidHeader`, `TransferEncodingError`,
   `ContentLengthError`.
-- `vendor/llhttp/` — vendored upstream parser, version `9.3.1` (see
-  `vendor/llhttp/package.json`). Generated via `make generate-llhttp`.
+- `vendor/llhttp/` — vendored upstream parser. Generated via `make generate-llhttp`.
 
 **Selection.** A conditional re-import at the bottom of
 `aiohttp/http_parser.py` re-binds the public names to the Cython parser when
@@ -252,6 +251,7 @@ into `StreamReader`) is then handed to `web_protocol.RequestHandler` and
 | 1.12 | Cython ⇄ pure-Python divergence | T / S | Behaviour differences between llhttp and the Python fallback may produce parser-confusion if a deployment unintentionally switches backends (e.g. a user installs without compiled extensions). | Med |
 | 1.13 | Vendored llhttp version drift | S / T | An upstream llhttp CVE not picked up by aiohttp's vendoring cadence remains exploitable until `make generate-llhttp` is re-run and released. | Medium |
 | 1.14 | Build/regen of llhttp (`make generate-llhttp`) | S / T | Local tampering or supply-chain compromise of the npm `llhttp` package gets baked into the vendored C. Covered in [§5.19](#519-build--release-supply-chain) but originates here. | Medium |
+| 1.15 | `Content-Encoding` coding chain | D | RFC 9110 §8.4 allows several nested codings; each layer multiplies the decompression amplification available from a small wire body (~1000× per gzip layer), so unbounded chains make zip bombs cheap against servers and clients alike. An inner coding can also consume the outer coding's output while producing nothing, so no output reaches the reader and flow control never pauses the parser. | Medium |
 
 **Mitigations.**
 
@@ -268,9 +268,10 @@ into `StreamReader`) is then handed to `web_protocol.RequestHandler` and
 | 1.9 | Chunk-size DoS | The parser doesn't cap chunk size, but **server-side body length is bounded by `client_max_size` (default `1 MiB`)** in `web_request.py:BaseRequest.read`. Client-side responses are bounded by user-supplied `max_body_size` / streaming reads. | None. If a cap is ever needed at the parser level, plumb it through `HttpPayloadParser`. |
 | 1.10 | Chunk-extension DoS | Chunk-extension content is bounded by the same wire-level size constraints (it shares the chunk-size line with `max_line_size`). | **Add an explicit test that chunk-extension flooding cannot blow past `max_line_size`.** |
 | 1.11 | Parser error reflection | `http_parser.py` truncates to `[:100]` only for `LineTooLong`; `BadStatusLine` / `InvalidHeader` / `TransferEncodingError` carry the offending line up to `max_line_size` / `max_field_size`. `_http_parser.pyx` bounds its snippet to 50 bytes either side of the error position, so input with no CRLF to delimit the offending line is not quoted in full (`test_c_parser_error_message_bounded_for_crlf_free_input`). | **Audit any aiohttp path where `BadHttpMessage` content is reflected to the client unsanitised.** **User**: Review custom `web_log` configurations and any middleware that reflects parser exception messages back to the peer. |
-| 1.12 | Cython ⇄ pure-Python divergence | `tests/test_http_parser.py` parameterises tests over `REQUEST_PARSERS` / `RESPONSE_PARSERS` (pure-Python always; Cython when the extension imports). The high-leverage attack vectors are already covered under both backends: CL+TE (`test_content_length_transfer_encoding`), CL×N (`test_duplicate_singleton_header_rejected`), obs-fold (`test_reject_obsolete_line_folding`, `test_http_response_parser_obs_line_folding*`), CR/LF/NUL (`test_bad_headers`, `test_http_response_parser_null_byte_in_header_value`, `test_http_response_parser_bad_crlf`), version regex (`test_http_request_parser_bad_version*`, `test_http_response_parser_bad_version*`), bare-LF line endings (`test_reject_bare_lf_no_cross_request_leak`), control characters in the request target (`test_http_request_parser_ctl_in_request_target`). | None. When new attack vectors emerge, add them to the parameterised tests. |
+| 1.12 | Cython ⇄ pure-Python divergence | `tests/test_http_parser.py` parameterises tests over `REQUEST_PARSERS` / `RESPONSE_PARSERS` (pure-Python always; Cython when the extension imports). The high-leverage attack vectors are already covered under both backends: CL+TE (`test_content_length_transfer_encoding`), CL×N (`test_duplicate_singleton_header_rejected`), obs-fold (`test_reject_obsolete_line_folding`, `test_http_response_parser_obs_line_folding*`), CR/LF/NUL (`test_bad_headers`, `test_http_response_parser_null_byte_in_header_value`, `test_http_response_parser_bad_crlf`), version regex (`test_http_request_parser_bad_version*`, `test_http_response_parser_bad_version*`), bare-LF line endings (`test_reject_bare_lf_no_cross_request_leak`), control characters in the request target (`test_http_request_parser_ctl_in_request_target`), absolute-form targets without `//` or with an empty host (`test_url_absolute_form_empty_host_rejected`). | None. When new attack vectors emerge, add them to the parameterised tests. |
 | 1.13 | llhttp version drift | Manual upgrade via `make generate-llhttp`; vendor pinned in `vendor/llhttp/package.json`. | Track upstream releases (e.g. via Dependabot rule for `vendor/llhttp/package.json`), bump on every llhttp release, regenerate in CI. |
 | 1.14 | npm-side compromise of `llhttp` | The vendored output is checked into git, so a compromise during a future regen would be detectable in PR review. See [§5.19](#519-build--release-supply-chain). | **Make the llhttp build reproducible: pin Node.js version, commit the npm lockfile, and on every bump verify the regenerated C against upstream's release tarballs before committing.** |
+| 1.15 | Nested coding amplification | `http_parser.py:parse_content_encoding` decodes at most `MAX_CONTENT_CODINGS = 2` codings and raises `ContentEncodingError` beyond that instead of decoding or silently passing compressed bytes through. Unknown codings anywhere in the chain disable decoding. `DeflateBuffer` drains the stage nearest the output first, keeping each stage's intermediate buffer to a small multiple of `max_length` rather than the full decompressed stream. A coding fed by another coding must pay for its input with output (`_DecompressStage.decompress`): each output byte covers two input bytes, at most `MAX_UNPAID_CODING_INPUT` (256 KiB) may be owed, and `DeflateBuffer.feed_data` asks the outer coding for no more than that per call, whatever the reader's buffer limits; past that the body is refused with `ContentEncodingError`. At EOF every stage must end exactly on a stream/frame/member boundary (`stream_complete` on each decompressor; gzip/zstd keep the spent decompressor observable by deferring its replacement until the next member's data arrives): a gzip stream cut before its 8-byte trailer inflates in full and previously passed through silently. | None. |
 
 **Past advisories / hardening (recap).**
 
@@ -406,7 +407,7 @@ on the wire. The wire-side consumer is the **untrusted** counterparty
 | 2.3 | Request-line path/method | T | Path-side smuggling via forbidden CTLs or whitespace inside the path the writer emits. | Medium |
 | 2.4 | `Content-Length` ≠ actual body length | T | If a handler / ClientRequest emits a body whose length disagrees with declared `Content-Length`, an intermediary may interpret framing differently from the writer's peer (smuggling). | Medium |
 | 2.5 | `Content-Length` *and* `Transfer-Encoding: chunked` | T | Both headers reach the wire if user code constructs them via the raw headers dict; intermediaries disagree on which wins. | Medium |
-| 2.6 | Body emission on HEAD / 1xx / 204 / 304 | T | Writer strips CL/TE for empty-body responses but **does not block the application from writing a body**; bytes after the `\r\n\r\n` confuse the next pipelined request. | Medium |
+| 2.6 | Body emission on HEAD / 1xx / 204 / 304 | T | Bytes after the `\r\n\r\n` of an empty-body response, whether written by the application or flushed by writer-level compression, are read as the start of the next response on a keep-alive connection. | Medium |
 | 2.7 | `Set-Cookie` / `Cookie` value | T | Cookie name or value containing forbidden CTLs passes through `SimpleCookie.output()` unchanged; only caught by writer's header validation. | Medium |
 | 2.8 | Compression / `Content-Encoding` | T | Body double-compression when user sets `Content-Encoding` manually and also enables `compress=...`. Intermediaries may reject or mis-decode a doubly-compressed body. | Low |
 | 2.9 | Drain / backpressure on slow readers | D | Slow consumer (or `Sec-WebSocket-Key`-style hold) keeps `transport.write()` queued; writer drains at 64 KiB threshold (`http_writer.py:StreamWriter.write`). A handler that doesn't await `drain()` can blow up. | Medium |
@@ -425,7 +426,7 @@ on the wire. The wire-side consumer is the **untrusted** counterparty
 | 2.3 | Request-line path / method | The full status line (`{method} {path} HTTP/{v}.{v}`) goes through `_write_str_raise_on_nlcr` / `_safe_header`, so forbidden CTLs are caught regardless of whether `path` came from `yarl` or `method` was a caller-supplied string. yarl additionally rejects CR/LF/NUL earlier per RFC 3986. | None. |
 | 2.4 | CL / body-length mismatch | None at write-time. `web.Response.write_eof` and the chunked writer write what they're given. | **Recommended hardening: in DEBUG mode, assert / warn when actual bytes-written disagrees with declared `Content-Length` at `write_eof()`. Useful for catching smuggling-adjacent bugs in user handlers.** |
 | 2.5 | CL + TE simultaneous | Server-side `enable_chunked_encoding()` (`web_response.py:StreamResponse.enable_chunked_encoding`) raises if `Content-Length` is already set; client-side `_update_transfer_encoding()` (`client_reqrep.py:ClientRequest._update_transfer_encoding`) raises if user sets `chunked=True` while `Content-Length` is in headers. Manual user injection into the raw headers dict is *not* caught. | **Consider a write-time assert in `StreamWriter` that rejects `Content-Length` and `Transfer-Encoding: chunked` coexisting.** |
-| 2.6 | Body-suppression edge cases | `web_response.py:StreamResponse._prepare_headers` strips `Content-Length` and `Transfer-Encoding` for HEAD / 1xx / 204 / 304 (`EMPTY_BODY_STATUS_CODES`, `helpers.py:EMPTY_BODY_METHODS`). The framework's own machinery doesn't write a body for these. | **User**: Do not call `resp.write(...)` in a handler responding HEAD / 1xx / 204 / 304 — framing strips CL / TE but does not block the byte write. **Optional aiohttp change: have `StreamWriter` short-circuit body writes when `length == 0` and the response was framed as empty-body.** |
+| 2.6 | Body-suppression edge cases | `web_response.py:StreamResponse._prepare_headers` strips `Content-Length` and `Transfer-Encoding` for HEAD / 1xx / 204 / 304 (`EMPTY_BODY_STATUS_CODES`, `helpers.py:EMPTY_BODY_METHODS`). `StreamResponse.write()` and `write_eof()` discard their data and writer-level compression is disabled. | None. |
 | 2.7 | Cookie injection | `populate_with_cookies` (`helpers.py:populate_with_cookies`) routes the cookie through `SimpleCookie.output()` and then into a regular header, where the forbidden-CTL check at write-time catches anything `SimpleCookie` happened to pass through. | Documented design decision: rely on writer-level validation rather than tightening `set_cookie` / `populate_with_cookies` further. Keep regression tests covering cookie name/value with forbidden CTLs across both backends. |
 | 2.8 | Manual `Content-Encoding` | Server side: `enable_compression()` (`web_response.py:StreamResponse.enable_compression`) returns early if `Content-Encoding` already present, so the body is not double-compressed. Client side: `ClientRequest._update_content_encoding` raises `ValueError("compress can not be set if Content-Encoding header is set")` — symmetric guard. | None. |
 | 2.9 | Drain / backpressure | `StreamWriter.write` drains at `LIMIT = 0x10000` bytes (`http_writer.py:StreamWriter.write`) when `drain=True` is set by the caller. Application code is expected to `await write(...)` to honour backpressure. | **User**: `await write(...)` in handlers; tight `for` loops without `await` can starve the event loop. Cross-reference [§5.7](#57-server-connection-lifecycle) for connection-level read/write timeouts that mitigate slow consumers. |
@@ -546,10 +547,10 @@ client-side, the writer adds masks to outgoing frames.
 | :--- | :--- | :--- | :--- |
 | 3.1 | Unmasked client frames accepted | None — the reader is direction-agnostic; `web_ws.py` does not enforce client-mask either. | **Recommended hardening: Enforce RFC 6455 §5.1 mask direction in strict mode only (gated on `DEBUG`, mirroring the HTTP parser's lenient-default / strict-DEBUG asymmetry): server reader rejects frames with `has_mask == 0`, client reader rejects masked server frames, both with a `PROTOCOL_ERROR`-style close. Production default stays lenient for interop.** |
 | 3.2 | Non-cryptographic mask RNG | `partial(random.getrandbits, 32)` per writer instance. | Documented design decision: WebSocket masking exists for cache-poisoning resistance against intermediaries, not as a confidentiality primitive. The mask needs to be performant — called once per outbound frame on a hot path — and does not need to be cryptographically unpredictable. `random.getrandbits(32)` is the deliberate choice. |
-| 3.3 | RSV bits | `reader_py.py:WebSocketReader._feed_data` gates RSV1 on the PMCE-negotiated `_compress` flag; RSV2/3 always rejected. | None. |
+| 3.3 | RSV bits | `reader_py.py:WebSocketReader._feed_data` gates RSV1 on the PMCE-negotiated `_compress` flag; RSV2/3 always rejected. RSV1 on a control frame is always rejected (RFC 7692 §6.1); 3.x ignores it once PMCE is negotiated, see #14007. | None. |
 | 3.4 | Unknown opcode | Rejected. | None. |
 | 3.5–3.7 | Control-frame and fragmentation rules | All enforced at reader. | None. |
-| 3.8 | Fragment memory bound | (a) Declared byte size — `max_msg_size` enforced pre-FIN and at assembly (default 4 MiB). (b) The reader collects a frame's reads in a list and joins them once when the frame completes; if a frame arrives in more than `max(1024, max_msg_size // 256)` reads, the pending reads are folded into a single `bytearray`. | **User**: set a smaller `max_msg_size` for protocols where messages are bounded (e.g. chat); the 4 MiB default suits arbitrary payloads. |
+| 3.8 | Fragment memory bound | (a) Declared byte size — `max_msg_size` enforced pre-FIN and at assembly (default 4 MiB). (b) The reader collects a frame's reads in a list and joins them once when the frame completes; if a frame arrives in more than `max(1024, max_msg_size // 256)` reads, the pending reads are folded into a single `bytearray`. | **User**: set a smaller `max_msg_size` for protocols where messages are bounded (e.g. chat); the 4 MiB default suits arbitrary payloads. Use `WebSocketResponse.set_max_msg_size()` to keep a small limit only until the peer has authenticated. |
 | 3.9 | PMCE decompression bomb | `WebSocketReader._handle_frame` decompresses with a `max_length` of `max_msg_size + 1` and checks the result; on overflow, raises `MESSAGE_TOO_BIG` (1009). This `max_length` post-decompress check was introduced by PR #11898 (v3.13.3). | **Documented known limitation.** Some backends (notably `isal_zlib`) do not strictly honour `max_length` in `decompress()` and may overshoot by up to one zlib block before the post-decompress size check fires. The post-check still catches it before the bytes reach the application, but a transient over-allocation is possible. Document and monitor. |
 | 3.10 | PMCE context retention | Default extensions request context takeover (per RFC 7692 default); user can negotiate `server_no_context_takeover` / `client_no_context_takeover` via handshake. | Documented design decision: keep the RFC 7692 default (context takeover). **Document the memory tradeoff in user-facing WebSocket docs.** **User**: configure no-context-takeover on long-lived sessions running on memory-constrained hosts. |
 | 3.11 | UTF-8 validation | Strict `bytes.decode("utf-8")` post-assembly. | None. |
@@ -577,6 +578,10 @@ client-side, the writer adds masks to outgoing frames.
   RFC 6455 §5.2 requires failing such frames). Fixed by passing
   `compress=bool(compress)` in `client.py:_ws_connect` and removing the
   `compress` / `decode_text` defaults on `WebSocketReader.__init__`.
+- **PR #14007** (3.x only) — ignored RSV1 on control frames
+  once PMCE was negotiated so clients that compress every frame keep working.
+  4.0 fails the connection as RFC 7692 §6.1 requires: the bit signals a
+  confused peer and an intermediary could parse the frame differently.
 - **PR #13393** — queue accounting only counted payload bytes, so a flood
   of empty/tiny frames could pin unbounded per-message object overhead in
   `WebSocketDataQueue` before the `_limit` high-water mark fired. Each
@@ -741,5 +746,131 @@ boundary at which user-supplied strings can become wire bytes.
 - **PR #13738** (3.14.4) — `Request.post()` caps the number of form fields
   at `client_max_fields` (default `1000`) for both multipart and
   urlencoded bodies (threat 4.2).
+
+These are all currently in place; this section assumes no regression.
+
+---
+
+### 5.5. Compression codecs
+
+**Scope.** The compression abstractions used across the library:
+`ZLibCompressor` / `ZLibDecompressor` for gzip / deflate, and the
+optional brotli and zstd decompressors. Out of scope: per-caller usage
+specifics (PMCE in [§5.3](#53-websocket-framing--per-message-deflate), multipart per-part Content-Encoding in [§5.4](#54-multipart-parsing--encoding),
+HTTP body decompression in [§5.6](#56-streams--payloads) / [§5.9](#59-server-requestresponse-objects) / [§5.12](#512-client-api--request-lifecycle)). This section focuses
+on what the *codec wrapper itself* guarantees and where its sharp edges
+are.
+
+**Components covered.**
+
+- `aiohttp/compression_utils.py` — `ZLibBackend`, `ZLibBackendWrapper`,
+  `ZLibCompressor`, `ConcatDecompressionHandler`, `ZLibDecompressor`,
+  `BrotliDecompressor`, `ZSTDDecompressor`, `set_zlib_backend`.
+- Callers (referenced for trust-boundary discussion):
+  `aiohttp/http_parser.py` (`DeflateBuffer`, `HttpPayloadParser`),
+  `aiohttp/_websocket/reader_py.py` (PMCE inflate),
+  `aiohttp/_websocket/writer.py` (PMCE deflate),
+  `aiohttp/multipart.py` (per-part decompression),
+  `aiohttp/web_response.py` (response compression).
+
+**Trust boundaries & data flow.**
+
+```mermaid
+flowchart LR
+  Wire([Untrusted compressed bytes]) --> Decomp[ZLibDecompressor / BrotliDecompressor / ZSTDDecompressor]
+  Decomp -->|max_length-bounded chunk| App([Caller buffer])
+  AppSrc([Caller body]) --> Comp[ZLibCompressor]
+  Comp -->|wire bytes| WireOut([Outbound])
+```
+
+The decompressors take attacker-controlled compressed input on the server
+ingress and client response paths. The compressors take in-process
+caller bodies and emit wire bytes. The wrappers themselves are thin
+adapters around the underlying libraries (`zlib` / `brotli` /
+`zstandard`); their job is (a) policy uniformity (`max_length`,
+backend selection, async offload) and (b) cross-backend quirk handling.
+
+**Assets at risk (chunk-specific).**
+
+- **Memory boundedness of decompression** — a small compressed input
+  cannot expand to an unbounded output buffer.
+- **CPU boundedness of decompression** — decompression runs inline on
+  the event loop (`DeflateBuffer.feed_data`, `WebSocketReader`), so the
+  work one input chunk can cost must be bounded too.
+- **Compressor state integrity** — async cancellation cannot leave the
+  compressor in a state that produces invalid wire bytes downstream.
+- **Backend equivalence** — swapping `zlib` for `isal_zlib` (or another
+  ZLibBackendProtocol implementation) does not silently weaken any of
+  the above guarantees.
+
+**Threats (STRIDE).**
+
+| # | Component / Vector | STRIDE | Threat | Risk |
+| :--- | :--- | :--- | :--- | :--- |
+| 5.1 | Decompression bomb (gzip / deflate / brotli / zstd) | D | A small compressed input can decompress to a large output buffer if the per-call `max_length` is not enforced or the per-stream cap is not applied across calls. | High |
+| 5.2 | Backend swap (`set_zlib_backend`) | T | An alternative backend registered via `set_zlib_backend` could have `max_length` semantics that differ from stdlib `zlib` and `isal_zlib` — e.g. silently returning more bytes than requested, or lacking the "no further data" detection that aiohttp relies on to terminate the decompress loop. That would weaken the per-call cap that defends against decompression bombs. | Low–Med |
+| 5.3 | Cancellation mid-`compress()` | T | Cancelling a compression awaitable mid-call leaves the compressor's internal state inconsistent. Subsequent `compress()` calls on the same object produce output that peers decompress as garbage — a body-corruption / framing-desync class, not a memory attack. | Medium |
+| 5.4 | Trailing data after a complete member | T | A peer appends bytes after a complete gzip / deflate member (or zstd frame). A further valid member is decoded and its output appended to the body, so an intermediary that stops at the first member (a scanning proxy, WAF or cache) sees a different body than aiohttp does. | Low |
+| 5.5 | Error message disclosure | I | `ContentEncodingError` messages that reflect attacker-supplied encoding names or backend-specific error text back to the peer could leak server-side state (path names, internal buffer contents) if constructed carelessly. | Low |
+| 5.6 | Concatenated-member flood | D | A body made of thousands of tiny members keeps every member far below the per-call `max_length`, so the bomb defences of 5.1 never engage, while each member boundary costs a fresh decompressor and a hand-off of the remaining input. Decompression runs inline on the event loop, so linear per-member cost stalls every connection on the server. | Medium |
+
+**Mitigations.**
+
+| # | Threat | Existing | Recommended |
+| :--- | :--- | :--- | :--- |
+| 5.1 | Decompression bomb | All decompressors accept a `max_length` parameter and refuse to produce more than that many bytes per call. Per-stream caps are applied by callers (`HttpPayloadParser` in [§5.6](#56-streams--payloads), `BodyPartReader` in [§5.4](#54-multipart-parsing--encoding), `WebSocketReader` in [§5.3](#53-websocket-framing--per-message-deflate)), each with their own bound. Some backends (notably `isal_zlib`) can overshoot `max_length` by a single zlib block before the next call rejects further data. | Maintain regression tests for every backend. The post-decompress per-stream cap (caller-side) is the load-bearing defence; codec-level `max_length` is best-effort. |
+| 5.2 | Backend swap | `ZLibDecompressor.data_available` and its `_last_empty` flag work around isal's lack of "no further data" detection. The wrapper's signatures (`ZLibCompressObjProtocol` / `ZLibDecompressObjProtocol` in `compression_utils.py`) define the protocol any alternative backend must satisfy. `tests/test_compression_utils.py` runs the compress / decompress round trips under `zlib`, `zlib_ng` and `isal_zlib`, but not the multi-member tests, and `isal_zlib` already diverges there: it rejects a bad gzip header only once all 10 header bytes have arrived, where `zlib` rejects at the 2-byte magic, and it swallows up to six trailing bytes after a raw-deflate member, so a second member that short is silently dropped. | **Expand the docstrings on `ZLibBackendProtocol` / `ZLibCompressObjProtocol` / `ZLibDecompressObjProtocol` to spell out (a) the strict `max_length` output contract, (b) the "no further data" detection convention aiohttp relies on to terminate the decompress loop, (c) the `eof` / `unused_data` member-boundary contract `ConcatDecompressionHandler` relies on, and (d) that new backends must be gated behind the same regression suite as `zlib` / `isal_zlib`. Parametrise the multi-member tests over `parametrize_zlib_backend`.** |
+| 5.3 | Cancellation hazard | Comments in `compress()` (`compression_utils.py:ZLibCompressor.compress`) note that cancelling mid-call corrupts compressor state. For WebSocket (`WebSocketWriter.send_frame`), where the compressor persists across frames for context takeover, small frames compress synchronously under `_send_lock` with no await before the write; large frames run compress + flush + write in `_send_compressed_frame_async_locked` as a task under `asyncio.shield`, taking the lock inside it, so a cancelled caller cannot interrupt the sequence. For HTTP (`StreamWriter.write` / `write_eof`, `MultipartPayloadWriter.write`, `Response._do_start_compression`), where there is no lock, the compressor is per message (`StreamWriter` is built per request in `RequestHandler.start` and `ClientRequest._create_writer`, `MultipartPayloadWriter` per part, `_do_start_compression` uses a local single-use object), `StreamWriter` itself does not await between `compress()` returning and the transport write (`drain()` comes after), and a writer that loses compressed output to cancellation refuses every later write (StreamWriter also closes the transport), so nothing from a corrupted compressor gets sent. | None. |
+| 5.4 | Trailing data | Members after the first are handed to a fresh decompressor (`ConcatDecompressionHandler._decompress_members`), which is the RFC 1952 §2.2 / RFC 8878 §3.1.1 reading of the stream. Bytes that cannot start a member, and a CRC / length mismatch on any member, raise in the backend and surface as `ContentEncodingError` (`DeflateBuffer.feed_data`). HTTP bodies are checked for completion at EOF for every coding: `DeflateBuffer.feed_eof` raises `ContentEncodingError` unless each stage's decompressor reports `stream_complete`, so a gzip member truncated before its trailer, a trailing partial member / zstd frame, and a truncated deflate / brotli / zstd stream are all rejected (threat 1.15 in [§5.1](#51-http1-parser)); only a zero-length body is exempt. The short-tail edge cases are backend-dependent (5.2). Brotli has no member concatenation; any trailing byte after a complete stream raises. | **User**: an intermediary that inspects compressed bodies in front of aiohttp must decode every member, not just the first. |
+| 5.5 | Error disclosure | Generic message; no internal state. | None. |
+| 5.6 | Member flood | `ConcatDecompressionHandler._decompress_members` feeds each member through a window that starts at `MEMBER_WINDOW_MIN` (64 B) and doubles up to `MEMBER_WINDOW_MAX` (64 KiB), so a boundary doesn't copy the whole remaining input into `unused_data`. Each member after the first is charged `MEMBER_COST` (32 B) by `_start_member` against a per-stream credit that starts at `MAX_MEMBER_CREDIT` (`MAX_DECOMPRESS_MEMBERS` × `MEMBER_COST` = 32 KiB) and is refilled, up to that ceiling, by the compressed size of each member that ends; `TooManyMembersError` is raised when it runs out. Members of 32 B or more pay their own way, and a run of smaller ones is cut off at the same member however the stream is split across calls or `max_length` budgets, so the bound is proportional to input, not per call. For WebSocket PMCE the decompressor is built with `member_per_call=True`, which credits one extra `MEMBER_COST` per message, since a peer may end its deflate stream in every message (RFC 7692 §7.2.3.4). The per-call `max_length` budget spans members, with the unread remainder carried to the next call in `_pending_unused_data`. | None. |
+
+**Past advisories / hardening (recap).**
+
+- **GHSA-6mq8-rvhq-8wgg (CVE-2025-69223)** (3.13.3) — decompression DoS hardening.
+  `DeflateBuffer.feed_data` calls the underlying decompressor with
+  a strict per-call `max_length` (initial cap 32 MiB per `decompress()` call)
+  and applies a post-decompress size check;
+  `feed_eof` asserts that `flush()` produces no residual bytes.
+  This is the primary mitigation for zip-bomb attacks against the HTTP
+  body, multipart, and WebSocket auto-decompress paths, and
+  cross-cuts every chunk that uses compression ([§5.3](#53-websocket-framing--per-message-deflate), [§5.4](#54-multipart-parsing--encoding), [§5.6](#56-streams--payloads), [§5.9](#59-server-requestresponse-objects), [§5.12](#512-client-api--request-lifecycle)).
+- **PR #11966** (3.14.0) — follow-up refinement on top of previous fix:
+  valid but highly-compressed payloads that expanded past 32 MiB in
+  a single `decompress()` call were being rejected outright by the
+  initial fix, breaking legitimate traffic. #11966 tightens the
+  per-call cap from 32 MiB to 256 KiB (matching the asyncio socket
+  receive buffer) but wraps the decompress in a loop, so a valid stream
+  is reassembled from many 256 KiB chunks rather than rejected. Also
+  codifies the isal-specific "no further data" workaround in
+  `ZLibDecompressor.decompress_sync`.
+- **PR #12674** (3.14.0) — `ZLibDecompressor` stopped at the end of the
+  first gzip / deflate member and silently dropped the rest of the
+  stream. Members after the first are now handed to a fresh
+  decompressor, matching the zstd multi-frame handling added by #12290
+  (threat 5.4).
+- **GHSA-g3cq-j2xw-wf74 (CVE-2026-54278)** (3.14.1) — the per-call
+  `max_length` cap above is only a bound if consumers keep the chunks
+  apart. Draining a compressed request body the handler never read
+  (lingering close, `payload.readany()`) re-joined every 256 KiB
+  `decompress()` chunk into one `bytes`: `StreamReader.readany()` kept
+  consuming while the drain itself resumed reading and the parser fed
+  further decompressed chunks into the buffer mid-call, and
+  `client_max_size` only guards `Request.read()`. `readany()` /
+  `read_nowait()` now return only the chunks buffered when the call
+  started, so the bound survives the drain (`streams.py`,
+  [§5.6](#56-streams--payloads)).
+- **PR #13362** (3.14.4) — a body of many tiny concatenated members cost
+  a fresh decompressor per member boundary, and each boundary copied the
+  whole remaining input into `unused_data`. The member walk was factored
+  into `ConcatDecompressionHandler` (shared by `ZLibDecompressor` and
+  `ZSTDDecompressor`), which feeds members through a doubling window
+  (`MEMBER_WINDOW_MIN` 64 B → `MEMBER_WINDOW_MAX` 64 KiB) and rejects
+  more than `MAX_DECOMPRESS_MEMBERS` (1024) members in one call
+  (threat 5.6).
+- **PR #14469** (3.14.6) — the member cap was counted per `decompress_sync` call,
+  so it restarted on every HTTP chunk, WebSocket message and `max_length`
+  re-entry. It is now a per-stream credit: `MEMBER_COST` (32 B) per member
+  out of `MAX_MEMBER_CREDIT` (32 KiB), refilled by input bytes (threat 5.6).
 
 These are all currently in place; this section assumes no regression.

@@ -1,0 +1,4 @@
+Fixed a response being chunked, compressed or cut short like an earlier
+response for the same request whose ``prepare()`` had failed, for example
+the error page sent after an ``on_response_prepare`` handler raised
+-- by :user:`Dreamsorcerer`.

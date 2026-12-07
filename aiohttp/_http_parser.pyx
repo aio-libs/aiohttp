@@ -13,7 +13,7 @@ from cpython.mem cimport PyMem_Free, PyMem_Malloc
 from libc.limits cimport ULLONG_MAX
 from libc.string cimport memcpy
 
-from multidict import CIMultiDict as _CIMultiDict
+from multidict import CIMultiDict as _CIMultiDict, istr as _istr
 from yarl import URL as _URL
 
 from aiohttp import hdrs
@@ -31,7 +31,11 @@ from .http_exceptions import (
     PayloadEncodingError,
     TransferEncodingError,
 )
-from .http_parser import DeflateBuffer as _DeflateBuffer
+from .http_parser import (
+    DeflateBuffer as _DeflateBuffer,
+    _has_authority,
+    parse_content_encoding as _parse_content_encoding,
+)
 from .http_writer import (
     HttpVersion as _HttpVersion,
     HttpVersion10 as _HttpVersion10,
@@ -62,6 +66,7 @@ __all__ = ('HttpRequestParser', 'HttpResponseParser',
 cdef object URL = _URL
 cdef object URL_build = URL.build
 cdef object CIMultiDict = _CIMultiDict
+cdef object istr = _istr
 cdef object HeadersDictProxy = _HeadersDictProxy
 cdef object HttpVersion = _HttpVersion
 cdef object HttpVersion10 = _HttpVersion10
@@ -71,6 +76,7 @@ cdef object CONTENT_ENCODING = hdrs.CONTENT_ENCODING
 cdef object EMPTY_PAYLOAD = _EMPTY_PAYLOAD
 cdef object StreamReader = _StreamReader
 cdef object DeflateBuffer = _DeflateBuffer
+cdef object parse_content_encoding = _parse_content_encoding
 cdef tuple EMPTY_FEED_DATA_RESULT = ((), False, b"")
 
 # RFC 9110 singleton headers — duplicates are rejected in strict mode.
@@ -100,28 +106,22 @@ cdef inline object extend(object buf, const char* at, size_t length):
     memcpy(ptr + s, at, length)
 
 
-# The method-name table and its length come straight from llhttp's canonical
-# HTTP_ALL_METHOD_MAP, so they track the vendored llhttp version automatically
-# instead of relying on a hand-maintained method count.
-cdef extern from *:
-    """
-    #include "llhttp.h"
-
-    #define _AIOHTTP_METHOD_NAME(NUM, NAME, STRING) [NUM] = #STRING,
-    static const char* const _aiohttp_method_names[] = {
-        HTTP_ALL_METHOD_MAP(_AIOHTTP_METHOD_NAME)
-    };
-    #undef _AIOHTTP_METHOD_NAME
-    """
-    const char* _aiohttp_method_names[]
-    const int METHODS_COUNT "((int)(sizeof(_aiohttp_method_names) / sizeof(_aiohttp_method_names[0])))"
-
-
 cdef list _http_method = []
+cdef const char* _method_name
 
-for i in range(METHODS_COUNT):
-    assert _aiohttp_method_names[i] is not NULL
-    _http_method.append(_aiohttp_method_names[i].decode('ascii'))
+for i in range(cparser.HTTP_ALL_METHOD_COUNT):
+    _method_name = cparser.llhttp_method_name(<cparser.llhttp_method_t> i)
+    # NULL means llhttp has no method with this id, so the parser never reports it.
+    _http_method.append(
+        None if _method_name is NULL else _method_name.decode('ascii'))
+
+
+# Header names missing from hdrs, as the istr that CIMultiDict would build
+# from them on every read otherwise. Bounded, and emptied when full, so a
+# peer sending many distinct names cannot grow it or keep it filled.
+cdef dict _unknown_names = {}
+cdef Py_ssize_t UNKNOWN_NAMES_MAX = 512
+cdef Py_ssize_t UNKNOWN_NAME_MAX_LEN = 64
 
 
 cdef inline object find_header(bytes raw_header):
@@ -130,9 +130,17 @@ cdef inline object find_header(bytes raw_header):
     cdef int idx
     PyBytes_AsStringAndSize(raw_header, &buf, &size)
     idx = _find_header.find_header(buf, size)
-    if idx == -1:
+    if idx != -1:
+        return headers[idx]
+    if size > UNKNOWN_NAME_MAX_LEN:
         return raw_header.decode('utf-8', 'surrogateescape')
-    return headers[idx]
+    name = _unknown_names.get(raw_header)
+    if name is None:
+        name = istr(raw_header.decode('utf-8', 'surrogateescape'))
+        if len(_unknown_names) >= UNKNOWN_NAMES_MAX:
+            _unknown_names.clear()
+        _unknown_names[raw_header] = name
+    return name
 
 
 @cython.freelist(DEFAULT_FREELIST_SIZE)
@@ -347,6 +355,7 @@ cdef class HttpParser:
         int     _limit
 
         str     _content_encoding
+        bint    _content_encoding_repeated
 
         Py_buffer py_buf
 
@@ -411,6 +420,7 @@ cdef class HttpParser:
         self._pending_upgrade = False
         self._auto_decompress = auto_decompress
         self._content_encoding = None
+        self._content_encoding_repeated = False
         self._lax = False
         self._seen_singletons = set()
 
@@ -454,7 +464,13 @@ cdef class HttpParser:
                 raise BadHttpMessage("Too many headers received")
 
             if name is CONTENT_ENCODING:
-                self._content_encoding = value
+                if self._content_encoding is None:
+                    self._content_encoding = value
+                else:
+                    # Joined once in _on_headers_complete: concatenating here
+                    # copies the whole accumulated value for every repeat.
+                    # https://www.rfc-editor.org/info/rfc9110/#section-5.3-1
+                    self._content_encoding_repeated = True
 
             self._has_value = False
             self._header_name_size = 0
@@ -514,9 +530,9 @@ cdef class HttpParser:
         encoding = None
         enc = self._content_encoding
         if enc is not None:
-            self._content_encoding = None
-            if enc.isascii() and enc.lower() in {"gzip", "deflate", "br", "zstd"}:
-                encoding = enc
+            if self._content_encoding_repeated:
+                enc = headers[CONTENT_ENCODING]
+            encoding = parse_content_encoding(enc, self._auto_decompress)
 
         if self._cparser.type == cparser.HTTP_REQUEST:
             method = <str>_http_method[self._cparser.method]
@@ -560,8 +576,19 @@ cdef class HttpParser:
         # The payload is None when feed_eof() already completed a fully
         # received content-length body.
         if self._payload is not None:
-            self._payload.feed_eof()
+            payload = self._payload
             self._payload = None
+            try:
+                payload.feed_eof()
+            except BaseException as underlying_exc:
+                # A reader may already be waiting on this body: hand it the
+                # error before dropping the reference, or it waits forever.
+                reraised_exc = underlying_exc
+                if self._payload_exception is not None:
+                    reraised_exc = self._payload_exception(str(underlying_exc))
+                set_exception(payload, reraised_exc, underlying_exc)
+                self._payload_error = 1
+                raise
 
     cdef _on_chunk_header(self):
         self._payload.begin_http_chunk_receiving()
@@ -793,11 +820,13 @@ cdef class HttpRequestParser(HttpParser):
             else:
                 # absolute-form for proxy maybe,
                 # https://datatracker.ietf.org/doc/html/rfc7230#section-5.3.2
-                try:
-                    self._url = URL(self._path, encoded=True)
-                    host = self._url.raw_host
-                except ValueError:
-                    host = None
+                host = None
+                if _has_authority(self._path):
+                    try:
+                        self._url = URL(self._path, encoded=True)
+                        host = self._url.raw_host
+                    except ValueError:
+                        pass
                 # https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1-4
                 if host is None:
                     raise InvalidURLError(
@@ -845,6 +874,12 @@ cdef int cb_on_message_begin(cparser.llhttp_t* parser) except? -1:
     PyByteArray_Resize(pyparser._buf, 0)
     pyparser._path = None
     pyparser._reason = None
+    pyparser._raw_name = b""
+    pyparser._raw_value = b""
+    pyparser._has_value = False
+    pyparser._header_name_size = 0
+    pyparser._content_encoding = None
+    pyparser._content_encoding_repeated = False
     return 0
 
 
@@ -961,7 +996,10 @@ cdef int cb_on_message_complete(cparser.llhttp_t* parser) except? -1:
         pyparser._started = False
         pyparser._on_message_complete()
     except BaseException as exc:
-        pyparser._last_error = exc
+        # _payload_error means _on_message_complete() already handed the error
+        # to the body reader; feed_data() then returns quietly, as for cb_on_body.
+        if not pyparser._payload_error:
+            pyparser._last_error = exc
         return -1
     else:
         if (
