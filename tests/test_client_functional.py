@@ -5867,6 +5867,39 @@ async def test_invalid_redirect_origin_closes_payload(
     ), "Payload.close() was not called when InvalidUrlRedirectClientError (invalid origin) was raised"
 
 
+async def test_redirect_location_with_latin1_byte() -> None:
+    seen: list[bytes] = []
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        request = await reader.readuntil(b"\r\n\r\n")
+        path = request.split(b" ", 2)[1]
+        seen.append(path)
+        if path == b"/start":
+            writer.write(
+                b"HTTP/1.1 302 Found\r\n"
+                b"Content-Length: 0\r\n"
+                b"Location: /synspr\xf8ve\r\n"
+                b"\r\n"
+            )
+        else:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"http://127.0.0.1:{port}/start") as resp:
+                assert resp.status == 200
+                assert resp.url.path == "/synsprøve"
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert seen[1] == "/synspr%C3%B8ve".encode("ascii")
+
+
 async def test_request_body_closed_on_server_disconnect() -> None:
     async def drop(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         # Slam the connection shut without sending a response.

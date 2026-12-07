@@ -879,6 +879,15 @@ class ClientSession:
                             resp.release()
 
                         try:
+                            # A non-UTF-8 Location byte is kept as a surrogate.
+                            # HTTP header bytes are ISO-8859-1; interpret those
+                            # before yarl encodes the redirect target.
+                            try:
+                                r_url.encode("utf-8")
+                            except UnicodeEncodeError:
+                                r_url = r_url.encode("utf-8", "surrogateescape").decode(
+                                    "latin-1"
+                                )
                             parsed_redirect_url = URL(
                                 r_url, encoded=not self._requote_redirect_url
                             )
