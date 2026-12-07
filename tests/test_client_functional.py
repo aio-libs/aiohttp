@@ -5870,7 +5870,9 @@ async def test_invalid_redirect_origin_closes_payload(
 async def test_redirect_location_with_latin1_byte() -> None:
     seen: list[bytes] = []
 
-    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def handle(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
         request = await reader.readuntil(b"\r\n\r\n")
         path = request.split(b" ", 2)[1]
         seen.append(path)
@@ -5897,7 +5899,7 @@ async def test_redirect_location_with_latin1_byte() -> None:
         server.close()
         await server.wait_closed()
 
-    assert seen[1] == "/synspr%C3%B8ve".encode("ascii")
+    assert seen[1] == b"/synspr%C3%B8ve"
 
 
 async def test_request_body_closed_on_server_disconnect() -> None:
