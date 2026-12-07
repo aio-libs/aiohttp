@@ -506,9 +506,13 @@ class CookieJar(AbstractCookieJar):
                 # Setting cookies for different domains is not allowed
                 continue
 
-            if domain and hostname and is_ip_address(hostname):
-                # An IP address has no subdomains: a Domain=<same IP> cookie is
-                # kept host-only so it cannot reach DNS names like a.1.2.3.4.
+            if domain and hostname and is_ip_address(domain):
+                if domain != hostname:
+                    # An IP Domain only matches that exact host (RFC 6265 5.1.3),
+                    # so a DNS name like x.127.0.0.1 cannot set it for 127.0.0.1.
+                    continue
+                # An IP address has no subdomains: keep the cookie host-only so
+                # it cannot reach DNS names like a.1.2.3.4.
                 domain = ""
 
             path = cookie["path"]

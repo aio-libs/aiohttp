@@ -1606,6 +1606,15 @@ def test_cookie_jar_ip_domain_must_match_exactly() -> None:
     assert "exact" not in jar.filter_cookies(URL("http://x.127.0.0.1/"))
 
 
+def test_cookie_jar_dns_host_cannot_set_ip_domain() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(
+        ["planted=value; Domain=127.0.0.1; Path=/"], URL("http://x.127.0.0.1/")
+    )
+    assert len(jar) == 0
+    assert "planted" not in jar.filter_cookies(URL("http://127.0.0.1/"))
+
+
 def test_cookie_jar_limits_cookies_per_domain(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
