@@ -26,6 +26,7 @@ from aiohttp.hdrs import (
     CONTENT_TYPE,
 )
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE, HeadersDictProxy, parse_mimetype
+from aiohttp.http_exceptions import LineTooLong
 from aiohttp.multipart import (
     _QP_BLOCK_SIZE,
     BodyPartReader,
@@ -1164,6 +1165,67 @@ class TestMultipartReader:
                 body_parts.append(await part.read())
 
         assert body_parts == [b""]
+
+    @pytest.mark.parametrize(
+        "epilogue", (b"", b"\r\n"), ids=("no-epilogue", "empty-epilogue")
+    )
+    async def test_read_part_after_nested_multipart(self, epilogue: bytes) -> None:
+        with Stream(
+            b"--outer\r\n"
+            b"Content-Type: multipart/mixed; boundary=inner\r\n"
+            b"\r\n"
+            b"--inner\r\n"
+            b"\r\n"
+            b"nested\r\n"
+            b"--inner--\r\n" + epilogue + b"--outer\r\n"
+            b'Content-Disposition: attachment; filename="sibling.txt"\r\n'
+            b"Content-Type: text/plain\r\n"
+            b"\r\n"
+            b"sibling\r\n"
+            b"--outer--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/mixed; boundary=outer"}, stream
+            )
+            nested = await reader.next()
+            assert isinstance(nested, MultipartReader)
+            part = await nested.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.read() == b"nested"
+            assert await nested.next() is None
+
+            sibling = await reader.next()
+            assert isinstance(sibling, BodyPartReader)
+            assert list(sibling.headers) == [CONTENT_DISPOSITION, CONTENT_TYPE]
+            assert sibling.filename == "sibling.txt"
+            assert await sibling.read() == b"sibling"
+            assert await reader.next() is None
+
+    async def test_read_part_after_nested_multipart_header_too_long(self) -> None:
+        with Stream(
+            b"--outer\r\n"
+            b"Content-Type: multipart/mixed; boundary=inner\r\n"
+            b"\r\n"
+            b"--inner\r\n"
+            b"\r\n"
+            b"nested\r\n"
+            b"--inner--\r\n"
+            b"--outer\r\n"
+            b"X-Long: " + b"a" * 64 + b"\r\n"
+            b"\r\n"
+            b"sibling\r\n"
+            b"--outer--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/mixed; boundary=outer"},
+                stream,
+                max_field_size=64,
+            )
+            nested = await reader.next()
+            assert isinstance(nested, MultipartReader)
+            # The nested reader reads X-Long ahead, before the limit is applied.
+            with pytest.raises(LineTooLong, match="Got more than 64 bytes"):
+                await reader.next()
 
     async def test_read_form_default_encoding(self) -> None:
         with Stream(
