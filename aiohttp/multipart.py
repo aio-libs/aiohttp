@@ -816,7 +816,7 @@ class MultipartReader:
                 await part.release()
                 await self._read_boundary()
                 if self._at_eof:
-                    # https://github.com/python/mypy/issues/17537
+                    # https://github.com/python/mypy/issues/9457
                     return None  # type: ignore[unreachable]
                 part = await self.fetch_next_part()
         self._last_part = part
