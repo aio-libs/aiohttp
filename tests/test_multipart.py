@@ -7,6 +7,7 @@ import json
 import pathlib
 import sys
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
 from typing import Self
 from unittest import mock
@@ -1416,6 +1417,40 @@ def test_writer_serialize_with_content_encoding_unknown(
 ) -> None:
     with pytest.raises(RuntimeError):
         writer.append("Time to Relax!", {CONTENT_ENCODING: "snappy"})
+
+
+@pytest.mark.parametrize("keeps_writing", (True, False))
+async def test_writer_compressed_part_write_cancelled(
+    keeps_writing: bool,
+    buf: bytearray,
+    stream: AbstractStreamWriter,
+    writer: aiohttp.MultipartWriter,
+    slow_executor: ThreadPoolExecutor,
+) -> None:
+    """Cancelling compress() loses its output, so the part must not continue."""
+
+    class CancelledWritePayload(payload.BytesPayload):
+        async def write(self, writer: AbstractStreamWriter) -> None:
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0):
+                    await writer.write(self._value)
+            if keeps_writing:
+                await writer.write(b"more")
+
+    asyncio.get_running_loop().set_default_executor(slow_executor)
+    writer.append_payload(
+        CancelledWritePayload(b"data" * 4096, headers={CONTENT_ENCODING: "deflate"})
+    )
+
+    with pytest.raises(
+        aiohttp.ClientConnectionResetError, match="compressed write was cancelled"
+    ):
+        await writer.write(stream)
+    assert bytes(buf) == (
+        b"--:\r\n"
+        b"Content-Type: application/octet-stream\r\n"
+        b"Content-Encoding: deflate\r\n\r\n"
+    )
 
 
 async def test_writer_with_content_transfer_encoding_base64(
