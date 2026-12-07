@@ -742,21 +742,35 @@ def test_get_env_proxy_for_url_negative(url_input: str, expected_err_msg: str) -
     ("proxy_env_vars", "url_input", "expected_proxy_env_var"),
     (
         ({"http_proxy": "http://example.com"}, "http://aiohttp.io/path", "http_proxy"),
-        ({"https_proxy": "http://example.com"}, "https://aiohttp.io/path", "https_proxy"),
+        (
+            {"https_proxy": "http://example.com"},
+            "https://aiohttp.io/path",
+            "https_proxy",
+        ),
         (
             {"http_proxy": "http://example.com,http://proxy.org"},
             "http://aiohttp.io/path",
             "http_proxy",
         ),
-        ({"https_proxy": "http://example.com"}, "wss://aiohttp.io/socket", "https_proxy"),
+        (
+            {"https_proxy": "http://example.com"},
+            "wss://aiohttp.io/socket",
+            "https_proxy",
+        ),
         ({"http_proxy": "http://example.com"}, "ws://aiohttp.io/socket", "http_proxy"),
         (
-            {"wss_proxy": "http://wss.example.com", "https_proxy": "http://https.example.com"},
+            {
+                "wss_proxy": "http://wss.example.com",
+                "https_proxy": "http://https.example.com",
+            },
             "wss://aiohttp.io/socket",
             "wss_proxy",
         ),
         (
-            {"ws_proxy": "http://ws.example.com", "http_proxy": "http://http.example.com"},
+            {
+                "ws_proxy": "http://ws.example.com",
+                "http_proxy": "http://http.example.com",
+            },
             "ws://aiohttp.io/socket",
             "ws_proxy",
         ),
