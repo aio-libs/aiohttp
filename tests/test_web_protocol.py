@@ -6,6 +6,7 @@ import pytest
 from aiohttp.http import WebSocketReader
 from aiohttp.web_protocol import RequestHandler
 from aiohttp.web_request import BaseRequest
+from aiohttp.web_response import Response
 from aiohttp.web_server import Server
 
 
@@ -224,3 +225,19 @@ def test_resume_reading_if_drained_ignores_unsupported_transport(
     handler._resume_reading_if_drained()
 
     assert handler._buffer_paused is False
+
+
+async def test_disconnect_after_request_wakes_handler() -> None:
+    async def handle(request: BaseRequest) -> Response:
+        pytest.fail("Disconnected request must not be handled")
+
+    protocol = Server(handle)()
+    transport = mock.Mock(spec=asyncio.Transport)
+    transport.get_extra_info.return_value = None
+    protocol.connection_made(transport)
+    task = protocol._task_handler
+    assert task is not None
+    await asyncio.sleep(0)
+    protocol.data_received(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    protocol.connection_lost(None)
+    await task

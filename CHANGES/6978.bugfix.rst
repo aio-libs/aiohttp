@@ -1,0 +1,2 @@
+Fixed an unhandled exception when a client disconnects immediately after a
+request wakes the server handler -- by :user:`PatrickRibbsaeter`.
