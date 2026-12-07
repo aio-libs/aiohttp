@@ -179,8 +179,7 @@ the library. Out of scope here: WebSocket framing ([§5.3](#53-websocket-framing
 - `aiohttp/http_exceptions.py` — `BadHttpMessage`, `BadHttpMethod`,
   `BadStatusLine`, `LineTooLong`, `InvalidHeader`, `TransferEncodingError`,
   `ContentLengthError`.
-- `vendor/llhttp/` — vendored upstream parser, version `9.3.1` (see
-  `vendor/llhttp/package.json`). Generated via `make generate-llhttp`.
+- `vendor/llhttp/` — vendored upstream parser. Generated via `make generate-llhttp`.
 
 **Selection.** A conditional re-import at the bottom of
 `aiohttp/http_parser.py` re-binds the public names to the Cython parser when
