@@ -90,7 +90,7 @@ gunicorn==27.0.1
     # via -r requirements/base.in
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.21
     # via
     #   requests
     #   trustme
