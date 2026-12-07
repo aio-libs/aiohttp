@@ -17,7 +17,7 @@ from collections.abc import (
     Sequence,
 )
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 from urllib.parse import parse_qsl, unquote, urlencode
 
 from multidict import CIMultiDict
@@ -1365,18 +1365,12 @@ class MultipartPayloadWriter:
             strategy=strategy,
         )
 
-    def _raise_compress_cancelled(self) -> NoReturn:
-        # The executor can't be interrupted, so the compressor may have
-        # consumed a chunk whose output was dropped. Nothing written after
-        # that would decompress, so the part can't be completed.
-        raise ClientConnectionResetError(
-            "Cannot write after a compressed write was cancelled"
-        )
-
     async def write_eof(self) -> None:
         if self._compress is not None:
             if self._compress_cancelled:
-                self._raise_compress_cancelled()
+                raise ClientConnectionResetError(
+                    "Cannot write after a compressed write was cancelled"
+                )
             chunk = self._compress.flush()
             if chunk:
                 self._compress = None
@@ -1394,11 +1388,16 @@ class MultipartPayloadWriter:
     async def write(self, chunk: bytes) -> None:
         if self._compress is not None:
             if self._compress_cancelled:
-                self._raise_compress_cancelled()
+                raise ClientConnectionResetError(
+                    "Cannot write after a compressed write was cancelled"
+                )
             if chunk:
                 try:
                     chunk = await self._compress.compress(chunk)
                 except asyncio.CancelledError:
+                    # The executor can't be interrupted, so the compressor may have
+                    # consumed a chunk whose output was dropped. Nothing written
+                    # after that would decompress, so the part can't be completed.
                     self._compress_cancelled = True
                     raise
                 if not chunk:
