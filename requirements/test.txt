@@ -46,7 +46,7 @@ frozenlist==1.8.0
     #   aiosignal
 gunicorn==27.0.1
     # via -r requirements/base.in
-idna==3.20
+idna==3.21
     # via
     #   trustme
     #   yarl

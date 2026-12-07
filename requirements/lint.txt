@@ -38,7 +38,7 @@ freezegun==1.5.5
     # via -r requirements/lint.in
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.21
     # via trustme
 iniconfig==2.3.1
     # via pytest
