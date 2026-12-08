@@ -741,8 +741,10 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
         assert self._request_factory is not None
         assert self._request_handler is not None
 
+        handled_in_a_row = 0
         while not self._force_close:
             if not self._messages:
+                handled_in_a_row = 0
                 try:
                     # wait for next request
                     self._waiter = loop.create_future()
@@ -753,6 +755,15 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                 if self._force_close:
                     # https://github.com/python/mypy/issues/9457
                     break  # type: ignore[unreachable]
+            elif handled_in_a_row >= self._max_msg_queue_size:
+                # Pipelined requests are already buffered, so handlers that do
+                # not suspend would otherwise run through all of them back to
+                # back without any other task getting a turn.
+                handled_in_a_row = 0
+                await asyncio.sleep(0)
+                if self._force_close:
+                    break  # type: ignore[unreachable]
+            handled_in_a_row += 1
 
             message, payload = self._messages.popleft()
 
