@@ -28,6 +28,7 @@ from aiohttp.http_exceptions import LineTooLong
 from aiohttp.multipart import (
     BodyPartReader,
     BodyPartReaderPayload,
+    MultipartReader,
     MultipartResponseWrapper,
 )
 from aiohttp.streams import StreamReader
