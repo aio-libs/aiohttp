@@ -1,0 +1,6 @@
+Added a ``max_nesting_depth`` parameter to :class:`~aiohttp.MultipartReader`
+(default ``10``). A ``multipart/*`` part nested deeper than the limit now
+raises ``BadHttpMessage`` instead of building
+another reader, so a small, deeply nested body no longer drives
+:meth:`~aiohttp.MultipartReader.release` into ``RecursionError``
+-- by :user:`Franco944796`.
