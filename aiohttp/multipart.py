@@ -41,7 +41,7 @@ from .helpers import (
     reify,
 )
 from .http import HeadersParser
-from .http_exceptions import BadHttpMessage, LineTooLong
+from .http_exceptions import BadHttpMessage
 from .log import internal_logger
 from .payload import (
     JsonPayload,
@@ -941,11 +941,7 @@ class MultipartReader:
 
     async def _readline(self, *, max_line_length: int | None = None) -> bytes:
         if self._unread:
-            line = self._unread.pop()
-            # Unread lines were read ahead without this limit.
-            if max_line_length and len(line) > max_line_length:
-                raise LineTooLong(line[:100] + b"...", max_line_length)
-            return line
+            return self._unread.pop()
         return await self._content.readline(max_line_length=max_line_length)
 
     async def _read_until_first_boundary(self) -> None:
@@ -967,7 +963,8 @@ class MultipartReader:
         elif chunk == self._boundary + b"--":
             self._at_eof = True
             epilogue = await self._readline()
-            next_line = await self._readline()
+            # Without an epilogue, this may be a header of the parent's next part.
+            next_line = await self._readline(max_line_length=self._max_field_size)
 
             # the epilogue is expected and then either the end of input or the
             # parent multipart boundary, if the parent boundary is found then

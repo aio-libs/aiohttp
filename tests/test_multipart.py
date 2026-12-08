@@ -1202,30 +1202,38 @@ class TestMultipartReader:
             assert await reader.next() is None
 
     async def test_read_part_after_nested_multipart_header_too_long(self) -> None:
-        with Stream(
+        protocol = mock.Mock(_reading_paused=False)
+        stream = StreamReader(
+            protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
+        )
+        # Content-Length keeps the nested part from buffering past its own end.
+        stream.feed_data(
             b"--outer\r\n"
             b"Content-Type: multipart/mixed; boundary=inner\r\n"
             b"\r\n"
             b"--inner\r\n"
+            b"Content-Length: 6\r\n"
             b"\r\n"
             b"nested\r\n"
             b"--inner--\r\n"
             b"--outer\r\n"
-            b"X-Long: " + b"a" * 64 + b"\r\n"
-            b"\r\n"
-            b"sibling\r\n"
-            b"--outer--\r\n"
-        ) as stream:
-            reader = aiohttp.MultipartReader(
-                {CONTENT_TYPE: "multipart/mixed; boundary=outer"},
-                stream,
-                max_field_size=64,
-            )
-            nested = await reader.next()
-            assert isinstance(nested, MultipartReader)
-            # The nested reader reads X-Long ahead, before the limit is applied.
-            with pytest.raises(LineTooLong, match="Got more than 64 bytes"):
-                await reader.next()
+            b"X-Long: " + b"a" * 64
+        )
+        rest_of_line = b"a" * 64 + b"\r\n"
+        stream.feed_data(rest_of_line)
+        stream.feed_eof()
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: "multipart/mixed; boundary=outer"},
+            stream,
+            max_field_size=64,
+        )
+        nested = await reader.next()
+        assert isinstance(nested, MultipartReader)
+        # The nested reader reads X-Long ahead, so it has to apply the limit
+        # itself, and give up without reading the rest of the line.
+        with pytest.raises(LineTooLong, match="Got more than 64 bytes"):
+            await reader.next()
+        assert stream.read_nowait() == rest_of_line
 
     async def test_read_form_default_encoding(self) -> None:
         with Stream(
