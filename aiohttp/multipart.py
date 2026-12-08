@@ -963,8 +963,10 @@ class MultipartReader:
         elif chunk == self._boundary + b"--":
             self._at_eof = True
             epilogue = await self._readline()
-            # Without an epilogue, this may be a header of the parent's next part.
-            next_line = await self._readline(max_line_length=self._max_field_size)
+            # Without an epilogue, the line just read is the parent's boundary
+            # and the next one may be a header of the parent's next part.
+            limit = self._max_field_size if epilogue[:2] == b"--" else None
+            next_line = await self._readline(max_line_length=limit)
 
             # the epilogue is expected and then either the end of input or the
             # parent multipart boundary, if the parent boundary is found then
