@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import binascii
 import builtins
@@ -22,6 +23,7 @@ from urllib.parse import parse_qsl, unquote, urlencode
 from multidict import CIMultiDict
 
 from .abc import AbstractStreamWriter
+from .client_exceptions import ClientConnectionResetError
 from .compression_utils import ZLibCompressor, ZLibDecompressor
 from .hdrs import (
     CONTENT_DISPOSITION,
@@ -1336,6 +1338,7 @@ class MultipartPayloadWriter:
         self._buffer = buffer
         self._encoding: str | None = None
         self._compress: ZLibCompressor | None = None
+        self._compress_cancelled = False
         self._encoding_buffer: bytearray | None = None
 
     async def _write_chunk(self, chunk: bytes) -> None:
@@ -1364,6 +1367,10 @@ class MultipartPayloadWriter:
 
     async def write_eof(self) -> None:
         if self._compress is not None:
+            if self._compress_cancelled:
+                raise ClientConnectionResetError(
+                    "Cannot write after a compressed write was cancelled"
+                )
             chunk = self._compress.flush()
             if chunk:
                 self._compress = None
@@ -1380,8 +1387,19 @@ class MultipartPayloadWriter:
 
     async def write(self, chunk: bytes) -> None:
         if self._compress is not None:
+            if self._compress_cancelled:
+                raise ClientConnectionResetError(
+                    "Cannot write after a compressed write was cancelled"
+                )
             if chunk:
-                chunk = await self._compress.compress(chunk)
+                try:
+                    chunk = await self._compress.compress(chunk)
+                except asyncio.CancelledError:
+                    # The executor can't be interrupted, so the compressor may have
+                    # consumed a chunk whose output was dropped. Nothing written
+                    # after that would decompress, so the part can't be completed.
+                    self._compress_cancelled = True
+                    raise
                 if not chunk:
                     return
 
