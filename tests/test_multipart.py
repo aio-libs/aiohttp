@@ -563,6 +563,27 @@ class TestPartReader:
                 assert len(obj._b64_carry) <= size + obj._boundary_len
         assert decoded == payload
 
+    @pytest.mark.parametrize("size", (64, 101))
+    async def test_read_chunk_base64_quartet_split_by_insignificant_bytes(
+        self, size: int
+    ) -> None:
+        # Line breaks from encodebytes() never fall inside a quartet, so this
+        # puts a different run of insignificant bytes after every character:
+        # chunks then end inside quartets whose characters are spread out.
+        payload = bytes(range(256)) * 4
+        b64 = base64.b64encode(payload)
+        body = b"".join(b64[i : i + 1] + b" \r\n"[: i % 4] for i in range(len(b64)))
+        h = HeadersDictProxy(CIMultiDict({CONTENT_TRANSFER_ENCODING: "base64"}))
+        with Stream(body + b"\r\n--:--") as stream:
+            obj = aiohttp.BodyPartReader(BOUNDARY, h, stream)
+            decoded = b""
+            carried = 0
+            while not obj.at_eof():
+                decoded += obj.decode(await obj.read_chunk(size))
+                carried += bool(obj._b64_carry)
+        assert decoded == payload
+        assert carried > 10, carried
+
     async def test_decode_with_content_encoding_deflate(self) -> None:
         h = HeadersDictProxy(CIMultiDict({CONTENT_ENCODING: "deflate"}))
         data = b"\x0b\xc9\xccMU(\xc9W\x08J\xcdI\xacP\x04\x00"
