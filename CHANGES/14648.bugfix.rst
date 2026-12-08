@@ -1,0 +1,3 @@
+Fixed :meth:`aiohttp.BodyPartReader.read_chunk` stepping back over a base64
+part one byte at a time to find a partial quartet, which let whitespace sent
+by the peer stall the event loop -- by :user:`Dreamsorcerer`.
