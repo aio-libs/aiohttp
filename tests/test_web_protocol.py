@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from typing import NoReturn
 from unittest import mock
 
@@ -245,9 +246,9 @@ async def test_start_ignores_message_queued_before_connection_lost() -> None:
     proto.connection_made(transport)
     task = proto._task_handler
     assert task is not None
-    # TODO(PY312): Remove. Without eager tasks, start() needs a loop
-    # iteration to reach the waiter.
-    await asyncio.sleep(0)
+    if sys.version_info < (3, 12):
+        # Without eager tasks, start() needs a loop iteration to reach the waiter.
+        await asyncio.sleep(0)
 
     # Same event-loop iteration: a request arrives, then the peer
     # disconnects before start() resumes.
