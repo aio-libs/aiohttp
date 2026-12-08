@@ -5,6 +5,7 @@ from unittest import mock
 
 import pytest
 
+from aiohttp import web
 from aiohttp.http import WebSocketReader
 from aiohttp.web_protocol import RequestHandler
 from aiohttp.web_server import Server
@@ -228,7 +229,7 @@ def test_resume_reading_if_drained_ignores_unsupported_transport(
 
 
 async def test_start_ignores_message_queued_before_connection_lost() -> None:
-    async def handler(request: BaseRequest) -> NoReturn:
+    async def handler(request: web.Request) -> NoReturn:
         assert False
 
     request_handler = mock.create_autospec(handler, spec_set=True)
