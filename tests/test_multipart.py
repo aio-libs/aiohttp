@@ -1285,6 +1285,19 @@ class TestMultipartReader:
             assert field1.name == "field1"
             assert field1.get_charset("default") == "ascii"
 
+    async def test_read_form_default_encoding_truncated(self) -> None:
+        with Stream(
+            b"--:\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"asc"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/form-data;boundary=":"'},
+                stream,
+            )
+            with pytest.raises(ValueError, match="Reading after EOF"):
+                await reader.next()
+
 
 async def test_writer(writer: aiohttp.MultipartWriter) -> None:
     assert writer.size == 7
