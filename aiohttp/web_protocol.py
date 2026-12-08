@@ -647,8 +647,7 @@ class RequestHandler(BaseProtocol):
                     self._waiter = None
 
                 if self._force_close:
-                    # https://github.com/python/mypy/issues/9457
-                    break  # type: ignore[unreachable]
+                    break
 
             message, payload = self._messages.popleft()
 
