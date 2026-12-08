@@ -18,6 +18,7 @@ from multidict import CIMultiDict
 import aiohttp
 from aiohttp import payload
 from aiohttp.abc import AbstractStreamWriter
+from aiohttp.base_protocol import BaseProtocol
 from aiohttp.compression_utils import ZLibBackend
 from aiohttp.hdrs import (
     CONTENT_DISPOSITION,
@@ -1170,39 +1171,54 @@ class TestMultipartReader:
         "epilogue", (b"", b"\r\n"), ids=("no-epilogue", "empty-epilogue")
     )
     async def test_read_part_after_nested_multipart(self, epilogue: bytes) -> None:
-        with Stream(
-            b"--outer\r\n"
+        protocol = mock.create_autospec(
+            BaseProtocol, spec_set=True, instance=True, _reading_paused=False
+        )
+        stream = StreamReader(
+            protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
+        )
+        # max_field_size limits only the header lines: the 74-byte boundary
+        # lines and the 130-byte line of the epilogue are not headers.
+        boundary = b"b" * 70
+        stream.feed_data(
+            b"--" + boundary + b"\r\n"
             b"Content-Type: multipart/mixed; boundary=inner\r\n"
             b"\r\n"
             b"--inner\r\n"
             b"\r\n"
             b"nested\r\n"
-            b"--inner--\r\n" + epilogue + b"--outer\r\n"
+            b"--inner--\r\n" + epilogue + b"--" + boundary + b"\r\n"
             b'Content-Disposition: attachment; filename="sibling.txt"\r\n'
             b"Content-Type: text/plain\r\n"
             b"\r\n"
             b"sibling\r\n"
-            b"--outer--\r\n"
-        ) as stream:
-            reader = aiohttp.MultipartReader(
-                {CONTENT_TYPE: "multipart/mixed; boundary=outer"}, stream
-            )
-            nested = await reader.next()
-            assert isinstance(nested, MultipartReader)
-            part = await nested.next()
-            assert isinstance(part, BodyPartReader)
-            assert await part.read() == b"nested"
-            assert await nested.next() is None
+            b"--" + boundary + b"--\r\n"
+            b"epilogue\r\n" + b"a" * 128 + b"\r\n"
+        )
+        stream.feed_eof()
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: f"multipart/mixed; boundary={boundary.decode()}"},
+            stream,
+            max_field_size=64,
+        )
+        nested = await reader.next()
+        assert isinstance(nested, MultipartReader)
+        part = await nested.next()
+        assert isinstance(part, BodyPartReader)
+        assert await part.read() == b"nested"
+        assert await nested.next() is None
 
-            sibling = await reader.next()
-            assert isinstance(sibling, BodyPartReader)
-            assert list(sibling.headers) == [CONTENT_DISPOSITION, CONTENT_TYPE]
-            assert sibling.filename == "sibling.txt"
-            assert await sibling.read() == b"sibling"
-            assert await reader.next() is None
+        sibling = await reader.next()
+        assert isinstance(sibling, BodyPartReader)
+        assert list(sibling.headers) == [CONTENT_DISPOSITION, CONTENT_TYPE]
+        assert sibling.filename == "sibling.txt"
+        assert await sibling.read() == b"sibling"
+        assert await reader.next() is None
 
     async def test_read_part_after_nested_multipart_header_too_long(self) -> None:
-        protocol = mock.Mock(_reading_paused=False)
+        protocol = mock.create_autospec(
+            BaseProtocol, spec_set=True, instance=True, _reading_paused=False
+        )
         stream = StreamReader(
             protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
         )
@@ -1234,63 +1250,6 @@ class TestMultipartReader:
         with pytest.raises(LineTooLong, match="Got more than 64 bytes"):
             await reader.next()
         assert stream.read_nowait() == rest_of_line
-
-    async def test_read_part_after_nested_multipart_long_boundary(self) -> None:
-        protocol = mock.Mock(_reading_paused=False)
-        stream = StreamReader(
-            protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
-        )
-        boundary = b"b" * 70
-        stream.feed_data(
-            b"--" + boundary + b"\r\n"
-            b"Content-Type: multipart/mixed; boundary=inner\r\n"
-            b"\r\n"
-            b"--inner\r\n"
-            b"\r\n"
-            b"nested\r\n"
-            b"--inner--\r\n"
-            b"\r\n"
-            b"--" + boundary + b"\r\n"
-            b"\r\n"
-            b"sibling\r\n"
-            b"--" + boundary + b"--\r\n"
-        )
-        stream.feed_eof()
-        reader = aiohttp.MultipartReader(
-            {CONTENT_TYPE: f"multipart/mixed; boundary={boundary.decode()}"},
-            stream,
-            max_field_size=64,
-        )
-        nested = await reader.next()
-        assert isinstance(nested, MultipartReader)
-        part = await nested.next()
-        assert isinstance(part, BodyPartReader)
-        assert await part.read() == b"nested"
-        assert await nested.next() is None
-
-        sibling = await reader.next()
-        assert isinstance(sibling, BodyPartReader)
-        assert await sibling.read() == b"sibling"
-        assert await reader.next() is None
-
-    async def test_read_epilogue_longer_than_max_field_size(self) -> None:
-        protocol = mock.Mock(_reading_paused=False)
-        stream = StreamReader(
-            protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
-        )
-        stream.feed_data(
-            b"--:\r\n\r\npart\r\n--:--\r\nepilogue\r\n" + b"a" * 128 + b"\r\n"
-        )
-        stream.feed_eof()
-        reader = aiohttp.MultipartReader(
-            {CONTENT_TYPE: 'multipart/mixed; boundary=":"'},
-            stream,
-            max_field_size=64,
-        )
-        part = await reader.next()
-        assert isinstance(part, BodyPartReader)
-        assert await part.read() == b"part"
-        assert await reader.next() is None
 
     async def test_read_form_default_encoding(self) -> None:
         with Stream(
