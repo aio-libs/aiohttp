@@ -977,7 +977,8 @@ class MultipartReader:
             else:
                 self._unread.extend([next_line, epilogue])
         else:
-            raise ValueError(f"Invalid boundary {chunk!r}, expected {self._boundary!r}")
+            shown = chunk if len(chunk) <= 100 else chunk[:100] + b"..."
+            raise ValueError(f"Invalid boundary {shown!r}, expected {self._boundary!r}")
 
     async def _read_headers(self) -> HeadersDictProxy:
         lines = []
