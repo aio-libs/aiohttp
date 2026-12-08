@@ -557,6 +557,10 @@ class BodyPartReader:
         else:
             line = await self._content.readline()
 
+        if not line:
+            # The stream ended before the boundary.
+            raise ValueError("Reading after EOF")
+
         if line.startswith(self._boundary):
             # the very last boundary may not come with \r\n,
             # so set single rules for everyone
