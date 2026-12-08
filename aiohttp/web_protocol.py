@@ -713,6 +713,10 @@ class RequestHandler(BaseProtocol):
                 finally:
                     self._waiter = None
 
+                if self._force_close:
+                    # https://github.com/python/mypy/issues/9457
+                    break  # type: ignore[unreachable]
+
             message, payload = self._messages.popleft()
 
             # Free a parser slot; resume reading once drained to low water so
