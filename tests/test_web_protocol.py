@@ -229,14 +229,6 @@ def test_resume_reading_if_drained_ignores_unsupported_transport(
 
 
 async def test_start_ignores_message_queued_before_connection_lost() -> None:
-    """start() exits quietly when the connection is lost with a request queued.
-
-    data_received() resolves the waiter and connection_lost() clears
-    _request_factory before start() resumes; without the re-check after the
-    waiter, start() calls the torn-down factory and the task dies with
-    TypeError: 'NoneType' object is not callable (issue #14000).
-    """
-
     async def handler(request: BaseRequest) -> NoReturn:
         assert False
 
