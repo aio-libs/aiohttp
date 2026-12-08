@@ -3522,6 +3522,39 @@ async def test_connect_with_limit_cancelled(
         await conn.close()
 
 
+async def test_connect_with_limit_increased_at_runtime(
+    make_client_request: _RequestMaker,
+) -> None:
+    loop = asyncio.get_running_loop()
+    protos = [create_mocked_conn(loop), create_mocked_conn(loop)]
+
+    req = make_client_request("GET", URL("http://host:80"), loop=loop)
+
+    conn = aiohttp.BaseConnector(limit=1)
+    with mock.patch.object(
+        conn, "_create_connection", autospec=True, spec_set=True, side_effect=protos
+    ):
+        connection1 = await conn.connect(req, [], ClientTimeout())
+        acquired = False
+
+        async def f() -> None:
+            nonlocal acquired
+            connection2 = await conn.connect(req, [], ClientTimeout())
+            acquired = True
+            connection2.release()
+
+        task = loop.create_task(f())
+
+        await asyncio.sleep(0.01)
+        assert not acquired
+        conn.limit = 2
+        await asyncio.wait_for(task, 1)
+        assert acquired
+        connection1.release()
+
+    await conn.close()
+
+
 async def test_connect_with_capacity_release_waiters() -> None:
     async def check_with_exc(err: Exception) -> None:
         conn = aiohttp.BaseConnector(limit=1)

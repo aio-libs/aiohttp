@@ -1153,6 +1153,10 @@ is controlled by *force_close* constructor's parameter).
 
       The total number for simultaneous connections.
       If limit is 0 the connector has no limit. The default limit size is 100.
+      The limit may be changed at runtime.
+
+      .. versionchanged:: 4.0
+         Added support for changing the value after connector creation.
 
    .. attribute:: limit_per_host
 
