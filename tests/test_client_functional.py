@@ -824,6 +824,54 @@ async def test_ssl_client_shutdown_timeout(
     assert read_task.done(), "Read task should be cancelled after connection closure"
 
 
+async def test_session_close_with_blocked_write_buffer() -> None:
+    """Test session close does not wait for a blocked write buffer to drain."""
+    server_writers: list[asyncio.StreamWriter] = []
+    server_done = asyncio.Event()
+
+    async def handle(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        server_writers.append(writer)
+        await server_done.wait()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    addr = server.sockets[0].getsockname()
+    url = "http://{}:{}/".format(*addr)
+
+    async def body() -> AsyncIterator[bytes]:
+        chunk = b"x" * 65536
+        for _ in range(2048):
+            yield chunk
+
+    connector = aiohttp.TCPConnector()
+    session = aiohttp.ClientSession(connector=connector, connector_owner=True)
+    request_task = asyncio.create_task(session.post(url, data=body()))
+    try:
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            acquired = tuple(connector._acquired)
+            if (
+                acquired
+                and acquired[0].transport is not None
+                and acquired[0].transport.get_write_buffer_size()
+            ):
+                break
+        else:
+            pytest.fail("timed out waiting for the client write buffer to fill")
+
+        await asyncio.wait_for(session.close(), 1)
+    finally:
+        request_task.cancel()
+        with suppress(asyncio.CancelledError, aiohttp.ClientError):
+            await request_task
+        server_done.set()
+        for writer in server_writers:
+            writer.transport.abort()
+        server.close()
+        await server.wait_closed()
+
+
 async def test_ssl_client_alpn(
     aiohttp_server: AiohttpServer,
     aiohttp_client: AiohttpClient,

@@ -346,9 +346,9 @@ async def test_close_with_proto_closed_none(key: ConnectionKey) -> None:
     # Close the connector - this should handle the case where proto.closed is None
     await conn.close()
 
-    # Verify close was called on both protocols
+    # Verify close was called on the pooled protocol, while the acquired one was aborted
     assert proto1.close.called
-    assert proto2.close.called
+    assert proto2.abort.called
     assert conn.closed
 
 
@@ -2353,10 +2353,8 @@ async def test_tcp_connector_close_abort_ssl_when_shutdown_timeout_zero() -> Non
     proto.close.assert_not_called()
 
 
-async def test_tcp_connector_close_doesnt_abort_non_ssl_when_shutdown_timeout_zero() -> (
-    None
-):
-    """Test that close() still uses close() for non-SSL connections even when ssl_shutdown_timeout=0."""
+async def test_tcp_connector_close_aborts_acquired_non_ssl_connections() -> None:
+    """Test that close() aborts acquired non-SSL connections."""
     with pytest.warns(
         DeprecationWarning, match="ssl_shutdown_timeout parameter is deprecated"
     ):
@@ -2378,9 +2376,9 @@ async def test_tcp_connector_close_doesnt_abort_non_ssl_when_shutdown_timeout_ze
     # Close the connector
     await conn.close()
 
-    # Verify close was called for non-SSL connection
-    proto.close.assert_called_once()
-    proto.abort.assert_not_called()
+    # Verify abort was called for the acquired non-SSL connection
+    proto.abort.assert_called_once()
+    proto.close.assert_not_called()
 
 
 async def test_tcp_connector_ssl_shutdown_timeout_zero_not_passed(
