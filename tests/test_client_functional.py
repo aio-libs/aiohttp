@@ -5869,6 +5869,10 @@ async def test_invalid_redirect_origin_closes_payload(
 
 async def test_redirect_location_with_latin1_byte() -> None:
     seen: list[bytes] = []
+    locations = {
+        b"/start": b"/synspr\xf8ve",
+        b"/mixed": b"/a\xc3\xb8b\xf8c",
+    }
 
     async def handle(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -5876,15 +5880,21 @@ async def test_redirect_location_with_latin1_byte() -> None:
         request = await reader.readuntil(b"\r\n\r\n")
         path = request.split(b" ", 2)[1]
         seen.append(path)
-        if path == b"/start":
+        location = locations.get(path)
+        if location is not None:
             writer.write(
                 b"HTTP/1.1 302 Found\r\n"
                 b"Content-Length: 0\r\n"
-                b"Location: /synspr\xf8ve\r\n"
+                b"Connection: close\r\n"
+                b"Location: " + location + b"\r\n"
                 b"\r\n"
             )
         else:
-            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+            writer.write(
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Length: 2\r\n"
+                b"Connection: close\r\n\r\nOK"
+            )
         await writer.drain()
         writer.close()
 
@@ -5895,11 +5905,15 @@ async def test_redirect_location_with_latin1_byte() -> None:
             async with session.get(f"http://127.0.0.1:{port}/start") as resp:
                 assert resp.status == 200
                 assert resp.url.path == "/synsprøve"
+            async with session.get(f"http://127.0.0.1:{port}/mixed") as resp:
+                assert resp.status == 200
+                assert resp.url.path == "/aøbøc"
     finally:
         server.close()
         await server.wait_closed()
 
     assert seen[1] == b"/synspr%C3%B8ve"
+    assert seen[3] == b"/a%C3%B8b%C3%B8c"
 
 
 async def test_request_body_closed_on_server_disconnect() -> None:
