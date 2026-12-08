@@ -14,14 +14,15 @@ jobs:
       github.event_name != 'issue_comment' ||
       !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
     permissions:
-      id-token: write
       issues: write
       pull-requests: write
 
     steps:
       - name: Remove label
-        uses: actions-ecosystem/action-remove-labels@v1
-        with:
-          labels: |
-            needs-info
-            pr-unfinished
+        run: |
+          for label in needs-info pr-unfinished; do
+            gh api --method DELETE --silent "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels/$label" || true
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}

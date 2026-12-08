@@ -144,7 +144,7 @@ class WebSocketDataQueue:
             self._waiter = self._loop.create_future()
             try:
                 await self._waiter
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (asyncio.CancelledError, TimeoutError):
                 self._waiter = None
                 raise
         return self._read_from_buffer()
@@ -196,7 +196,6 @@ class WebSocketReader:
         decode_text: bool,
     ) -> None:
         self.queue = queue
-        self._max_msg_size = max_msg_size
         self._decode_text = decode_text
         # Parked on the queue while parsing is stalled; created once so
         # stalling does not allocate.
@@ -211,9 +210,6 @@ class WebSocketReader:
         self._frame_opcode: int = OP_CODE_NOT_SET
         # Reads of an in-flight frame, joined once when it completes.
         self._payload_fragments: list[bytes] = []
-        # Fold reads into _payload_buffer past this count to bound the object
-        # count (bytes are bounded by max_msg_size).
-        self._max_fragments = max(1024, max_msg_size // 256) if max_msg_size else 0
         self._payload_buffer = bytearray()
         self._frame_payload_len = 0
 
@@ -225,6 +221,34 @@ class WebSocketReader:
         self._compressed: int = COMPRESSED_NOT_SET
         self._decompressobj: ZLibDecompressor | None = None
         self._compress = compress
+        self.set_max_msg_size(max_msg_size)
+
+    def set_max_msg_size(self, max_msg_size: int) -> None:
+        """Set the maximum message size, including a data frame still being received."""
+        self._max_msg_size = max_msg_size
+        # Fold reads into _payload_buffer past this count to bound the object
+        # count (bytes are bounded by max_msg_size).
+        self._max_fragments = max(1024, max_msg_size // 256) if max_msg_size else 0
+        if (
+            not max_msg_size
+            or self._exc is not None
+            or self._state not in (READ_PAYLOAD_MASK, READ_PAYLOAD)
+            or self._frame_opcode
+            not in {OP_CODE_TEXT, OP_CODE_BINARY, OP_CODE_CONTINUATION}
+        ):
+            return
+        # The header of this frame passed the previous, larger limit.
+        msg_size = (
+            self._frame_payload_len + self._payload_bytes_to_read + len(self._partial)
+        )
+        if msg_size >= max_msg_size:
+            self._exc = WebSocketError(
+                WSCloseCode.MESSAGE_TOO_BIG,
+                f"Message size {msg_size} exceeds limit {max_msg_size}",
+            )
+            set_exception(self.queue, self._exc)
+            self._payload_fragments.clear()
+            self._payload_buffer = bytearray()
 
     def feed_eof(self) -> None:
         self.queue.feed_eof()
@@ -303,7 +327,10 @@ class WebSocketReader:
             # received.
             if compressed:
                 if not self._decompressobj:
-                    self._decompressobj = ZLibDecompressor(suppress_deflate_header=True)
+                    # https://www.rfc-editor.org/info/rfc7692/#section-7.2.3.4
+                    self._decompressobj = ZLibDecompressor(
+                        suppress_deflate_header=True, member_per_call=True
+                    )
                 # XXX: It's possible that the zlib backend (isal is known to
                 # do this, maybe others too?) will return max_length bytes,
                 # but internally buffer more data such that the payload is
@@ -482,12 +509,17 @@ class WebSocketReader:
                     )
 
                 # Control frames (opcode > 0x7) may be interleaved between the
-                # fragments of a data message, so they must not touch the
-                # compression state. RSV1 on them is ignored for interop:
-                # some clients set it, and they are never decompressed.
+                # fragments of a data message and never carry the per-message
+                # compressed bit, so they must not touch the compression state.
                 # https://datatracker.ietf.org/doc/html/rfc6455#section-5.4
                 # https://datatracker.ietf.org/doc/html/rfc7692#section-6.1
-                if opcode <= 0x7:
+                if opcode > 0x7:
+                    if rsv1:
+                        raise WebSocketError(
+                            WSCloseCode.PROTOCOL_ERROR,
+                            "Received frame with non-zero reserved bits",
+                        )
+                else:
                     # Set compress status if last package is FIN
                     # OR set compress status if this is first fragment
                     # Raise error if not first fragment with rsv1 = 0x1
