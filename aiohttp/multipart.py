@@ -18,9 +18,10 @@ from collections.abc import (
 )
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self, cast
-from urllib.parse import parse_qsl, unquote, urlencode
+from urllib.parse import unquote, urlencode
 
 from multidict import CIMultiDict
+from yarl import query_to_pairs
 
 from .abc import AbstractStreamWriter
 from .client_exceptions import ClientConnectionResetError
@@ -366,6 +367,7 @@ class BodyPartReader:
         default_charset: str | None = None,
         max_decompress_size: int = DEFAULT_CHUNK_SIZE,
         client_max_size: int = sys.maxsize,
+        client_max_fields: int = 0,
         max_size_error_cls: type[Exception] = ValueError,
     ) -> None:
         self.headers = headers
@@ -391,6 +393,7 @@ class BodyPartReader:
         self._cache: dict[str, Any] = {}
         self._max_decompress_size = max_decompress_size
         self._client_max_size = client_max_size
+        self._client_max_fields = client_max_fields
         self._max_size_error_cls = max_size_error_cls
 
     def __aiter__(self) -> Self:
@@ -613,11 +616,17 @@ class BodyPartReader:
         except UnicodeDecodeError:
             raise ValueError("data cannot be decoded with %s encoding" % real_encoding)
 
-        return parse_qsl(
-            decoded_data,
-            keep_blank_values=True,
-            encoding=real_encoding,
-        )
+        max_fields = self._client_max_fields
+        try:
+            return query_to_pairs(
+                decoded_data,
+                max_fields=max_fields if max_fields > 0 else None,
+                encoding=real_encoding,
+            )
+        except ValueError:
+            raise ValueError(
+                f"Maximum number of form fields {max_fields} exceeded."
+            ) from None
 
     def at_eof(self) -> bool:
         """Returns True if the boundary was reached or False otherwise."""
@@ -786,6 +795,7 @@ class MultipartReader:
         content: StreamReader,
         *,
         client_max_size: int = sys.maxsize,
+        client_max_fields: int = 0,
         max_field_size: int = 8190,
         max_headers: int = 128,
         max_size_error_cls: type[Exception] = ValueError,
@@ -800,6 +810,7 @@ class MultipartReader:
         self.headers = headers
         self._boundary = ("--" + self._get_boundary()).encode()
         self._client_max_size = client_max_size
+        self._client_max_fields = client_max_fields
         self._content = content
         self._default_charset: str | None = None
         self._last_part: MultipartReader | BodyPartReader | None = None
@@ -909,6 +920,7 @@ class MultipartReader:
                     headers,
                     self._content,
                     client_max_size=self._client_max_size,
+                    client_max_fields=self._client_max_fields,
                     max_field_size=self._max_field_size,
                     max_headers=self._max_headers,
                     max_size_error_cls=self._max_size_error_cls,
@@ -917,6 +929,7 @@ class MultipartReader:
                 headers,
                 self._content,
                 client_max_size=self._client_max_size,
+                client_max_fields=self._client_max_fields,
                 max_field_size=self._max_field_size,
                 max_headers=self._max_headers,
                 max_size_error_cls=self._max_size_error_cls,
@@ -929,6 +942,7 @@ class MultipartReader:
                 subtype=self._mimetype.subtype,
                 default_charset=self._default_charset,
                 client_max_size=self._client_max_size,
+                client_max_fields=self._client_max_fields,
                 max_size_error_cls=self._max_size_error_cls,
             )
 

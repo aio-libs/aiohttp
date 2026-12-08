@@ -2481,6 +2481,37 @@ async def test_app_max_client_fields(
         assert expected_text in await resp.text()
 
 
+@pytest.mark.parametrize(
+    ("body", "expected_text"),
+    (
+        ("a=1&b=2", "2 fields"),
+        ("a=1&b=2&c=3", "Maximum number of form fields 2 exceeded."),
+    ),
+)
+async def test_multipart_form_part_client_max_fields(
+    aiohttp_client: AiohttpClient, body: str, expected_text: str
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        reader = await request.multipart()
+        part = await reader.next()
+        assert isinstance(part, aiohttp.BodyPartReader)
+        try:
+            fields = await part.form()
+        except ValueError as exc:
+            return web.Response(text=str(exc))
+        return web.Response(text=f"{len(fields)} fields")
+
+    app = web.Application(client_max_fields=2)
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    with aiohttp.MultipartWriter("form-data") as writer:
+        writer.append(body, {"Content-Type": "application/x-www-form-urlencoded"})
+    async with client.post("/", data=writer) as resp:
+        assert resp.status == 200
+        assert await resp.text() == expected_text
+
+
 async def test_app_max_client_size_adjusted(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.Response:
         await request.post()

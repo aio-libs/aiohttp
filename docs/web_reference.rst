@@ -180,8 +180,10 @@ and :ref:`aiohttp-web-signals` handlers.
 
    .. attribute:: client_max_fields
 
-      The maximum number of form fields accepted by :meth:`~BaseRequest.post`,
-      ``0`` disables the limit.
+      The maximum number of form fields accepted by :meth:`~BaseRequest.post`
+      and by :meth:`BodyPartReader.form() <aiohttp.BodyPartReader.form>` for
+      parts read through :meth:`~BaseRequest.multipart`, ``0`` disables the
+      limit.
 
       The value could be overridden by :meth:`~BaseRequest.clone`.
 
@@ -1589,6 +1591,11 @@ Application and Router
                              check runs before any field is decoded.  If a
                              POST request exceeds this value, it raises an
                              `HTTPRequestEntityTooLarge` exception.
+                             :meth:`BodyPartReader.form()
+                             <aiohttp.BodyPartReader.form>` applies the same
+                             limit to a part read through
+                             :meth:`BaseRequest.multipart` and raises
+                             :exc:`ValueError` instead.
                              ``0`` disables the limit.  Default is ``1000``.
 
                              .. versionadded:: 3.14.4
