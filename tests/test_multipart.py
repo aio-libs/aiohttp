@@ -26,6 +26,7 @@ from aiohttp.hdrs import (
     CONTENT_TYPE,
 )
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE, HeadersDictProxy, parse_mimetype
+from aiohttp.http_exceptions import LineTooLong
 from aiohttp.multipart import (
     _QP_BLOCK_SIZE,
     BodyPartReader,
@@ -1137,6 +1138,146 @@ class TestMultipartReader:
             assert isinstance(second, BodyPartReader)
             assert first.at_eof()
             assert not second.at_eof()
+
+    async def test_reading_skips_prelude_in_bulk(self) -> None:
+        class CountingStream(Stream):
+            readlines = 0
+
+            async def readline(self, *, max_line_length: int | None = None) -> bytes:
+                self.readlines += 1
+                return await super().readline(max_line_length=max_line_length)
+
+        with CountingStream(b"\r\n" * 10000 + b"--:\r\n\r\ntest\r\n--:--") as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+            )
+            part = await reader.next()
+            assert isinstance(part, BodyPartReader)
+            assert stream.readlines < 10
+            assert await part.read() == b"test"
+
+    @pytest.mark.parametrize("read_size", (1, 2, 3, 5, 8192))
+    @pytest.mark.parametrize("delimiter", (b"--:\r\n", b"--:\n", b"--: \t\r\n"))
+    async def test_reading_skips_prelude_with_boundary_lookalikes(
+        self, read_size: int, delimiter: bytes
+    ) -> None:
+        class ShortReadStream(Stream):
+            async def read(self, size: int | None = None) -> bytes:
+                assert size is not None
+                return await super().read(min(size, read_size))
+
+        prelude = (
+            b"None of these lines is the boundary:\r\n"
+            b"--:x\r\n"
+            b"--:-\r\n"
+            b"--:--x\r\n"
+            b"--: x\r\n"
+            b" --:\r\n"
+            b"---:\r\n"
+            b"\r--:\r\n"
+        )
+        with ShortReadStream(prelude + delimiter + b"\r\ntest\r\n--:--") as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+            )
+            part = await reader.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.read() == b"test"
+            assert await reader.next() is None
+
+    @pytest.mark.parametrize("delimiter", (b"--:--\r\n", b"--:--"))
+    async def test_reading_skips_prelude_before_last_boundary(
+        self, delimiter: bytes
+    ) -> None:
+        with Stream(b"prelude\r\n\r\n" + delimiter) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+            )
+            assert await reader.next() is None
+            assert reader.at_eof()
+
+    async def test_reading_prelude_without_boundary(self) -> None:
+        with Stream(b"prelude\r\n--:x\r\nprelude\r\n--") as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+            )
+            with pytest.raises(ValueError, match="Could not find starting boundary"):
+                await reader.next()
+
+    async def test_reading_skips_prelude_of_nested_multipart(self) -> None:
+        with Stream(
+            b"--:\r\n"
+            b"Content-Type: multipart/related;boundary=--:--\r\n"
+            b"\r\n"
+            b"nested prelude\r\n"
+            b"----:--\r\n"
+            b"\r\n"
+            b"test\r\n"
+            b"----:----\r\n"
+            b"\r\n"
+            b"--:\r\n"
+            b"\r\n"
+            b"passed\r\n"
+            b"--:--"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/mixed;boundary=":"'},
+                stream,
+            )
+            nested = await reader.next()
+            assert isinstance(nested, MultipartReader)
+            part = await nested.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.read() == b"test"
+            assert await nested.next() is None
+            part = await reader.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.read() == b"passed"
+
+    async def test_reading_skips_prelude_of_stream_reader(self) -> None:
+        protocol = mock.Mock(_reading_paused=False)
+        stream = StreamReader(protocol, 2**16, loop=asyncio.get_running_loop())
+        stream.feed_data(b"prelude\r\n" * 2000 + b"--")
+        stream.feed_data(b":\r\n\r\ntest\r\n--:--")
+        stream.feed_eof()
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: 'multipart/related;boundary=":"'}, stream
+        )
+        part = await reader.next()
+        assert isinstance(part, BodyPartReader)
+        assert await part.read() == b"test"
+        assert await reader.next() is None
+
+    async def test_reading_skips_prelude_with_long_line(self) -> None:
+        protocol = mock.Mock(_reading_paused=False)
+        stream = StreamReader(protocol, 1024, loop=asyncio.get_running_loop())
+        stream.feed_data(
+            b"prelude\r\n" + b"x" * 2**16 + b"\r\n--:\r\n\r\ntest\r\n--:--"
+        )
+        stream.feed_eof()
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: 'multipart/related;boundary=":"'}, stream
+        )
+        part = await reader.next()
+        assert isinstance(part, BodyPartReader)
+        assert await part.read() == b"test"
+
+    async def test_reading_prelude_line_with_boundary_too_long(self) -> None:
+        protocol = mock.Mock(_reading_paused=False)
+        stream = StreamReader(protocol, 1024, loop=asyncio.get_running_loop())
+        stream.feed_data(
+            b"prelude\r\n--:" + b"x" * 2**16 + b"\r\n--:\r\n\r\ntest\r\n--:--"
+        )
+        stream.feed_eof()
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: 'multipart/related;boundary=":"'}, stream
+        )
+        with pytest.raises(LineTooLong):
+            await reader.next()
 
     async def test_read_empty_body_part(self) -> None:
         with Stream(b"--:\r\n\r\n--:--") as stream:

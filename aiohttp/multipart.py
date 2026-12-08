@@ -946,15 +946,43 @@ class MultipartReader:
 
     async def _read_until_first_boundary(self) -> None:
         while True:
-            chunk = await self._readline()
-            if chunk == b"":
+            line = await self._readline()
+            if line == b"":
                 raise ValueError(f"Could not find starting boundary {self._boundary!r}")
-            chunk = chunk.rstrip()
+            chunk = line.rstrip()
             if chunk == self._boundary:
                 return
             elif chunk == self._boundary + b"--":
                 self._at_eof = True
                 return
+            await self._skip_preamble(line[-1:])
+
+    async def _skip_preamble(self, window: bytes) -> None:
+        """Advance to the next line that may be a delimiter, or to EOF.
+
+        Only a line that starts with the boundary can be a delimiter, so the
+        preamble is searched for one in bulk rather than read line by line,
+        which costs a readline() call per line however short the lines are.
+
+        ``window`` is the end of the data read so far, which shows whether the
+        stream is at the start of a line.
+        """
+        delimiters = (self._boundary, self._boundary + b"--")
+        sep = b"\n" + self._boundary
+        while chunk := await self._content.read(BodyPartReader.chunk_size):
+            window += chunk
+            pos = 0
+            while (idx := window.find(sep, pos)) != -1:
+                end = window.find(b"\n", idx + 1)
+                # A line that runs past the end of the window may still be one.
+                if end == -1 or window[idx + 1 : end].rstrip() in delimiters:
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", category=DeprecationWarning)
+                        self._content.unread_data(window[idx + 1 :])
+                    return
+                pos = end
+            # The separator may be split between this read and the next one.
+            window = window[-len(self._boundary) :]
 
     async def _read_boundary(self) -> None:
         chunk = (await self._readline()).rstrip()
