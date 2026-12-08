@@ -31,6 +31,7 @@ from aiohttp.multipart import (
     BodyPartReader,
     BodyPartReaderPayload,
     MultipartPayloadWriter,
+    MultipartReader,
     MultipartResponseWrapper,
     _encode_quoted_printable_line,
 )
