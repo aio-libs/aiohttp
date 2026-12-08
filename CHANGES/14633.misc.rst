@@ -1,0 +1,2 @@
+Added a codspeed benchmark for reading the first part of a multipart body
+that has a preamble -- by :user:`Dreamsorcerer`.
