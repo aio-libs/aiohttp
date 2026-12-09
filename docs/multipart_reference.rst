@@ -96,6 +96,11 @@ Multipart reference
       :param str encoding: Custom form encoding. Overrides specified
                            in charset param of ``Content-Type`` header
 
+      Raises :exc:`ValueError` if the data holds more fields than the
+      reader allows. Parts read through
+      :meth:`aiohttp.web.BaseRequest.multipart` allow
+      :attr:`~aiohttp.web.BaseRequest.client_max_fields`.
+
    .. method:: at_eof()
 
       Returns ``True`` if the boundary or the end of the body was reached or
