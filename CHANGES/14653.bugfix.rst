@@ -1,0 +1,4 @@
+Fixed :class:`~aiohttp.MultipartReader` quoting the whole line in its
+``Invalid boundary`` error, which with default settings could be 2 MiB once
+escaped by ``repr()``; it now quotes the first 100 bytes
+-- by :user:`Dreamsorcerer`.
