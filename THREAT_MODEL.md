@@ -717,7 +717,10 @@ boundary at which user-supplied strings can become wire bytes.
   statements (asserts were doing real control-flow work in the
   multipart reader). Fixed by replacing the assertions with explicit
   checks. Code audit follow-up: any other `assert` used for control
-  flow should be identified and removed.
+  flow should be identified and removed. PR #14601 did so for the
+  reader side of `multipart.py`: a non-`multipart/*` `Content-Type`
+  in `MultipartReader` and a `read_chunk()` size below the boundary
+  length now raise `ValueError`.
 - **GHSA-6jhg-hg63-jvvf (CVE-2025-69228)** (3.13.3) — DoS via large
   `Request.post()` payloads.
 - **GHSA-2vrm-gr82-f7m5 (CVE-2026-34514)** (3.13.4) —

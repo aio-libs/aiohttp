@@ -207,6 +207,13 @@ class TestPartReader:
         assert c1 + c2 == b"Hello, world!"
         assert c3 == b""
 
+    async def test_read_chunk_smaller_than_boundary(self) -> None:
+        with Stream(b"Hello, world!\r\n--:") as stream:
+            d = HeadersDictProxy(CIMultiDict())
+            obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
+            with pytest.raises(ValueError, match="Chunk size"):
+                await obj.read_chunk(len(BOUNDARY) + 1)
+
     async def test_read_chunk_with_zero_content_length(self) -> None:
         with Stream(b"\r\n--:--\r\n") as stream:
             d = HeadersDictProxy(CIMultiDict({"Content-Length": "0"}))
@@ -862,6 +869,12 @@ class TestMultipartReader:
             resp = Response(h, stream)
             with pytest.raises(ValueError):
                 aiohttp.MultipartReader.from_response(resp)  # type: ignore[arg-type]
+
+    def test_non_multipart_content_type(self) -> None:
+        h = HeadersDictProxy(CIMultiDict({CONTENT_TYPE: 'text/plain;boundary=":"'}))
+        with Stream(b"--:\r\n\r\nhello\r\n--:--") as stream:
+            with pytest.raises(ValueError, match=r"multipart/\* content type"):
+                aiohttp.MultipartReader(h, stream)
 
     def test_dispatch(self) -> None:
         h = HeadersDictProxy(CIMultiDict({CONTENT_TYPE: "text/plain"}))
