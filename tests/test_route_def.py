@@ -123,6 +123,8 @@ def test_route(router: UrlDispatcher) -> None:
 def test_route_method_without_convenience_adder(router: UrlDispatcher) -> None:
     # CONNECT and TRACE are listed in hdrs.METH_ALL, but UrlDispatcher has no
     # add_connect()/add_trace() shortcut: they must go through add_route().
+    # RouteTableDef.route() appends the same RouteDef (web_routedef.py:175), so the
+    # decorator form needs no separate test.
     async def handler(request: web.Request) -> NoReturn:
         assert False
 
@@ -143,22 +145,6 @@ def test_route_method_without_convenience_adder(router: UrlDispatcher) -> None:
         "TRACE": "/trace",
     }
     assert all(r.handler is handler for r in router.routes())
-
-
-def test_route_deco_method_without_convenience_adder(router: UrlDispatcher) -> None:
-    routes = web.RouteTableDef()
-
-    @routes.route(hdrs.METH_TRACE, "/path")
-    async def handler(request: web.Request) -> NoReturn:
-        assert False
-
-    router.add_routes(routes)
-
-    assert len(router.routes()) == 1
-
-    route = list(router.routes())[0]
-    assert route.method == "TRACE"
-    assert str(route.url_for()) == "/path"
 
 
 def test_route_method_shadows_other_adder_name(router: UrlDispatcher) -> None:
