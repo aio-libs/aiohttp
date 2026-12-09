@@ -874,9 +874,13 @@ class MultipartReader:
             if params.get("name") == "_charset_":
                 # Longest encoding in https://encoding.spec.whatwg.org/encodings.json
                 # is 19 characters, so 32 should be more than enough for any valid encoding.
-                charset = await part.read_chunk(32)
-                if len(charset) > 31:
-                    raise RuntimeError("Invalid default charset")
+                # read_chunk() takes no less than the boundary length.
+                size = max(32, part._boundary_len)
+                charset = bytearray()
+                while not part.at_eof():
+                    charset += await part.read_chunk(size)
+                    if len(charset) > 31:
+                        raise RuntimeError("Invalid default charset")
                 self._default_charset = charset.strip().decode()
                 part = await self.fetch_next_part()
         self._last_part = part
