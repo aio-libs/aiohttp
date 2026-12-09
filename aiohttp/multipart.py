@@ -523,7 +523,9 @@ class BodyPartReader:
             if self._content_eof:
                 break
         if len(chunk) > size:
-            self._content.unread_data(chunk[size:])
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=DeprecationWarning)
+                self._content.unread_data(chunk[size:])
             chunk = chunk[:size]
 
         assert self._prev_chunk is not None
