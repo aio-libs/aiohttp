@@ -847,7 +847,7 @@ class TestPartReader:
         self, data: bytes, lines: list[bytes]
     ) -> None:
         with Stream(data) as stream:
-            d = HeadersDictProxy(CIMultiDict())
+            d = CIMultiDict()
             obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
             for line in lines:
                 assert await obj.readline() == line
