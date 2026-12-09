@@ -832,6 +832,28 @@ class TestPartReader:
             assert b"" == result
             assert obj.at_eof()
 
+    @pytest.mark.parametrize(
+        ("data", "lines"),
+        (
+            pytest.param(b"", [], id="empty-stream"),
+            pytest.param(
+                b"Hello\r\nworld!\r\n",
+                [b"Hello\r\n", b"world!\r\n"],
+                id="after-last-line",
+            ),
+        ),
+    )
+    async def test_readline_without_boundary(
+        self, data: bytes, lines: list[bytes]
+    ) -> None:
+        with Stream(data) as stream:
+            d = CIMultiDict()
+            obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
+            for line in lines:
+                assert await obj.readline() == line
+            assert await obj.readline() == b""
+            assert obj.at_eof()
+
     async def test_release(self) -> None:
         data = b"Hello,%s--:\r\n\r\nworld!%s--:--" % (newline, newline)
         with Stream(data) as stream:
