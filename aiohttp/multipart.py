@@ -559,7 +559,8 @@ class BodyPartReader:
 
         if not line:
             # The stream ended before the boundary.
-            raise ValueError("Reading after EOF")
+            self._at_eof = True
+            return b""
 
         if line.startswith(self._boundary):
             # the very last boundary may not come with \r\n,
@@ -624,7 +625,7 @@ class BodyPartReader:
         )
 
     def at_eof(self) -> bool:
-        """Returns True if the boundary was reached or False otherwise."""
+        """Returns True if the boundary or the end of the body was reached."""
         return self._at_eof
 
     def _apply_content_transfer_decoding(self, data: bytes) -> bytes:

@@ -1,5 +1,5 @@
-Fixed :py:meth:`~aiohttp.BodyPartReader.readline` returning empty bytes
-forever, without reaching EOF, when the body ends before the part's boundary.
-It now raises :exc:`ValueError`, as
-:py:meth:`~aiohttp.BodyPartReader.read_chunk` already does
+Fixed :py:meth:`~aiohttp.BodyPartReader.at_eof` staying ``False`` when the
+body ends before the part's boundary and the part is read with
+:py:meth:`~aiohttp.BodyPartReader.readline`, which made a loop such as
+``while not part.at_eof(): await part.readline()`` run forever
 -- by :user:`Dreamsorcerer`.

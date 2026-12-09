@@ -794,8 +794,8 @@ class TestPartReader:
             obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
             for line in lines:
                 assert await obj.readline() == line
-            with pytest.raises(ValueError, match="Reading after EOF"):
-                await obj.readline()
+            assert await obj.readline() == b""
+            assert obj.at_eof()
 
     async def test_release(self) -> None:
         with Stream(b"Hello,\r\n--:\r\n\r\nworld!\r\n--:--") as stream:
