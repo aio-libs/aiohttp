@@ -855,8 +855,29 @@ async def test_write_non_byteish() -> None:
     resp = web.StreamResponse()
     await resp.prepare(make_request("GET", "/"))
 
-    with pytest.raises(AssertionError):
+    with pytest.raises(TypeError):
         await resp.write(123)  # type: ignore[arg-type]
+
+
+async def test_write_str_raises_type_error() -> None:
+    """docs/web_reference.rst promises TypeError, so the check cannot be an assert:
+    PYTHONOPTIMIZE would strip it and hand the str to the payload writer."""
+    resp = web.StreamResponse()
+    req = make_request("GET", "/")
+    await resp.prepare(req)
+
+    with pytest.raises(TypeError, match="byte-ish"):
+        await resp.write("hello")  # type: ignore[arg-type]
+    assert not req.writer.write.called  # type: ignore[attr-defined]
+
+
+async def test_write_eof_str_raises_type_error() -> None:
+    resp = web.StreamResponse()
+    req = make_request("GET", "/")
+    await resp.prepare(req)
+
+    with pytest.raises(TypeError, match="byte-ish"):
+        await resp.write_eof("hello")  # type: ignore[arg-type]
 
 
 async def test_write_before_start() -> None:
