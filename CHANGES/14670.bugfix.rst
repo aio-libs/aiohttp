@@ -1,0 +1,3 @@
+Fixed the Python HTTP parser raising a bare ``TransferEncodingError``, rather
+than ``ClientPayloadError`` or ``RequestPayloadError``, in code already waiting
+on a malformed chunked body -- by :user:`Dreamsorcerer`.
