@@ -1328,21 +1328,28 @@ class TestMultipartReader:
             with pytest.raises(RuntimeError, match="Invalid default charset"):
                 await reader.next()
 
-    async def test_read_form_invalid_default_encoding_not_read_in_full(self) -> None:
+    @pytest.mark.parametrize(
+        "boundary", (b":", b":" * 70), ids=("short_boundary", "long_boundary")
+    )
+    async def test_read_form_invalid_default_encoding_not_read_in_full(
+        self, boundary: bytes
+    ) -> None:
         value = b"x" * 2**20
-        with Stream(
-            b"--:\r\n"
+        body = (
+            b"--%b\r\n"
             b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
-            + value
-            + b"\r\n--:--\r\n"
-        ) as stream:
+            b"%b"
+            b"\r\n"
+            b"--%b--\r\n"
+        ) % (boundary, value, boundary)
+        with Stream(body) as stream:
             reader = aiohttp.MultipartReader(
-                {CONTENT_TYPE: 'multipart/form-data;boundary=":"'},
+                {CONTENT_TYPE: f'multipart/form-data;boundary="{boundary.decode()}"'},
                 stream,
             )
             with pytest.raises(RuntimeError, match="Invalid default charset"):
                 await reader.next()
-            assert len(await stream.read()) > len(value) // 2
+            assert len(await stream.read()) > len(value) - 256
 
     async def test_read_form_invalid_default_encoding_base64(self) -> None:
         with Stream(
