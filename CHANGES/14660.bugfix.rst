@@ -1,0 +1,4 @@
+Fixed ``parse_mimetype()`` accepting parameters with an empty key, and
+``content_disposition_header(quote_fields=False)`` passing CR/LF through raw
+into the generated header, which allowed header injection -- it now raises
+``ValueError`` -- by :user:`hakarrr`.
