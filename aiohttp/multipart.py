@@ -861,10 +861,10 @@ class MultipartReader:
 
         return boundary
 
-    async def _readline(self) -> bytes:
+    async def _readline(self, *, max_line_length: int | None = None) -> bytes:
         if self._unread:
             return self._unread.pop()
-        return await self._content.readline()
+        return await self._content.readline(max_line_length=max_line_length)
 
     async def _read_until_first_boundary(self) -> None:
         while True:
@@ -887,7 +887,10 @@ class MultipartReader:
         elif chunk == self._boundary + b"--":
             self._at_eof = True
             epilogue = await self._readline()
-            next_line = await self._readline()
+            # Without an epilogue, the line just read is the parent's boundary
+            # and the next one may be a header of the parent's next part.
+            limit = self._max_field_size if epilogue[:2] == b"--" else None
+            next_line = await self._readline(max_line_length=limit)
 
             # the epilogue is expected and then either the end of input or the
             # parent multipart boundary, if the parent boundary is found then
@@ -906,7 +909,7 @@ class MultipartReader:
     async def _read_headers(self) -> "CIMultiDictProxy[str]":
         lines = []
         while True:
-            chunk = await self._content.readline(max_line_length=self._max_field_size)
+            chunk = await self._readline(max_line_length=self._max_field_size)
             chunk = chunk.rstrip(b"\r\n")
             lines.append(chunk)
             if not chunk:
