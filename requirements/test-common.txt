@@ -26,7 +26,7 @@ cryptography==50.0.2
     # via trustme
 execnet==2.1.2
     # via pytest-xdist
-forbiddenfruit==0.1.4
+forbiddenfruit==0.1.5
     # via blockbuster
 freezegun==1.5.5
     # via -r requirements/test-common-base.in
