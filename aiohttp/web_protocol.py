@@ -713,10 +713,10 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
             self.log_debug("Request handler timed out.", exc_info=exc)
             resp = self.handle_error(request, 504)
             resp, reset = await self.finish_response(request, resp, start_time)
-        except BadHttpMessage as exc:
-            # The handler found the request malformed, e.g. a multipart body
-            # read by request.post(): the client's error, not the server's.
-            resp = self.handle_error(request, exc.code, exc)
+        except (BadHttpMessage, RequestPayloadError) as exc:
+            # The handler found the request body malformed while reading it:
+            # the client's error, not the server's.
+            resp = self.handle_error(request, 400, exc)
             resp, reset = await self.finish_response(request, resp, start_time)
         except Exception as exc:
             resp = self.handle_error(request, 500, exc)

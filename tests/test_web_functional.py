@@ -363,9 +363,9 @@ async def test_multipart_client_max_size(aiohttp_client: AiohttpClient) -> None:
         assert resp.status == 413
 
 
-async def test_multipart_malformed(aiohttp_client: AiohttpClient) -> None:
+async def test_malformed_body(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.Response:
-        await request.post()  # Should raise BadHttpMessage
+        await request.post()  # Should raise BadHttpMessage or RequestPayloadError
         assert False
 
     app = web.Application()
@@ -378,6 +378,13 @@ async def test_multipart_malformed(aiohttp_client: AiohttpClient) -> None:
     async with client.post("/", data=body, headers=headers) as resp:
         assert resp.status == 400
         assert "Too many headers" not in await resp.text()
+
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Encoding": "deflate",
+    }
+    async with client.post("/", data=b"not deflate", headers=headers) as resp:
+        assert resp.status == 400
 
 
 async def test_multipart_empty(aiohttp_client: AiohttpClient) -> None:

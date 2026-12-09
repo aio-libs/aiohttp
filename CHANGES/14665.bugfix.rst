@@ -1,3 +1,3 @@
-Changed the server to answer a ``BadHttpMessage`` raised by a handler, such
-as for a malformed multipart body read by ``request.post()``, with 400 rather
-than 500 -- by :user:`Dreamsorcerer`.
+Changed the server to answer a ``BadHttpMessage`` or ``RequestPayloadError``
+raised by a handler, such as for a malformed multipart or compressed body read
+by ``request.post()``, with 400 rather than 500 -- by :user:`Dreamsorcerer`.
