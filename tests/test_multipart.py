@@ -1423,6 +1423,74 @@ class TestMultipartReader:
             with pytest.raises(RuntimeError, match="Invalid default charset"):
                 await reader.next()
 
+    async def test_read_form_invalid_default_encoding_not_read_in_full(self) -> None:
+        boundary = b":" * 70
+        value = b"x" * 2**20
+        body = (
+            b"--%b\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"%b"
+            b"\r\n"
+            b"--%b--\r\n"
+        ) % (boundary, value, boundary)
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: f'multipart/form-data;boundary="{boundary.decode()}"'},
+                stream,
+            )
+            with pytest.raises(RuntimeError, match="Invalid default charset"):
+                await reader.next()
+            assert len(await stream.read()) > len(value) - 256
+
+    async def test_read_form_default_encoding_long_boundary(self) -> None:
+        boundary = b":" * 70
+        body = (
+            b"--%b\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"ascii"
+            b"\r\n"
+            b"--%b\r\n"
+            b'Content-Disposition: form-data; name="field1"\r\n\r\n'
+            b"foo"
+            b"\r\n"
+            b"--%b--\r\n"
+        ) % (boundary, boundary, boundary)
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: f'multipart/form-data;boundary="{boundary.decode()}"'},
+                stream,
+            )
+            field1 = await reader.next()
+            assert isinstance(field1, BodyPartReader)
+            assert field1.name == "field1"
+            assert field1.get_charset("default") == "ascii"
+
+    async def test_read_form_default_encoding_split_across_reads(self) -> None:
+        class TwoByteReadStream(Stream):
+            async def read(self, size: int | None = None) -> bytes:
+                assert size is not None and size >= 2
+                return await super().read(2)
+
+        with TwoByteReadStream(
+            b"--:\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"ascii"
+            b"\r\n"
+            b"--:\r\n"
+            b'Content-Disposition: form-data; name="field1"\r\n\r\n'
+            b"foo"
+            b"\r\n"
+            b"--:--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/form-data;boundary=":"'},
+                stream,
+            )
+            field1 = await reader.next()
+            assert isinstance(field1, BodyPartReader)
+            assert field1.name == "field1"
+            assert field1.get_charset("default") == "ascii"
+
 
 async def test_writer(writer) -> None:
     assert writer.size == 7
