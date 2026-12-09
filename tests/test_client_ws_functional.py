@@ -1146,17 +1146,16 @@ async def test_heartbeat_no_pong_after_send_many_messages(
 async def test_heartbeat_no_pong_concurrent_receive(
     aiohttp_client: AiohttpClient,
 ) -> None:
-    ping_received = False
+    ping_received: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
     async def handler(request: web.Request) -> NoReturn:
-        nonlocal ping_received
         ws = web.WebSocketResponse(autoping=False)
         with mock.patch(
             "aiohttp.web_ws.WebSocketDataQueue", PatchableWebSocketDataQueue
         ):
             await ws.prepare(request)
         msg = await ws.receive()
-        ping_received = msg.type is aiohttp.WSMsgType.PING
+        ping_received.set_result(msg.type is aiohttp.WSMsgType.PING)
         with mock.patch.object(
             ws._reader, "feed_eof", autospec=True, spec_set=True, return_value=None
         ):
@@ -1174,7 +1173,8 @@ async def test_heartbeat_no_pong_concurrent_receive(
     ):
         # Connection should be closed roughly after 1.5x heartbeat.
         msg = await resp.receive(5.0)
-        assert ping_received
+        # The PONG timeout can end receive() before the handler has seen the PING.
+        assert await asyncio.wait_for(ping_received, 5)
         assert resp.close_code is WSCloseCode.ABNORMAL_CLOSURE
         assert msg.type is WSMsgType.ERROR
         assert isinstance(msg.data, ServerTimeoutError)
