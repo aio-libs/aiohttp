@@ -1348,6 +1348,25 @@ async def test_text_io_payload_empty_utf16() -> None:
     assert bytes(writer.buffer) == b""
 
 
+async def test_text_io_payload_multi_chunk_utf16() -> None:
+    """A body spanning several reads must carry the utf-16 BOM only once."""
+    content = "a" * (DEFAULT_CHUNK_SIZE + 1)
+    tiop = payload.TextIOPayload(io.StringIO(content), encoding="utf-16")
+    writer = BufferWriter()
+    await tiop.write(writer)
+    # A fresh encoder per chunk would add a second BOM at the chunk boundary.
+    assert bytes(writer.buffer) == content.encode("utf-16")
+
+
+async def test_text_io_payload_multi_chunk_stateful_encoding() -> None:
+    """A stateful encoding must keep its shift state across reads."""
+    content = "\u3042" * (DEFAULT_CHUNK_SIZE + 1)
+    tiop = payload.TextIOPayload(io.StringIO(content), encoding="iso-2022-jp")
+    writer = BufferWriter()
+    await tiop.write(writer)
+    assert bytes(writer.buffer) == content.encode("iso-2022-jp")
+
+
 async def test_text_io_payload_reencode_not_truncated(tmp_path: Path) -> None:
     """Re-encoding to a wider form must not be truncated to the on-disk size."""
     latin1_file = tmp_path / "latin1.txt"
