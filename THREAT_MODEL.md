@@ -706,7 +706,7 @@ boundary at which user-supplied strings can become wire bytes.
 | 4.12 | `FormData` argument injection | `add_field` runs `name`, `filename`, and `content_type` through `_safe_header` (`http_writer.py:_safe_header`), rejecting `\r` / `\n` / `\x00`. `name` / `filename` are additionally percent-encoded by `content_disposition_header` (`helpers.py:content_disposition_header`) when `quote_fields=True` (default), so the `add_field` check is what closes the `quote_fields=False` opt-out path. | None. |
 | 4.13 | Per-part header injection | `Payload._binary_headers` (`payload.py:_binary_headers`) now applies `_safe_header` to every name and value, raising `ValueError` if CR / LF / NUL is present before any byte reaches the wire. Covers all paths that mutate the headers dict (constructor, direct assignment, `set_content_disposition`). | None. |
 | 4.14 | Temp-file lifetime | `tempfile.TemporaryFile()` is unlinked at creation on POSIX; closing the FD (whether explicit or via GC) reclaims the disk. | **User**: explicitly close `FileField`s you don't intend to consume to release the temp file promptly under high load. |
-| 4.15 | Preamble length | `MultipartReader` rejects a preamble longer than `max_field_size` (default `8190`) with `ValueError` (`multipart.py:MultipartReader._read_until_first_boundary`). | None. |
+| 4.15 | Preamble length | `MultipartReader` rejects a preamble longer than `max_field_size` (default `8190`) with `BadHttpMessage` (`multipart.py:MultipartReader._read_until_first_boundary`). | None. |
 
 **Past advisories / hardening (recap).**
 

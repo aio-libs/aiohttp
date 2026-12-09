@@ -27,7 +27,7 @@ from aiohttp.hdrs import (
     CONTENT_TYPE,
 )
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE, HeadersDictProxy, parse_mimetype
-from aiohttp.http_exceptions import LineTooLong
+from aiohttp.http_exceptions import BadHttpMessage, LineTooLong
 from aiohttp.multipart import (
     _QP_BLOCK_SIZE,
     BodyPartReader,
@@ -1169,7 +1169,7 @@ class TestMultipartReader:
                 stream,
                 max_field_size=10,
             )
-            with pytest.raises(ValueError, match="preamble is longer than 10 bytes"):
+            with pytest.raises(BadHttpMessage, match="preamble is longer than 10"):
                 await reader.next()
 
     async def test_read_empty_body_part(self) -> None:

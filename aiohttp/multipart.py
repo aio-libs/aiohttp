@@ -970,7 +970,7 @@ class MultipartReader:
                 self._at_eof = True
                 return
             if preamble_size > self._max_field_size:
-                raise ValueError(
+                raise BadHttpMessage(
                     f"Multipart preamble is longer than {self._max_field_size} bytes"
                 )
 
