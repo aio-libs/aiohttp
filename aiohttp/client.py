@@ -218,6 +218,7 @@ class _WSConnectOptions(TypedDict, total=False):
     method: str
     protocols: Collection[str]
     timeout: "ClientWSTimeout | _SENTINEL"
+    conn_timeout: "ClientTimeout | _SENTINEL"
     receive_timeout: float | None
     autoclose: bool
     autoping: bool
@@ -1016,6 +1017,7 @@ class ClientSession:
         method: str = hdrs.METH_GET,
         protocols: Collection[str] = (),
         timeout: ClientWSTimeout | _SENTINEL = sentinel,
+        conn_timeout: ClientTimeout | _SENTINEL = sentinel,
         receive_timeout: float | None = None,
         autoclose: bool = True,
         autoping: bool = True,
@@ -1038,6 +1040,7 @@ class ClientSession:
                 method=method,
                 protocols=protocols,
                 timeout=timeout,
+                conn_timeout=conn_timeout,
                 receive_timeout=receive_timeout,
                 autoclose=autoclose,
                 autoping=autoping,
@@ -1091,6 +1094,7 @@ class ClientSession:
         method: str = hdrs.METH_GET,
         protocols: Collection[str] = (),
         timeout: ClientWSTimeout | _SENTINEL = sentinel,
+        conn_timeout: ClientTimeout | _SENTINEL = sentinel,
         receive_timeout: float | None = None,
         autoclose: bool = True,
         autoping: bool = True,
@@ -1172,6 +1176,7 @@ class ClientSession:
             ssl=ssl,
             server_hostname=server_hostname,
             proxy_headers=proxy_headers,
+            timeout=conn_timeout,
         )
 
         try:
