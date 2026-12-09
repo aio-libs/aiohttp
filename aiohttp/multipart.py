@@ -524,7 +524,9 @@ class BodyPartReader:
             if self._content_eof:
                 break
         if len(chunk) > size:
-            self._content.unread_data(chunk[size:])
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=DeprecationWarning)
+                self._content.unread_data(chunk[size:])
             chunk = chunk[:size]
 
         assert self._prev_chunk is not None
@@ -556,6 +558,11 @@ class BodyPartReader:
             line = self._unread.popleft()
         else:
             line = await self._content.readline()
+
+        if not line:
+            # The stream ended before the boundary.
+            self._at_eof = True
+            return b""
 
         if line.startswith(self._boundary):
             # the very last boundary may not come with \r\n,
@@ -620,7 +627,7 @@ class BodyPartReader:
         )
 
     def at_eof(self) -> bool:
-        """Returns True if the boundary was reached or False otherwise."""
+        """Returns True if the boundary or the end of the body was reached."""
         return self._at_eof
 
     def _apply_content_transfer_decoding(self, data: bytes) -> bytes:
@@ -867,9 +874,13 @@ class MultipartReader:
             if params.get("name") == "_charset_":
                 # Longest encoding in https://encoding.spec.whatwg.org/encodings.json
                 # is 19 characters, so 32 should be more than enough for any valid encoding.
-                charset = await part.read_chunk(32)
-                if len(charset) > 31:
-                    raise RuntimeError("Invalid default charset")
+                # read_chunk() takes no less than the boundary length.
+                size = max(32, part._boundary_len)
+                charset = bytearray()
+                while not part.at_eof():
+                    charset += await part.read_chunk(size)
+                    if len(charset) > 31:
+                        raise RuntimeError("Invalid default charset")
                 self._default_charset = charset.strip().decode()
                 part = await self.fetch_next_part()
         self._last_part = part
@@ -939,10 +950,10 @@ class MultipartReader:
 
         return boundary
 
-    async def _readline(self) -> bytes:
+    async def _readline(self, *, max_line_length: int | None = None) -> bytes:
         if self._unread:
             return self._unread.pop()
-        return await self._content.readline()
+        return await self._content.readline(max_line_length=max_line_length)
 
     async def _read_until_first_boundary(self) -> None:
         while True:
@@ -991,7 +1002,10 @@ class MultipartReader:
         elif chunk == self._boundary + b"--":
             self._at_eof = True
             epilogue = await self._readline()
-            next_line = await self._readline()
+            # Without an epilogue, the line just read is the parent's boundary
+            # and the next one may be a header of the parent's next part.
+            limit = self._max_field_size if epilogue[:2] == b"--" else None
+            next_line = await self._readline(max_line_length=limit)
 
             # the epilogue is expected and then either the end of input or the
             # parent multipart boundary, if the parent boundary is found then
@@ -1010,7 +1024,7 @@ class MultipartReader:
     async def _read_headers(self) -> HeadersDictProxy:
         lines = []
         while True:
-            chunk = await self._content.readline(max_line_length=self._max_field_size)
+            chunk = await self._readline(max_line_length=self._max_field_size)
             chunk = chunk.rstrip(b"\r\n")
             lines.append(chunk)
             if not chunk:
