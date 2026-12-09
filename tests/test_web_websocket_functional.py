@@ -14,7 +14,7 @@ import pytest
 from pytest_aiohttp import AiohttpClient, AiohttpServer
 
 import aiohttp
-from aiohttp import WSServerHandshakeError, hdrs, web
+from aiohttp import ClientConnectionResetError, WSServerHandshakeError, hdrs, web
 from aiohttp.http import WSCloseCode, WSMsgType
 from aiohttp.web_protocol import MAX_MSG_QUEUE_SIZE
 
@@ -802,6 +802,49 @@ async def test_close_op_code_from_client(aiohttp_client: AiohttpClient) -> None:
     await asyncio.sleep(0)
     msg = await ws.receive()
     assert msg.type == WSMsgType.CLOSED
+
+
+async def test_send_after_peer_close_raises(aiohttp_client: AiohttpClient) -> None:
+    """Sending on a websocket the peer already closed raises (GH-3391).
+
+    With autoclose=False the peer's CLOSE frame marks the response as
+    closing but leaves the transport open, so without an explicit check
+    the send methods wrote frames to a connection that had gone away
+    instead of raising.
+    """
+    outcomes: list[str] = []
+
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(autoclose=False)
+        await ws.prepare(request)
+
+        msg = await ws.receive()
+        assert msg.type == WSMsgType.CLOSE
+        assert ws._closing
+        assert not ws._closed
+
+        for name, coro in (
+            ("send_str", ws.send_str("after close")),
+            ("send_bytes", ws.send_bytes(b"after close")),
+            ("send_frame", ws.send_frame(b"after close", WSMsgType.TEXT)),
+            ("ping", ws.ping()),
+            ("pong", ws.pong()),
+        ):
+            with pytest.raises(ClientConnectionResetError):
+                await coro
+            outcomes.append(name)
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    ws = await client.ws_connect("/", autoclose=False)
+    await ws._writer.send_frame(b"", WSMsgType.CLOSE)
+
+    msg = await ws.receive()
+    assert msg.type == WSMsgType.CLOSE
+    assert outcomes == ["send_str", "send_bytes", "send_frame", "ping", "pong"]
 
 
 async def test_auto_pong_with_closing_by_peer(aiohttp_client: AiohttpClient) -> None:
