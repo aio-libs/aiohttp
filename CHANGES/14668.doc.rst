@@ -1,0 +1,2 @@
+Documented that :class:`~aiohttp.MultipartReader` rejects a preamble longer
+than ``max_field_size`` -- by :user:`Dreamsorcerer`.
