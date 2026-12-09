@@ -145,6 +145,79 @@ async def test_send_compress_text_per_message(
     writer.transport.write.assert_called_with(b"\xc1\x06*I\xad(\x01\x00")  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize(
+    ("notakeover", "compress", "reuse_for_message", "reuse_after_message"),
+    (
+        (False, None, True, True),
+        (False, 0, True, True),
+        (False, 15, True, True),
+        (False, 9, False, False),
+        (True, 15, False, True),
+        (True, 9, False, True),
+    ),
+)
+def test_get_compressor_context(
+    protocol: BaseProtocol,
+    transport: asyncio.Transport,
+    notakeover: bool,
+    compress: int | None,
+    reuse_for_message: bool,
+    reuse_after_message: bool,
+) -> None:
+    writer = WebSocketWriter(protocol, transport, compress=15, notakeover=notakeover)
+    default_compressor = writer._get_compressor(None)
+
+    message_compressor = writer._get_compressor(compress)
+    next_compressor = writer._get_compressor(None)
+
+    assert (message_compressor is default_compressor) is reuse_for_message
+    assert (next_compressor is default_compressor) is reuse_after_message
+    assert (next_compressor is message_compressor) is reuse_for_message
+
+
+@pytest.mark.parametrize("compress", (15, 9))
+@pytest.mark.parametrize(
+    ("connection_compress", "notakeover"),
+    (
+        pytest.param(15, False, id="takeover"),
+        pytest.param(15, True, id="no-takeover"),
+        pytest.param(0, False, id="per-message"),
+        pytest.param(0, True, id="per-message-no-takeover"),
+    ),
+)
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_send_compress_text_with_override(
+    protocol: BaseProtocol,
+    transport: mock.Mock,
+    connection_compress: int,
+    notakeover: bool,
+    compress: int,
+) -> None:
+    writer = WebSocketWriter(
+        protocol, transport, compress=connection_compress, notakeover=notakeover
+    )
+    queue = WebSocketDataQueue(
+        mock.Mock(_reading_paused=False),
+        DEFAULT_CHUNK_SIZE,
+        loop=asyncio.get_running_loop(),
+    )
+    reader = WebSocketReader(queue, 1024, compress=True, decode_text=True)
+
+    messages = (
+        "temperature for living room is 21 C",
+        "humidity for kitchen is 55%",
+        "temperature for living room is 22 C",
+    )
+    for message, override in zip(messages, (None, compress, None), strict=True):
+        await writer.send_frame(message.encode(), WSMsgType.TEXT, compress=override)
+        (frame,) = transport.write.call_args.args
+        assert bool(frame[0] & 0x40) is bool(connection_compress or override)
+        assert reader.feed_data(frame) == (False, b"")
+        received = await queue.read()
+        assert received.type is WSMsgType.TEXT
+        assert received.data == message
+
+
 @pytest.mark.usefixtures("parametrize_zlib_backend")
 async def test_send_compress_cancelled(
     protocol: BaseProtocol,
