@@ -878,18 +878,23 @@ class MultipartReader:
         return await self._content.readline(max_line_length=max_line_length)
 
     async def _read_until_first_boundary(self) -> None:
+        # Each line of the preamble costs a readline() call, so cap its size.
+        preamble_size = 0
         while True:
             chunk = await self._readline()
             if chunk == b"":
-                raise ValueError(
-                    "Could not find starting boundary %r" % (self._boundary)
-                )
+                raise ValueError(f"Could not find starting boundary {self._boundary!r}")
+            preamble_size += len(chunk)
             chunk = chunk.rstrip()
             if chunk == self._boundary:
                 return
             elif chunk == self._boundary + b"--":
                 self._at_eof = True
                 return
+            if preamble_size > self._max_field_size:
+                raise BadHttpMessage(
+                    f"Multipart preamble is longer than {self._max_field_size} bytes"
+                )
 
     async def _read_boundary(self) -> None:
         chunk = (await self._readline()).rstrip()
