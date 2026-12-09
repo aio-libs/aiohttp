@@ -1694,6 +1694,47 @@ async def test_HTTP_302_max_redirects(aiohttp_client: AiohttpClient) -> None:
     assert ctx.value.request_info.method == "GET"
 
 
+async def test_redirect_requote_loop_fails_fast(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A redirect that requotes to the URL just requested fails fast (GH-6626).
+
+    The server canonicalizes %26 in the path and redirects the &-form of
+    the URL to the %26-form. With requote_redirect_url=True (the default)
+    the client requotes the Location back to the &-form, so it would loop
+    until max_redirects; instead the client detects the requote loop and
+    raises TooManyRedirects with a hint right away.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if "%26" in request.raw_path:
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = str(request.url).replace("&", "%26")
+        return web.Response(status=302, headers={hdrs.LOCATION: location})
+
+    app = web.Application()
+    app.router.add_get("/wiki/{name}", handler)
+    client = await aiohttp_client(app)
+
+    url = "/wiki/Amazing_Spider-Man_%26_Silk:_The_Spider(fly)_Effect_Vol_1"
+    with pytest.raises(TooManyRedirects) as ctx:
+        await client.get(url)
+    assert "requote_redirect_url=False" in str(ctx.value)
+    assert hits == 1
+    assert len(ctx.value.history) == 1
+
+    # The documented workaround still reaches the page.
+    client_no_requote = await aiohttp_client(app, requote_redirect_url=False)
+    async with client_no_requote.get(url) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+
+
 async def test_redirect_cookie_storage_is_bounded(
     aiohttp_client: AiohttpClient,
 ) -> None:
