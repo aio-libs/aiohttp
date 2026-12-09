@@ -6,7 +6,6 @@ import io
 import json
 import pathlib
 import sys
-import warnings
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
