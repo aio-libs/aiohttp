@@ -1,0 +1,8 @@
+Fixed a read of more than ``read_bufsize`` bytes from a
+:class:`~aiohttp.StreamReader` raising the longest line that
+:meth:`~aiohttp.StreamReader.readline` and
+:meth:`~aiohttp.StreamReader.readuntil` accept by default to twice the size of
+the read, which let :class:`~aiohttp.MultipartReader` keep lines of up to
+16 MiB after the closing boundary when parts were read with
+``read_chunk(8 MiB)``
+-- by :user:`Dreamsorcerer`.

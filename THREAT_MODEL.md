@@ -748,6 +748,12 @@ boundary at which user-supplied strings can become wire bytes.
 - **PR #13738** (3.14.4) — `Request.post()` caps the number of form fields
   at `client_max_fields` (default `1000`) for both multipart and
   urlencoded bodies (threat 4.2).
+- **PR #14652** — the lines `MultipartReader` reads without
+  `max_field_size` (the preamble, the boundary line after each part and the
+  lines after a closing boundary) are capped at twice `read_bufsize` again.
+  Since PR #12357, reading parts with `read_chunk(n)` had raised the default
+  cap of `StreamReader.readline()` to `2 * n`, so with `read_chunk(8 MiB)` two
+  15 MiB lines after the closing boundary peaked at 45 MiB.
 
 These are all currently in place; this section assumes no regression.
 
