@@ -64,7 +64,7 @@ coverage==7.17.5
     # via
     #   -r requirements/test-common.in
     #   pytest-cov
-cryptography==50.0.2
+cryptography==51.0.1
     # via trustme
 distlib==0.4.4
     # via virtualenv
