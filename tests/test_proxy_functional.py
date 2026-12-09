@@ -970,3 +970,30 @@ async def test_https_proxy_connect_tunnel_session_close_no_hang(
     finally:
         # Clean close
         await session.close()
+
+
+async def test_https_proxy_connect_sock_read_timeout() -> None:
+    # Regression test for issue #14682.
+    connections: list[asyncio.StreamWriter] = []
+
+    async def silent_proxy(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        # Accept the connection but never answer CONNECT.
+        connections.append(writer)
+
+    server = await asyncio.start_server(silent_proxy, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=0.1)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with asyncio.timeout(5):
+                with pytest.raises(aiohttp.ConnectionTimeoutError):
+                    await session.get(
+                        "https://example.com/", proxy=f"http://127.0.0.1:{port}"
+                    )
+    finally:
+        for writer in connections:
+            writer.close()
+        server.close()
+        await server.wait_closed()
