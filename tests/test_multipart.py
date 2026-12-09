@@ -27,7 +27,7 @@ from aiohttp.hdrs import (
     CONTENT_TYPE,
 )
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE, HeadersDictProxy, parse_mimetype
-from aiohttp.http_exceptions import LineTooLong
+from aiohttp.http_exceptions import BadHttpMessage, LineTooLong
 from aiohttp.multipart import (
     _QP_BLOCK_SIZE,
     BodyPartReader,
@@ -1162,6 +1162,16 @@ class TestMultipartReader:
             assert first.at_eof()
             assert not second.at_eof()
 
+    async def test_reading_prelude_too_long(self) -> None:
+        with Stream(b"\n" * 11 + b"--:\r\n\r\ntest\r\n--:--") as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+                max_field_size=10,
+            )
+            with pytest.raises(BadHttpMessage, match="preamble is longer than 10"):
+                await reader.next()
+
     async def test_read_empty_body_part(self) -> None:
         with Stream(b"--:\r\n\r\n--:--") as stream:
             reader = aiohttp.MultipartReader(
@@ -1199,8 +1209,8 @@ class TestMultipartReader:
         stream = StreamReader(
             protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
         )
-        # max_field_size limits only the header lines: the 74-byte boundary
-        # lines and the 130-byte line of the epilogue are not headers.
+        # max_field_size limits the header lines and the preamble, not the
+        # 74-byte boundary lines or the 130-byte line of the epilogue.
         boundary = b"b" * 70
         stream.feed_data(
             b"--" + boundary + b"\r\n"
