@@ -1,0 +1,3 @@
+Fixed timing races in the client WebSocket heartbeat tests that send or
+receive many messages, which could cause intermittent CI failures
+-- by :user:`Dreamsorcerer`.
