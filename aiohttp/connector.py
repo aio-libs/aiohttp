@@ -1555,28 +1555,29 @@ class TCPConnector(BaseConnector):
             proxy_req.url = req.url
             key = req.connection_key._replace(proxy=None, proxy_headers_hash=None)
             conn = _ConnectTunnelConnection(self, key, proto, self._loop)
+            # read_until_eof=True will ensure the connection isn't closed
+            # once the response is received and processed allowing
+            # START_TLS to work on the connection below.
+            # Set before sending, as _send() starts the sock_read timer.
+            proto.set_response_params(
+                read_until_eof=True,
+                read_timeout=timeout.sock_read,
+                timeout_ceil_threshold=self._timeout_ceil_threshold,
+            )
             try:
                 proxy_resp = await proxy_req._send(conn)
             except BaseException:
                 conn.close()
                 raise
             try:
-                protocol = conn._protocol
-                assert protocol is not None
-
-                # read_until_eof=True will ensure the connection isn't closed
-                # once the response is received and processed allowing
-                # START_TLS to work on the connection below.
-                protocol.set_response_params(
-                    read_until_eof=True,
-                    timeout_ceil_threshold=self._timeout_ceil_threshold,
-                )
                 resp = await proxy_resp.start(conn)
             except BaseException:
                 proxy_resp.close()
                 conn.close()
                 raise
             else:
+                # The tunnel's body never ends, so nothing else stops the timer.
+                proto._drop_timeout()
                 conn._protocol = None
                 try:
                     if resp.status != 200:
