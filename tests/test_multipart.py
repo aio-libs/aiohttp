@@ -6,6 +6,7 @@ import io
 import json
 import pathlib
 import sys
+import warnings
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
@@ -294,6 +295,22 @@ class TestPartReader:
                 assert c2 == b"!"
                 c3 = await obj.read_chunk(8)
                 assert c3 == b""
+
+    async def test_read_chunk_pushes_back_excess_without_warning(self) -> None:
+        loop = asyncio.get_running_loop()
+        stream = StreamReader(mock.Mock(_reading_paused=False), 2**16, loop=loop)
+        # Only 4 bytes are left for the look-ahead, fewer than a boundary takes,
+        # so it reads again and ends up with more than the 8 bytes asked for.
+        stream.feed_data(b"0123456789ab")
+        loop.call_soon(stream.feed_data, b"cdefghij\r\n--:--")
+        loop.call_soon(stream.feed_eof)
+        obj = aiohttp.BodyPartReader(BOUNDARY, HeadersDictProxy(CIMultiDict()), stream)
+        data = bytearray()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            while not obj.at_eof():
+                data += await obj.read_chunk(8)
+        assert data == b"0123456789abcdefghij"
 
     async def test_multi_read_chunk(self) -> None:
         with Stream(b"Hello,\r\n--:\r\n\r\nworld!\r\n--:--") as stream:
