@@ -1,0 +1,3 @@
+Fixed redirect handling of a ``Location`` header containing a non-UTF-8
+byte, such as a Latin-1 ``ø``, which was followed as a corrupted path
+-- by :user:`MadhurBagdare`.
