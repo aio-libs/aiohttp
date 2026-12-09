@@ -724,6 +724,7 @@ The client session supports the context manager protocol for self closing.
    .. method:: ws_connect(url, *, method='GET', \
                             protocols=(), \
                             timeout=sentinel,\
+                            conn_timeout=sentinel,\
                             autoclose=True,\
                             autoping=True,\
                             heartbeat=None,\
@@ -751,6 +752,14 @@ The client session supports the context manager protocol for self closing.
                       `ClientWSTimeout(ws_receive=None, ws_close=10.0)` is used
                       (``10.0`` seconds for the websocket to close).
                       ``None`` means no timeout will be used.
+
+      :param conn_timeout: a :class:`ClientTimeout` timeout for the
+                           websocket handshake (the HTTP upgrade request).
+                           By default, the session timeout is used. This
+                           bounds how long :meth:`ws_connect` waits for the
+                           server to complete the upgrade, so a server that
+                           accepts the connection but never responds cannot
+                           leave the call pending indefinitely.
 
       :param bool autoclose: Automatically close websocket connection on close
                              message from server. If *autoclose* is False
