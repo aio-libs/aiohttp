@@ -45,7 +45,7 @@ def feed_headers(headers: Iterable[tuple[str, str]]) -> RawResponseMessage:
             except ValueError:
                 raise ProtocolError(f"Invalid :status value: {value!r}") from None
         elif not key.startswith(":"):
-            _safe_header(key)     # raises on CTL
+            _safe_header(key)  # raises on CTL
             _safe_header(value)
             non_pseudo.append((key, value))
 

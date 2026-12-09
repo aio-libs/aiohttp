@@ -20,7 +20,7 @@ from aiohappyeyeballs import AddrInfoType, SocketFactoryType
 from multidict import CIMultiDict
 
 from . import hdrs, helpers
-from .abc import AbstractResolver, ResolveResult, AbstractStreamWriter
+from .abc import AbstractResolver, AbstractStreamWriter, ResolveResult
 from .client_exceptions import (
     ClientConnectionError,
     ClientConnectorCertificateError,
