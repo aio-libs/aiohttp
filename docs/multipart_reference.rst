@@ -175,6 +175,12 @@ Multipart reference
 
    Multipart body reader.
 
+   The reader skips the text before the first boundary (the preamble) and
+   raises ``BadHttpMessage`` if it is longer than ``max_field_size``: ``8190``
+   by default, or the server's ``max_field_size`` when the body is read with
+   :meth:`~aiohttp.web.BaseRequest.post` or
+   :meth:`~aiohttp.web.BaseRequest.multipart`.
+
    .. classmethod:: from_response(cls, response)
 
       Constructs reader instance from HTTP response.
