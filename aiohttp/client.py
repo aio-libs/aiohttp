@@ -921,6 +921,31 @@ class ClientSession:
                             headers.popall(hdrs.COOKIE, None)
                             headers.popall(hdrs.PROXY_AUTHORIZATION, None)
 
+                        if (
+                            method == req.method
+                            and parsed_redirect_url == url
+                            and url.join(URL(r_url, encoded=True))
+                            != parsed_redirect_url
+                        ):
+                            # Requoting the Location changed it back into the
+                            # URL that was just requested, so the next request
+                            # would be identical to the one that produced this
+                            # redirect and the server would redirect again.
+                            # Fail fast instead of looping until max_redirects.
+                            if req._body is not None:
+                                await req._body.close()
+                            resp.close()
+                            raise TooManyRedirects(
+                                history[0].request_info,
+                                tuple(history),
+                                message=(
+                                    "Redirect target requotes to the URL that "
+                                    "was just requested; the server keeps "
+                                    "redirecting to the same URL. Try "
+                                    "requote_redirect_url=False."
+                                ),
+                            )
+
                         url = parsed_redirect_url
                         params = {}
                         resp.release()
