@@ -18,6 +18,7 @@ from pytest_aiohttp import AiohttpClient, AiohttpServer
 import aiohttp
 from aiohttp import (
     ClientConnectionResetError,
+    ClientTimeout,
     ServerTimeoutError,
     WSMessageTypeError,
     WSMsgType,
@@ -151,6 +152,32 @@ async def test_stashed_frames_survive_connection_loss(
         await server.wait_closed()
 
     assert stalled < count <= sent
+
+
+async def test_ws_connect_conn_timeout_bounds_handshake(
+    unused_port_socket: socket.socket,
+) -> None:
+    """ws_connect() times out the handshake via conn_timeout (GH-7220).
+
+    A server that accepts the connection and reads the upgrade request but
+    never responds must not leave ws_connect() pending: the handshake is an
+    ordinary HTTP request, so it needs a ClientTimeout of its own instead of
+    relying on the session default.
+    """
+
+    async def silent_server(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        await asyncio.sleep(60)
+
+    async with _raw_ws_server(silent_server, unused_port_socket) as port:
+        async with aiohttp.ClientSession() as session:
+            with pytest.raises(asyncio.TimeoutError):
+                await session.ws_connect(
+                    f"http://127.0.0.1:{port}/",
+                    conn_timeout=ClientTimeout(total=0.5),
+                )
 
 
 async def test_send_recv_text(aiohttp_client: AiohttpClient) -> None:
