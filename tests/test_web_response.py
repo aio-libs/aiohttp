@@ -860,8 +860,11 @@ async def test_write_non_byteish() -> None:
 
 
 async def test_write_str_raises_type_error() -> None:
-    """docs/web_reference.rst promises TypeError, so the check cannot be an assert:
-    PYTHONOPTIMIZE would strip it and hand the str to the payload writer."""
+    """The documented TypeError must survive python -O.
+
+    ``docs/web_reference.rst`` promises ``TypeError``; an assert is stripped
+    under ``PYTHONOPTIMIZE`` and the str then reaches the payload writer.
+    """
     resp = web.StreamResponse()
     req = make_request("GET", "/")
     await resp.prepare(req)
