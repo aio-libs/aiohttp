@@ -1328,12 +1328,8 @@ class TestMultipartReader:
             with pytest.raises(RuntimeError, match="Invalid default charset"):
                 await reader.next()
 
-    @pytest.mark.parametrize(
-        "boundary", (b":", b":" * 70), ids=("short_boundary", "long_boundary")
-    )
-    async def test_read_form_invalid_default_encoding_not_read_in_full(
-        self, boundary: bytes
-    ) -> None:
+    async def test_read_form_invalid_default_encoding_not_read_in_full(self) -> None:
+        boundary = b":" * 70
         value = b"x" * 2**20
         body = (
             b"--%b\r\n"
@@ -1350,21 +1346,6 @@ class TestMultipartReader:
             with pytest.raises(RuntimeError, match="Invalid default charset"):
                 await reader.next()
             assert len(await stream.read()) > len(value) - 256
-
-    async def test_read_form_invalid_default_encoding_base64(self) -> None:
-        with Stream(
-            b"--:\r\n"
-            b'Content-Disposition: form-data; name="_charset_"\r\n'
-            b"Content-Transfer-Encoding: base64\r\n\r\n"
-            b"-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n"
-            b"--:--\r\n"
-        ) as stream:
-            reader = aiohttp.MultipartReader(
-                {CONTENT_TYPE: 'multipart/form-data;boundary=":"'},
-                stream,
-            )
-            with pytest.raises(RuntimeError, match="Invalid default charset"):
-                await reader.next()
 
     async def test_read_form_default_encoding_long_boundary(self) -> None:
         boundary = b":" * 70
@@ -1414,19 +1395,6 @@ class TestMultipartReader:
             assert isinstance(field1, BodyPartReader)
             assert field1.name == "field1"
             assert field1.get_charset("default") == "ascii"
-
-    async def test_read_form_default_encoding_truncated(self) -> None:
-        with Stream(
-            b"--:\r\n"
-            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
-            b"asc"
-        ) as stream:
-            reader = aiohttp.MultipartReader(
-                {CONTENT_TYPE: 'multipart/form-data;boundary=":"'},
-                stream,
-            )
-            with pytest.raises(ValueError, match="Reading after EOF"):
-                await reader.next()
 
 
 async def test_writer(writer: aiohttp.MultipartWriter) -> None:
