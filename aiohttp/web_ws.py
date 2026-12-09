@@ -13,7 +13,7 @@ from multidict import CIMultiDict
 from . import hdrs
 from ._websocket.reader import WebSocketDataQueue
 from .abc import AbstractStreamWriter
-from .client_exceptions import WSMessageTypeError
+from .client_exceptions import ClientConnectionResetError, WSMessageTypeError
 from .helpers import (
     DEFAULT_CHUNK_SIZE,
     calculate_timeout_when,
@@ -459,15 +459,21 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
     def exception(self) -> BaseException | None:
         return self._exception
 
+    def _raise_if_closed(self) -> None:
+        if self._closed or self._closing:
+            raise ClientConnectionResetError("Cannot write to closing transport")
+
     async def ping(self, message: bytes = b"") -> None:
         if self._writer is None:
             raise RuntimeError("Call .prepare() first")
+        self._raise_if_closed()
         await self._writer.send_frame(message, WSMsgType.PING)
 
     async def pong(self, message: bytes = b"") -> None:
         # unsolicited pong
         if self._writer is None:
             raise RuntimeError("Call .prepare() first")
+        self._raise_if_closed()
         await self._writer.send_frame(message, WSMsgType.PONG)
 
     async def send_frame(
@@ -476,11 +482,13 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
         """Send a frame over the websocket."""
         if self._writer is None:
             raise RuntimeError("Call .prepare() first")
+        self._raise_if_closed()
         await self._writer.send_frame(message, opcode, compress)
 
     async def send_str(self, data: str, compress: int | None = None) -> None:
         if self._writer is None:
             raise RuntimeError("Call .prepare() first")
+        self._raise_if_closed()
         if not isinstance(data, str):
             raise TypeError("data argument must be str (%r)" % type(data))
         await self._writer.send_frame(
@@ -490,6 +498,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
     async def send_bytes(self, data: bytes, compress: int | None = None) -> None:
         if self._writer is None:
             raise RuntimeError("Call .prepare() first")
+        self._raise_if_closed()
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError("data argument must be byte-ish (%r)" % type(data))
         await self._writer.send_frame(data, WSMsgType.BINARY, compress=compress)
