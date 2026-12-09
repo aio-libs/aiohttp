@@ -318,7 +318,10 @@ def parse_mimetype(mimetype: str) -> MimeType:
         if not item.strip():
             continue
         key, _, value = item.partition("=")
-        params.add(key.lower().strip(), value.strip(' "'))
+        key = key.lower().strip()
+        if not key:
+            continue
+        params.add(key, value.strip(' "'))
 
     fulltype = parts[0].strip().lower()
     if fulltype == "*":
@@ -443,6 +446,11 @@ def content_disposition_header(
                     else:
                         lparams.append((key, '"%s"' % qval))
             else:
+                if "\r" in val or "\n" in val:
+                    raise ValueError(
+                        f"bad content disposition parameter value {key!r}={val!r}: "
+                        "CR/LF characters are not allowed"
+                    )
                 qval = val.replace("\\", "\\\\").replace('"', '\\"')
                 lparams.append((key, '"%s"' % qval))
         sparams = "; ".join("=".join(pair) for pair in lparams)
