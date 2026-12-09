@@ -849,11 +849,7 @@ class BaseConnector:
             config: StreamConfig
             if req is not None:
                 params = req._response_params
-                max_decompress_size = (
-                    params.get("read_bufsize") * 64
-                    if params.get("read_bufsize") is not None
-                    else None
-                )
+                max_decompress_size = None
                 config = StreamConfig(
                     auto_decompress=params.get("auto_decompress"),
                     read_bufsize=params.get("read_bufsize"),
