@@ -1852,6 +1852,60 @@ async def test_http1_pipelined_queue_resumes_after_drain(
     assert len(handled) == pipelined_requests + 1
 
 
+@pytest.mark.parametrize(
+    "headers",
+    (b"", b"Connection: Upgrade\r\nUpgrade: websocket\r\n"),
+    ids=("plain", "declined-upgrade"),
+)
+async def test_http1_pipelined_requests_let_other_tasks_run(
+    aiohttp_server: AiohttpServer, headers: bytes
+) -> None:
+    """Pipelined requests leave the event loop to other tasks now and then.
+
+    The whole pipeline is buffered and the handler never suspends, so other
+    tasks only get to run if the server yields between requests. The bytes
+    behind a declined upgrade are re-fed to the parser after each response,
+    which is a different path to the same back to back handling.
+    """
+    pipelined_requests = MAX_MSG_QUEUE_SIZE * 4
+    handled = 0
+    handled_when_other_task_ran: list[int] = []
+    all_handled = asyncio.Event()
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal handled
+        if not handled:
+            asyncio.get_running_loop().call_soon(
+                lambda: handled_when_other_task_ran.append(handled)
+            )
+        handled += 1
+        if handled == pipelined_requests:
+            all_handled.set()
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/{tail:.*}", handler)
+    server = await aiohttp_server(app)
+
+    reader, writer = await asyncio.open_connection(server.host, server.port)
+    try:
+        writer.write(
+            b"".join(
+                b"GET /r%d HTTP/1.1\r\nHost: localhost\r\n%b\r\n" % (i, headers)
+                for i in range(pipelined_requests)
+            )
+        )
+        await writer.drain()
+        await asyncio.wait_for(all_handled.wait(), 5)
+    finally:
+        writer.close()
+        with suppress(ConnectionResetError, BrokenPipeError):
+            await writer.wait_closed()
+
+    assert handled_when_other_task_ran
+    assert handled_when_other_task_ran[0] <= MAX_MSG_QUEUE_SIZE
+
+
 async def test_http1_pipelined_behind_declined_upgrade_served_once(
     aiohttp_server: AiohttpServer,
 ) -> None:
