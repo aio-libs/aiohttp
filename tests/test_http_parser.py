@@ -36,7 +36,7 @@ from aiohttp.http_parser import (
     PayloadState,
 )
 from aiohttp.http_writer import HttpVersion
-from aiohttp.web_protocol import RequestHandler
+from aiohttp.web_protocol import RequestHandler, RequestPayloadError
 from aiohttp.web_request import Request
 from aiohttp.web_server import Server
 
@@ -3015,6 +3015,29 @@ async def test_request_chunked_reject_bad_trailer(parser: HttpRequestParser) -> 
     text = b"GET /test HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nbad\ntrailer\r\n\r\n"
     with pytest.raises(http_exceptions.BadHttpMessage, match=r"b'bad\\ntrailer'"):
         parser.feed_data(text)
+
+
+def test_request_chunked_error_reaches_payload(
+    event_loop: asyncio.AbstractEventLoop,
+    server: Server[Request],
+    request_cls: type[HttpRequestParser],
+) -> None:
+    protocol = RequestHandler(server, loop=event_loop)
+    parser = request_cls(
+        protocol,
+        event_loop,
+        limit=DEFAULT_CHUNK_SIZE,
+        payload_exception=RequestPayloadError,
+    )
+    text = (
+        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"3\r\nabc\r\n"
+    )
+    payload = parser.feed_data(text)[0][0][1]
+    with pytest.raises(http_exceptions.BadHttpMessage):
+        parser.feed_data(b"zz\r\n")
+    # A handler may already be waiting on the body, so it must get the error.
+    assert isinstance(payload.exception(), RequestPayloadError)
 
 
 def test_parse_no_length_or_te_on_post(
