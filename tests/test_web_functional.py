@@ -363,6 +363,23 @@ async def test_multipart_client_max_size(aiohttp_client: AiohttpClient) -> None:
         assert resp.status == 413
 
 
+async def test_multipart_malformed(aiohttp_client: AiohttpClient) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        await request.post()  # Should raise BadHttpMessage
+        assert False
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    many = b"".join(b"X-%d: a\r\n" % i for i in range(130))
+    body = b"--b\r\n" + many + b"\r\n1\r\n--b--\r\n"
+    headers = {"Content-Type": "multipart/form-data; boundary=b"}
+    async with client.post("/", data=body, headers=headers) as resp:
+        assert resp.status == 400
+        assert "Too many headers" not in await resp.text()
+
+
 async def test_multipart_empty(aiohttp_client: AiohttpClient) -> None:
     with multipart.MultipartWriter() as writer:
         pass

@@ -600,7 +600,8 @@ Every *middleware* should accept two parameters, a :class:`request
 an exception. If the exception is not an instance of
 :exc:`HTTPException` it is converted to ``500``
 :exc:`HTTPInternalServerError` after processing the
-middlewares chain.
+middlewares chain, or to ``400`` for a ``BadHttpMessage``, raised for a
+malformed request body (e.g. by :meth:`BaseRequest.post`).
 
 .. warning::
 

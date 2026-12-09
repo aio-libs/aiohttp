@@ -36,7 +36,9 @@ parameter and performs one of the following actions:
      :ref:`aiohttp-web-exceptions` section).
 
      All other exceptions not derived from :class:`HTTPException`
-     leads to *500 Internal Server Error* response.
+     leads to *500 Internal Server Error* response, except
+     ``BadHttpMessage`` for a malformed request body, which leads to
+     *400 Bad Request*.
 
   4. Initiate and process Web-Socket connection by
      :class:`WebSocketResponse` using (see :ref:`aiohttp-web-websockets`).

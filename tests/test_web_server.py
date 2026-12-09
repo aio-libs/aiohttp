@@ -88,7 +88,7 @@ async def test_raw_server_logs_bad_status_line_as_exception(
     server = await aiohttp_raw_server(handler, logger=logger)
     cli = await aiohttp_client(server)  # type: ignore[var-annotated]
     resp = await cli.get("/path/to")
-    assert resp.status == 500
+    assert resp.status == 400
     assert resp.headers["Content-Type"].startswith("text/plain")
 
     txt = await resp.text()
