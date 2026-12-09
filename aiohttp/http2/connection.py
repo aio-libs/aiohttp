@@ -605,7 +605,7 @@ class Http2Connection:
     ) -> None:
         # if no reason is given
         # it is assumed that the stream
-        # was closed gracefully via `stream.finalize` (internally)
+        # was closed gracefully via `stream.close` (internally)
         if reason is not None:
             stream.cancel(reason)
 

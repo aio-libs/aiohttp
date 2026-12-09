@@ -45,19 +45,15 @@ class HostProbeSynchronizer:
             self._locked.add(key)
             return
 
-        # Key is locked; we must wait.
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[None] = loop.create_future()
         self._waiters[key].append(fut)
         try:
             await fut
         except asyncio.CancelledError:
-            # Remove our future from the waiters list if we are cancelled.
             waiters = self._waiters.get(key)
             if waiters is not None and fut in waiters:
                 waiters.remove(fut)
-            # If the list becomes empty and the key is still locked, we may
-            # optionally clean up the empty list to save memory.
             if waiters is not None and not waiters:
                 del self._waiters[key]
             raise
@@ -74,11 +70,9 @@ class HostProbeSynchronizer:
             # this happens when any request after the first calls `release`
             return
 
-        # Remove the lock.
         self._locked.remove(key)
         self._done.add(key)
 
-        # Wake all waiters.
         waiters = self._waiters.pop(key, [])
         for fut in waiters:
             if not fut.done():

@@ -20,7 +20,7 @@ from aiohappyeyeballs import AddrInfoType, SocketFactoryType
 from multidict import CIMultiDict
 
 from . import hdrs, helpers
-from .abc import AbstractResolver, ResolveResult
+from .abc import AbstractResolver, ResolveResult, AbstractStreamWriter
 from .client_exceptions import (
     ClientConnectionError,
     ClientConnectorCertificateError,
@@ -282,7 +282,7 @@ class Connection:
     def closed(self) -> bool:
         return self._protocol is None or not self._protocol.is_connected()
 
-    def create_writer(self, **kwargs: Any) -> "StreamWriter | Http2StreamWriter":
+    def create_writer(self, **kwargs: Any) -> AbstractStreamWriter:
         protocol = self._protocol
         assert protocol is not None
         return StreamWriter(protocol, self._loop, **kwargs)

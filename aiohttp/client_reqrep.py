@@ -1641,8 +1641,8 @@ class ClientRequest(ClientRequestBase):
         if connection.protocol is not None and connection.protocol.version.major == 2:
             # we can get this from the status line
             # but it's less convenient
-            writer.url = self.url  # type: ignore[union-attr]
-            writer.method = self.method  # type: ignore[union-attr]
+            writer.url = self.url  # type: ignore[attr-defined]
+            writer.method = self.method  # type: ignore[attr-defined]
         return writer
 
     def _should_write(self, protocol: BaseProtocol) -> bool:
