@@ -1832,6 +1832,106 @@ async def test_redirect_requote_loop_303_dropping_body_is_not_a_loop(
     assert hits == 2
 
 
+async def test_redirect_requote_loop_bodyless_303_is_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A 303 dropping an already-empty body is still a requote loop (GH-6626).
+
+    A GET with no body is redirected with 303 to /a%26b; the follow-up
+    request keeps GET and the body stays empty (a bodyless request stores
+    the empty payload, and the request built with data=None stores the
+    same), so the next request is identical and the redirect would loop.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if "%26" in request.raw_path:
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(status=303, headers={hdrs.LOCATION: location})
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(TooManyRedirects) as ctx:
+        await client.get("/a&b")
+    assert "requote_redirect_url=False" in str(ctx.value)
+    assert hits == 1
+    assert len(ctx.value.history) == 1
+
+
+async def test_redirect_requote_loop_repeated_cookie_is_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A repeated Set-Cookie for a cookie already carried is still a loop (GH-6626).
+
+    The server redirects to /a%26b and sets session=1 on every response.
+    The first redirect changes the next request (it will carry the new
+    cookie), so it is followed; the second redirect sets the same cookie
+    again, so the next request would be identical and the redirect would
+    loop.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(
+            status=302,
+            headers={hdrs.LOCATION: location, hdrs.SET_COOKIE: "session=1"},
+        )
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(TooManyRedirects) as ctx:
+        await client.get("/a&b")
+    assert "requote_redirect_url=False" in str(ctx.value)
+    assert hits == 2
+    assert len(ctx.value.history) == 2
+
+
+async def test_redirect_requote_loop_with_fragment_is_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A redirect whose Location carries a fragment is still a loop (GH-6626).
+
+    The fragment never reaches the server (ClientRequest strips it from
+    req.url), so a redirect from /a&b to /a%26b#section requotes to the
+    URL that was just requested and the redirect would loop.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if "%26" in request.raw_path:
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26") + "#section"
+        return web.Response(status=302, headers={hdrs.LOCATION: location})
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(TooManyRedirects) as ctx:
+        await client.get("/a&b")
+    assert "requote_redirect_url=False" in str(ctx.value)
+    assert hits == 1
+    assert len(ctx.value.history) == 1
+
+
 async def test_redirect_cookie_storage_is_bounded(
     aiohttp_client: AiohttpClient,
 ) -> None:
