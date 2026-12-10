@@ -1617,9 +1617,16 @@ async def test_writer_compressed_part_write_cancelled(
 
     class CancelledWritePayload(payload.BytesPayload):
         async def write(self, writer: AbstractStreamWriter) -> None:
-            with pytest.raises(TimeoutError):
-                async with asyncio.timeout(0):
-                    await writer.write(self._value)
+            # Cancel the task on the next loop iteration so the
+            # cancellation lands while compress() is awaiting the
+            # executor. A zero timeout is racy here: whether it fires
+            # depends on the executor scheduling, and CI saw it miss
+            # once (the write completed without raising TimeoutError).
+            task = asyncio.current_task()
+            assert task is not None
+            asyncio.get_running_loop().call_soon(task.cancel)
+            with pytest.raises(asyncio.CancelledError):
+                await writer.write(self._value)
             if keeps_writing:
                 await writer.write(b"more")
 
