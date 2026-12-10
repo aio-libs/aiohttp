@@ -1899,6 +1899,45 @@ async def test_redirect_requote_loop_bodyless_303_is_a_loop(
     assert hits == 1
     assert len(ctx.value.history) == 1
 
+    # The documented workaround still reaches the page.
+    client_no_requote = await aiohttp_client(app, requote_redirect_url=False)
+    async with client_no_requote.get("/a&b") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 3
+
+
+async def test_redirect_requote_loop_bodyless_303_without_requoting_is_not_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A bodyless 303 to a %26 URL is followed when requoting is off (GH-6626).
+
+    A GET with no body is redirected with 303 to /a%26b. With
+    requote_redirect_url=False the follow-up request keeps the %26 form
+    instead of requoting back to /a&b, so it reaches the page instead of
+    failing fast.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if "%26" in request.raw_path:
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(status=303, headers={hdrs.LOCATION: location})
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app, requote_redirect_url=False)
+
+    async with client.get("/a&b") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 2
+
 
 async def test_redirect_requote_loop_repeated_cookie_is_a_loop(
     aiohttp_client: AiohttpClient,
@@ -2009,6 +2048,14 @@ async def test_redirect_requote_loop_with_request_cookies_is_a_loop(
     assert len(ctx.value.history) == 1
     assert seen_cookie_headers == ["session=1"]
 
+    # The documented workaround still reaches the page.
+    client_no_requote = await aiohttp_client(app, requote_redirect_url=False)
+    async with client_no_requote.get("/a&b", cookies={"session": "1"}) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 3
+    assert seen_cookie_headers == ["session=1"] * 3
+
 
 async def test_redirect_requote_loop_with_unrelated_request_cookies_is_a_loop(
     aiohttp_client: AiohttpClient,
@@ -2047,6 +2094,13 @@ async def test_redirect_requote_loop_with_unrelated_request_cookies_is_a_loop(
     assert hits == 1
     assert len(ctx.value.history) == 1
 
+    # The documented workaround still reaches the page.
+    client_no_requote = await aiohttp_client(app, requote_redirect_url=False)
+    async with client_no_requote.get("/a&b", cookies=cookies) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 3
+
 
 async def test_redirect_requote_loop_get_with_empty_body_is_a_loop(
     aiohttp_client: AiohttpClient,
@@ -2079,6 +2133,13 @@ async def test_redirect_requote_loop_get_with_empty_body_is_a_loop(
     assert hits == 1
     assert len(ctx.value.history) == 1
 
+    # The documented workaround still reaches the page.
+    client_no_requote = await aiohttp_client(app, requote_redirect_url=False)
+    async with client_no_requote.get("/a&b", data=b"") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 3
+
 
 async def test_redirect_requote_loop_with_fragment_is_a_loop(
     aiohttp_client: AiohttpClient,
@@ -2110,6 +2171,13 @@ async def test_redirect_requote_loop_with_fragment_is_a_loop(
     assert "requote_redirect_url=False" in str(ctx.value)
     assert hits == 1
     assert len(ctx.value.history) == 1
+
+    # The documented workaround still reaches the page.
+    client_no_requote = await aiohttp_client(app, requote_redirect_url=False)
+    async with client_no_requote.get("/a&b") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 3
 
 
 async def test_redirect_cookie_storage_is_bounded(
