@@ -1180,9 +1180,9 @@ is controlled by *force_close* constructor's parameter).
       The call may be paused if :attr:`limit` is exhausted until used
       connections returns to pool.
 
-      :param aiohttp.ClientRequest request: request object
-                                                   which is connection
-                                                   initiator.
+      :param aiohttp.ClientRequest req: request object
+                                               which is connection
+                                               initiator.
 
       :return: :class:`Connection` object.
 
@@ -2590,7 +2590,7 @@ Utilities
       Return jar's cookies acceptable for URL and available in
       ``Cookie`` header for sending client requests for given URL.
 
-      :param ~yarl.URL response_url: request's URL for which cookies are asked.
+      :param ~yarl.URL request_url: request's URL for which cookies are asked.
 
       :return: :class:`http.cookies.SimpleCookie` with filtered
          cookies for given URL.
