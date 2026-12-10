@@ -1832,6 +1832,41 @@ async def test_redirect_requote_loop_303_dropping_body_is_not_a_loop(
     assert hits == 2
 
 
+async def test_redirect_requote_loop_303_dropping_empty_body_is_not_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A 303 dropping an explicit empty body is not a requote loop (GH-6626).
+
+    A GET with data=b"" sends Content-Length: 0; the 303 rebuild drops
+    the body and removes that header, so the follow-up request differs
+    from the one that was redirected and must be sent instead of failing
+    fast.
+    """
+    hits = 0
+    seen_content_lengths: list[str | None] = []
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        seen_content_lengths.append(request.headers.get(hdrs.CONTENT_LENGTH))
+        if hits == 1:
+            # Set the header directly: HTTPFound would run the URL through
+            # yarl and normalize %26 back to &, which the real server does not.
+            location = request.path.replace("&", "%26")
+            return web.Response(status=303, headers={hdrs.LOCATION: location})
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/a&b", data=b"") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 2
+    assert seen_content_lengths == ["0", None]
+
+
 async def test_redirect_requote_loop_bodyless_303_is_a_loop(
     aiohttp_client: AiohttpClient,
 ) -> None:
@@ -1898,6 +1933,45 @@ async def test_redirect_requote_loop_repeated_cookie_is_a_loop(
     assert "requote_redirect_url=False" in str(ctx.value)
     assert hits == 2
     assert len(ctx.value.history) == 2
+
+
+async def test_redirect_requote_loop_cookie_requoting_is_not_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A redirect that requotes a cookie value is not a requote loop (GH-6626).
+
+    The first request carries session=1; the redirect sets session="1".
+    The cookie value is the same, but the quoting differs and the jar
+    preserves the quotes in the next Cookie header, so the follow-up
+    request differs from the one that was redirected and must be sent
+    instead of failing fast.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if request.headers.get(hdrs.COOKIE) == 'session="1"':
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(
+            status=302,
+            headers={hdrs.LOCATION: location, hdrs.SET_COOKIE: 'session="1"'},
+        )
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+    # Seed the jar with the unquoted cookie so the first request already
+    # carries session=1; the redirect requotes it to session="1".
+    client.session.cookie_jar.update_cookies({"session": "1"}, client.make_url("/a&b"))
+
+    async with client.get("/a&b") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 2
 
 
 async def test_redirect_requote_loop_with_fragment_is_a_loop(
