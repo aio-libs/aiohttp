@@ -1257,15 +1257,17 @@ class ClientSession:
             conn_proto = conn.protocol
             assert conn_proto is not None
 
-            # For WS connection the read_timeout must be either ws_timeout.ws_receive or greater
-            # None == no timeout, i.e. infinite timeout, so None is the max timeout possible
-            if ws_timeout.ws_receive is None:
-                # Reset regardless
-                conn_proto.read_timeout = None
-            elif conn_proto.read_timeout is not None:
-                conn_proto.read_timeout = max(
-                    ws_timeout.ws_receive, conn_proto.read_timeout
-                )
+            # The handshake read timer must not survive the upgrade.
+            # It runs continuously between receive() calls, so a caller
+            # that spends longer than the handshake timeout outside
+            # receive() would find a SocketTimeoutError stored on the
+            # connection and fail its next receive() immediately, even
+            # though it never spent that long inside receive().
+            # ws_receive is enforced per receive() call by
+            # ClientWebSocketResponse.receive(), so the protocol-level
+            # timer is not needed once the upgrade has succeeded.
+            conn_proto.read_timeout = None
+            conn_proto._drop_timeout()
 
             transport = conn.transport
             assert transport is not None
