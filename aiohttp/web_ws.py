@@ -694,7 +694,14 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
             elif msg.type is WSMsgType.CLOSING:
                 self._set_closing(WSCloseCode.OK)
             elif msg.type is WSMsgType.PING and self._autoping:
-                await self.pong(msg.data)
+                # The connection may have been closed while this receive()
+                # was waiting (e.g. a concurrent close()); an automatic
+                # pong to a closing peer is pointless, so skip it instead
+                # of raising ClientConnectionResetError from pong().
+                # The check and pong() run with no await between them,
+                # so the closed state cannot change in between.
+                if not self._closed and not self._closing:  # type: ignore[redundant-expr]
+                    await self.pong(msg.data)
                 continue
             elif msg.type is WSMsgType.PONG and self._autoping:
                 continue
