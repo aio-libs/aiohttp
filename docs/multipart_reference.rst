@@ -98,7 +98,8 @@ Multipart reference
 
    .. method:: at_eof()
 
-      Returns ``True`` if the boundary was reached or ``False`` otherwise.
+      Returns ``True`` if the boundary or the end of the body was reached or
+      ``False`` otherwise.
 
       :rtype: bool
 

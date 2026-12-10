@@ -1,0 +1,4 @@
+Fixed :class:`~aiohttp.MultipartReader` dropping the first header of a part
+that directly follows a nested multipart with no epilogue, which also made
+reading past that part fail with ``Invalid boundary``
+-- by :user:`Dreamsorcerer`.
