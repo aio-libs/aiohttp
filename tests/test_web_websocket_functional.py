@@ -16,6 +16,7 @@ from pytest_aiohttp import AiohttpClient, AiohttpServer
 import aiohttp
 from aiohttp import ClientConnectionResetError, WSServerHandshakeError, hdrs, web
 from aiohttp.http import WSCloseCode, WSMsgType
+from aiohttp.http_websocket import WSMessagePing
 from aiohttp.web_protocol import MAX_MSG_QUEUE_SIZE
 
 
@@ -823,15 +824,18 @@ async def test_send_after_peer_close_raises(aiohttp_client: AiohttpClient) -> No
         assert ws._closing
         assert not ws._closed
 
-        for name, coro in (
-            ("send_str", ws.send_str("after close")),
-            ("send_bytes", ws.send_bytes(b"after close")),
-            ("send_frame", ws.send_frame(b"after close", WSMsgType.TEXT)),
-            ("ping", ws.ping()),
-            ("pong", ws.pong()),
-        ):
+        # Each call is created immediately before its await, so a failure
+        # in one check cannot leave later coroutines unawaited.
+        calls = (
+            ("send_str", ws.send_str, ("after close",)),
+            ("send_bytes", ws.send_bytes, (b"after close",)),
+            ("send_frame", ws.send_frame, (b"after close", WSMsgType.TEXT)),
+            ("ping", ws.ping, ()),
+            ("pong", ws.pong, ()),
+        )
+        for name, method, args in calls:
             with pytest.raises(ClientConnectionResetError):
-                await coro
+                await method(*args)
             outcomes.append(name)
         return ws
 
@@ -845,6 +849,60 @@ async def test_send_after_peer_close_raises(aiohttp_client: AiohttpClient) -> No
     msg = await ws.receive()
     assert msg.type == WSMsgType.CLOSE
     assert outcomes == ["send_str", "send_bytes", "send_frame", "ping", "pong"]
+
+
+async def test_receive_pending_ping_after_close_started(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A PING arriving after close() started must not fail receive() (GH-3391).
+
+    With a receive() parked in reader.read(), a concurrent close() marks
+    the response closed and waits to drain; if a PING arrives in that
+    window, the automatic pong must be skipped instead of raising
+    ClientConnectionResetError out of the pending receive(). The close
+    is reproduced here by marking the response closed the same way
+    close() does, so the PING is deterministically processed while
+    _closed is set.
+    """
+    received_closed = asyncio.get_running_loop().create_future()
+
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+
+        recv_task = asyncio.create_task(ws.receive())
+        for _ in range(1000):
+            if ws._waiting:
+                break
+            await asyncio.sleep(0.001)
+        assert ws._waiting
+
+        # Concurrent close() has started: the response is marked closed
+        # while receive() is still parked in reader.read().
+        ws._set_closed()
+
+        # The peer's PING arrives while close() is waiting to drain.
+        assert ws._reader is not None
+        ws._reader.feed_data(WSMessagePing(data=b"", size=0))
+        try:
+            msg = await recv_task
+        except BaseException as exc:
+            # Surface the failure in the test body instead of letting
+            # the handler task die silently and hang the test.
+            received_closed.set_exception(exc)
+            return ws
+        assert msg.type == WSMsgType.CLOSED
+        received_closed.set_result(None)
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    ws = await client.ws_connect("/")
+    await received_closed
+    with contextlib.suppress(Exception):
+        await ws.close()
 
 
 async def test_auto_pong_with_closing_by_peer(aiohttp_client: AiohttpClient) -> None:
