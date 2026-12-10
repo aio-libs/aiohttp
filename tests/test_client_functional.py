@@ -1735,6 +1735,103 @@ async def test_redirect_requote_loop_fails_fast(
         assert await resp.text() == "ok"
 
 
+async def test_redirect_requote_loop_with_params_is_not_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A query-removing redirect is not a requote loop (GH-6626).
+
+    The request is /a&b?once=1; the server redirects to /a%26b without the
+    query. The redirect target requotes to /a&b, which is not the URL that
+    was actually requested (/a&b?once=1), so following it reaches the page
+    instead of raising TooManyRedirects.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if request.query.get("once") == "1":
+            # Set the header directly: HTTPFound would run the URL through
+            # yarl and normalize %26 back to &, which the real server does not.
+            location = request.path.replace("&", "%26")
+            return web.Response(status=302, headers={hdrs.LOCATION: location})
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/a&b", params={"once": "1"}) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 2
+
+
+async def test_redirect_requote_loop_cookie_setting_redirect_is_not_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A cookie-setting redirect is not a requote loop (GH-6626).
+
+    The first response redirects to /a%26b and sets a cookie; the follow-up
+    request carries that cookie and the server answers 200 instead of
+    redirecting again, so the redirect must be followed, not failed fast.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if request.headers.get(hdrs.COOKIE):
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(
+            status=302,
+            headers={hdrs.LOCATION: location, hdrs.SET_COOKIE: "session=1"},
+        )
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/a&b") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 2
+
+
+async def test_redirect_requote_loop_303_dropping_body_is_not_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A 303 that drops the request body is not a requote loop (GH-6626).
+
+    A GET with a body is redirected with 303 to /a%26b; the follow-up
+    request keeps GET but drops the body, so it differs from the request
+    that was redirected and must be sent instead of failing fast.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if await request.read():
+            # Set the header directly: HTTPFound would run the URL through
+            # yarl and normalize %26 back to &, which the real server does not.
+            location = request.path.replace("&", "%26")
+            return web.Response(status=303, headers={hdrs.LOCATION: location})
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/a&b", data=b"payload") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    assert hits == 2
+
+
 async def test_redirect_cookie_storage_is_bounded(
     aiohttp_client: AiohttpClient,
 ) -> None:
