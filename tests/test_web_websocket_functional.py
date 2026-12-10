@@ -886,9 +886,11 @@ async def test_receive_pending_ping_after_close_started(
         ws._reader.feed_data(WSMessagePing(data=b"", size=0))
         try:
             msg = await recv_task
-        except BaseException as exc:
+        except Exception as exc:
             # Surface the failure in the test body instead of letting
-            # the handler task die silently and hang the test.
+            # the handler task die silently and hang the test. Only
+            # Exception is caught: cancellation must propagate so the
+            # task is cancelled, not reported as a test failure.
             received_closed.set_exception(exc)
             return ws
         assert msg.type == WSMsgType.CLOSED
