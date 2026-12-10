@@ -946,6 +946,7 @@ async def test_response_with_async_gen(
         data = f.read()
 
     data_size = len(data)
+    stream_exhausted = asyncio.Event()
 
     async def stream(f_name: pathlib.Path) -> AsyncIterator[bytes]:
         with f_name.open("rb") as f:
@@ -953,6 +954,7 @@ async def test_response_with_async_gen(
             while data:
                 yield data
                 data = await asyncio.to_thread(f.read, 100)
+        stream_exhausted.set()
 
     async def handler(request: web.Request) -> web.Response:
         headers = {"Content-Length": str(data_size)}
@@ -967,6 +969,9 @@ async def test_response_with_async_gen(
     resp_data = await resp.read()
     assert resp_data == data
     assert resp.headers.get("Content-Length") == str(len(resp_data))
+    # The body is complete before the generator is, and disconnecting would
+    # cancel the handler.
+    await stream_exhausted.wait()
 
     resp.release()
 
@@ -978,6 +983,7 @@ async def test_response_with_async_gen_no_params(
         data = f.read()
 
     data_size = len(data)
+    stream_exhausted = asyncio.Event()
 
     async def stream() -> AsyncIterator[bytes]:
         with fname.open("rb") as f:
@@ -985,6 +991,7 @@ async def test_response_with_async_gen_no_params(
             while data:
                 yield data
                 data = await asyncio.to_thread(f.read, 100)
+        stream_exhausted.set()
 
     async def handler(request: web.Request) -> web.Response:
         headers = {"Content-Length": str(data_size)}
@@ -999,6 +1006,9 @@ async def test_response_with_async_gen_no_params(
     resp_data = await resp.read()
     assert resp_data == data
     assert resp.headers.get("Content-Length") == str(len(resp_data))
+    # The body is complete before the generator is, and disconnecting would
+    # cancel the handler.
+    await stream_exhausted.wait()
 
     resp.release()
 

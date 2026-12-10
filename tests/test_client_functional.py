@@ -2325,12 +2325,15 @@ async def test_POST_STREAM_DATA(
     aiohttp_client: AiohttpClient, fname: pathlib.Path
 ) -> None:
     expected = fname.read_bytes()
+    gen_exhausted = asyncio.Event()
 
     async def handler(request: web.Request) -> web.Response:
         assert request.content_type == "application/octet-stream"
         content = await request.read()
         assert request.content_length == len(expected)
         assert content == expected
+        # The client abandons the generator once it has the response.
+        await gen_exhausted.wait()
 
         return web.Response()
 
@@ -2346,6 +2349,7 @@ async def test_POST_STREAM_DATA(
             while data:
                 yield data
                 data = await asyncio.to_thread(f.read, 100)
+        gen_exhausted.set()
 
     async with client.post(
         "/", data=gen(fname), headers={"Content-Length": str(data_size)}
