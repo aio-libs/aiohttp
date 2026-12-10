@@ -923,15 +923,25 @@ class ClientSession:
 
                         if (
                             method == req.method
-                            and parsed_redirect_url == url
+                            and parsed_redirect_url == req.url
                             and url.join(URL(r_url, encoded=True))
                             != parsed_redirect_url
+                            and data is req._body
+                            and not resp._raw_cookie_headers
                         ):
                             # Requoting the Location changed it back into the
                             # URL that was just requested, so the next request
                             # would be identical to the one that produced this
                             # redirect and the server would redirect again.
                             # Fail fast instead of looping until max_redirects.
+                            # The next request is only identical when the
+                            # method, the URL actually requested (req.url,
+                            # which includes the query params), and the body
+                            # are all unchanged, and this response did not set
+                            # a cookie the next request would carry: a
+                            # query-removing redirect, a cookie-setting
+                            # redirect, or a 303 dropping the request body all
+                            # change the next request, so they are not loops.
                             if req._body is not None:
                                 await req._body.close()
                             resp.close()
