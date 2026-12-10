@@ -1974,6 +1974,112 @@ async def test_redirect_requote_loop_cookie_requoting_is_not_a_loop(
     assert hits == 2
 
 
+async def test_redirect_requote_loop_with_request_cookies_is_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A requote loop is still a loop with per-request cookies (GH-6626).
+
+    The request carries session=1 via the per-request cookies argument and
+    the server redirects /a&b to /a%26b, which requotes to the URL just
+    requested. The next request would carry the same cookie, so the
+    redirect must fail fast instead of looping.
+    """
+    hits = 0
+    seen_cookie_headers: list[str | None] = []
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        seen_cookie_headers.append(request.headers.get(hdrs.COOKIE))
+        if "%26" in request.raw_path:
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(status=302, headers={hdrs.LOCATION: location})
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(TooManyRedirects) as ctx:
+        await client.get("/a&b", cookies={"session": "1"})
+    assert "requote_redirect_url=False" in str(ctx.value)
+    assert hits == 1
+    assert len(ctx.value.history) == 1
+    assert seen_cookie_headers == ["session=1"]
+
+
+async def test_redirect_requote_loop_with_unrelated_request_cookies_is_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """Per-request cookies for another host do not break loop detection (GH-6626).
+
+    The request carries a cookie scoped to example.com, which the test
+    server never sees. The redirect from /a&b to /a%26b still requotes to
+    the URL just requested, so the client must fail fast instead of
+    looping.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        assert request.headers.get(hdrs.COOKIE) is None
+        if "%26" in request.raw_path:
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(status=302, headers={hdrs.LOCATION: location})
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    cookies = http.cookies.SimpleCookie()
+    cookies["session"] = "1"
+    cookies["session"]["domain"] = "example.com"
+
+    with pytest.raises(TooManyRedirects) as ctx:
+        await client.get("/a&b", cookies=cookies)
+    assert "requote_redirect_url=False" in str(ctx.value)
+    assert hits == 1
+    assert len(ctx.value.history) == 1
+
+
+async def test_redirect_requote_loop_get_with_empty_body_is_a_loop(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A GET with an explicit empty body hitting a requote loop is a loop (GH-6626).
+
+    The empty body is not dropped (there is no 303), so the follow-up
+    request would be identical to the one that was redirected and the
+    client must fail fast instead of looping.
+    """
+    hits = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal hits
+        hits += 1
+        if "%26" in request.raw_path:
+            return web.Response(text="ok")
+        # Set the header directly: HTTPFound would run the URL through
+        # yarl and normalize %26 back to &, which the real server does not.
+        location = request.path.replace("&", "%26")
+        return web.Response(status=302, headers={hdrs.LOCATION: location})
+
+    app = web.Application()
+    app.router.add_get("/a&b", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(TooManyRedirects) as ctx:
+        await client.get("/a&b", data=b"")
+    assert "requote_redirect_url=False" in str(ctx.value)
+    assert hits == 1
+    assert len(ctx.value.history) == 1
+
+
 async def test_redirect_requote_loop_with_fragment_is_a_loop(
     aiohttp_client: AiohttpClient,
 ) -> None:
