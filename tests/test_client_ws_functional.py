@@ -173,11 +173,60 @@ async def test_ws_connect_conn_timeout_bounds_handshake(
 
     async with _raw_ws_server(silent_server, unused_port_socket) as port:
         async with aiohttp.ClientSession() as session:
-            with pytest.raises(asyncio.TimeoutError):
-                await session.ws_connect(
-                    f"http://127.0.0.1:{port}/",
-                    conn_timeout=ClientTimeout(total=0.5),
-                )
+            # Outer deadline: if the handshake timeout ever stops
+            # firing, fail in seconds instead of hanging on the
+            # server's 60-second sleep.
+            async with asyncio.timeout(10):
+                with pytest.raises(asyncio.TimeoutError):
+                    await session.ws_connect(
+                        f"http://127.0.0.1:{port}/",
+                        conn_timeout=ClientTimeout(total=0.5),
+                    )
+
+
+async def test_ws_connect_conn_timeout_does_not_survive_upgrade(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """A successful handshake drops the conn_timeout read timer (GH-7220).
+
+    The handshake's sock_read timer measures silence since the last
+    frame, while ws_receive is enforced per receive() call, so a
+    caller that spends longer than the handshake timeout outside
+    receive() must still get a fresh receive window instead of
+    failing immediately on a stored SocketTimeoutError.
+    """
+    received = asyncio.get_running_loop().create_future()
+
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_str("first")
+        # Longer than ws_receive: if the handshake timer survived the
+        # upgrade it fires here and stores a SocketTimeoutError.
+        await asyncio.sleep(2)
+        await ws.send_str("second")
+        await received
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    ws = await client.ws_connect(
+        "/",
+        conn_timeout=ClientTimeout(sock_read=0.1),
+        timeout=ClientWSTimeout(ws_receive=1),
+    )
+    msg = await ws.receive()
+    assert msg.type == WSMsgType.TEXT
+    assert msg.data == "first"
+    # Spend longer than ws_receive outside receive().
+    await asyncio.sleep(1.5)
+    msg = await ws.receive()
+    assert msg.type == WSMsgType.TEXT
+    assert msg.data == "second"
+    received.set_result(None)
+    await ws.close()
 
 
 async def test_send_recv_text(aiohttp_client: AiohttpClient) -> None:
