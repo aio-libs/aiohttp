@@ -937,6 +937,28 @@ async def test_drain_no_transport(
     assert not protocol._drain_helper.called  # type: ignore[attr-defined]
 
 
+async def test_drain_resumed_after_concurrent_drain_cancelled(
+    transport: asyncio.Transport,
+) -> None:
+    """Resuming writing wakes a drain waiting alongside a cancelled one."""
+    loop = asyncio.get_running_loop()
+    protocol = BaseProtocol(loop)
+    protocol.connection_made(transport)
+    msg = http.StreamWriter(protocol, loop)
+
+    protocol.pause_writing()
+    cancelled = asyncio.create_task(msg.drain())
+    waiting = asyncio.create_task(msg.drain())
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    # The cancelled drain stays registered until its task runs again.
+    protocol.resume_writing()
+
+    await waiting
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+
+
 async def test_write_headers_prevents_injection(
     protocol: BaseProtocol, transport: asyncio.Transport
 ) -> None:
