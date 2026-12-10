@@ -24,8 +24,22 @@ def test_access_logger_format() -> None:
     log_format = '%T "%{ETag}o" %X {X} %%P'
     mock_logger = mock.Mock()
     access_logger = AccessLogger(mock_logger, log_format)
-    expected = '%s "%s" %%X {X} %%%s'
+    # ``%%`` is a literal percent sign, so ``%%P`` must stay literal instead of
+    # being read as the ``%P`` (process id) atom, and the leftover ``%X`` is
+    # escaped for the modulo formatting below.
+    expected = '%s "%s" %%X {X} %%P'
     assert expected == access_logger._log_format
+    assert len(access_logger._methods) == 2
+
+
+def test_access_logger_percent_escape() -> None:
+    mock_logger = mock.Mock()
+    access_logger = AccessLogger(mock_logger, "%a %s 100%%")
+    request = mock.Mock(remote="127.0.0.1", headers={})
+    response = mock.Mock(status=200, headers={}, body_length=0)
+    access_logger.log(request, response, 0.1)
+    message = mock_logger.info.call_args[0][0]
+    assert message == "127.0.0.1 200 100%"
 
 
 @pytest.mark.skipif(
