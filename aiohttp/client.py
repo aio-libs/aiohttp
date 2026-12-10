@@ -847,9 +847,20 @@ class ClientSession:
                         ):
                             method = hdrs.METH_GET
                             data = None
+                            # Dropping the body also drops its
+                            # Content-Length header, which changes the
+                            # next request when this one carried that
+                            # header: an explicit empty body sends
+                            # Content-Length: 0, while the rebuilt
+                            # request sends no such header. The header
+                            # lives on the request itself (ClientRequest
+                            # adds it there), not on the headers passed
+                            # in, so check req.headers.
+                            content_length_removed = hdrs.CONTENT_LENGTH in req.headers
                             if headers.get(hdrs.CONTENT_LENGTH):
                                 headers.pop(hdrs.CONTENT_LENGTH)
                         else:
+                            content_length_removed = False
                             # For 307/308, always preserve the request body
                             # For 301/302 with non-POST methods, preserve the request body
                             # https://www.rfc-editor.org/rfc/rfc9110#section-15.4.3-3.1
@@ -936,8 +947,14 @@ class ClientSession:
                         # which changes the next request — unless the request
                         # had no body to drop: a bodyless request stores the
                         # empty payload, and the request built with
-                        # data=None stores the same empty payload.
-                        body_unchanged = data is req._body or req._body.size == 0
+                        # data=None stores the same empty payload. The
+                        # rebuild also drops the Content-Length header,
+                        # which changes the next request too when this one
+                        # carried it, so an explicit empty body
+                        # (Content-Length: 0) is not unchanged.
+                        body_unchanged = (
+                            data is req._body or req._body.size == 0
+                        ) and not content_length_removed
                         # A cookie-setting redirect changes the next request
                         # only when it changes the cookies that request
                         # would send: a repeated Set-Cookie for a cookie
@@ -945,7 +962,10 @@ class ClientSession:
                         # The jar was already updated from this response
                         # above, so filter it for the redirect target and
                         # merge the same per-request cookies as for this
-                        # request, then compare name/value pairs.
+                        # request, then compare name/value pairs. The
+                        # quoted form matters too: the jar preserves the
+                        # quotes in the next Cookie header, so compare the
+                        # coded values as well as the values.
                         next_cookies = self._cookie_jar.filter_cookies(
                             parsed_redirect_url
                         )
@@ -962,9 +982,11 @@ class ClientSession:
                             if req_cookies:
                                 next_cookies.load(req_cookies)
                         cookies_unchanged = {
-                            name: morsel.value for name, morsel in all_cookies.items()
+                            name: (morsel.value, morsel.coded_value)
+                            for name, morsel in all_cookies.items()
                         } == {
-                            name: morsel.value for name, morsel in next_cookies.items()
+                            name: (morsel.value, morsel.coded_value)
+                            for name, morsel in next_cookies.items()
                         }
 
                         if (
@@ -987,9 +1009,11 @@ class ClientSession:
                             # changes the cookies, or a 303 dropping a
                             # nonempty request body all change the next
                             # request, so they are not loops. A repeated
-                            # Set-Cookie for a cookie already carried, a
-                            # fragment-only difference, and a 303 dropping
-                            # an already-empty body do not change it.
+                            # Set-Cookie for a cookie already carried with
+                            # the same quoting, a fragment-only difference,
+                            # and a 303 dropping an already-empty body that
+                            # carried no Content-Length header do not change
+                            # it.
                             if req._body is not None:
                                 await req._body.close()
                             resp.close()
