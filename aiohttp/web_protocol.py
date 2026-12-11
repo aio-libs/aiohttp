@@ -714,8 +714,6 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
             resp = self.handle_error(request, 504)
             resp, reset = await self.finish_response(request, resp, start_time)
         except (BadHttpMessage, RequestPayloadError) as exc:
-            # The handler found the request body malformed while reading it:
-            # the client's error, not the server's.
             resp = self.handle_error(request, 400, exc)
             resp, reset = await self.finish_response(request, resp, start_time)
         except Exception as exc:

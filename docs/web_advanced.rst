@@ -601,8 +601,7 @@ an exception. If the exception is not an instance of
 :exc:`HTTPException` it is converted to ``500``
 :exc:`HTTPInternalServerError` after processing the
 middlewares chain, or to ``400`` for a ``BadHttpMessage`` or
-``RequestPayloadError``, raised for a malformed request body (e.g. by
-:meth:`BaseRequest.post`).
+``RequestPayloadError``, raised for a malformed request body.
 
 .. warning::
 
