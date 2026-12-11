@@ -991,6 +991,10 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         self._resources: list[AbstractResource] = []
         self._named_resources: dict[str, AbstractResource] = {}
         self._resource_index: dict[str, list[AbstractResource]] = {}
+        # Exact paths of registered plain/dynamic resources, counted so
+        # duplicate registration can be detected with a single lookup
+        # instead of scanning every resource sharing a path prefix.
+        self._resource_paths: dict[str, int] = {}
         self._matched_sub_app_resources: list[MatchedSubAppResource] = []
 
     async def resolve(self, request: Request) -> UrlMappingMatchInfo:
@@ -1055,6 +1059,29 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
     def named_resources(self) -> Mapping[str, AbstractResource]:
         return MappingProxyType(self._named_resources)
 
+    def _validate_resource_name(self, name: str) -> None:
+        """Raise if *name* cannot be registered for a new resource."""
+        parts = self.NAME_SPLIT_RE.split(name)
+        for part in parts:
+            if keyword.iskeyword(part):
+                raise ValueError(
+                    f"Incorrect route name {name!r}, "
+                    "python keywords cannot be used "
+                    "for route name"
+                )
+            if not part.isidentifier():
+                raise ValueError(
+                    f"Incorrect route name {name!r}, "
+                    "the name should be a sequence of "
+                    "python identifiers separated "
+                    "by dash, dot or column"
+                )
+        if name in self._named_resources:
+            raise ValueError(
+                f"Duplicate {name!r}, "
+                f"already handled by {self._named_resources[name]!r}"
+            )
+
     def register_resource(self, resource: AbstractResource) -> None:
         assert isinstance(
             resource, AbstractResource
@@ -1065,26 +1092,7 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         name = resource.name
 
         if name is not None:
-            parts = self.NAME_SPLIT_RE.split(name)
-            for part in parts:
-                if keyword.iskeyword(part):
-                    raise ValueError(
-                        f"Incorrect route name {name!r}, "
-                        "python keywords cannot be used "
-                        "for route name"
-                    )
-                if not part.isidentifier():
-                    raise ValueError(
-                        f"Incorrect route name {name!r}, "
-                        "the name should be a sequence of "
-                        "python identifiers separated "
-                        "by dash, dot or column"
-                    )
-            if name in self._named_resources:
-                raise ValueError(
-                    f"Duplicate {name!r}, "
-                    f"already handled by {self._named_resources[name]!r}"
-                )
+            self._validate_resource_name(name)
             self._named_resources[name] = resource
         self._resources.append(resource)
 
@@ -1105,6 +1113,19 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
             index_key = index_key.partition("{")[0].rpartition("/")[0]
         return index_key.rstrip("/") or "/"
 
+    @staticmethod
+    def _get_resource_path(resource: AbstractResource) -> str | None:
+        """Return the exact path *resource* was registered with, if any.
+
+        This is the path ``raw_match()`` compares against, so duplicate
+        detection keeps matching it exactly.
+        """
+        if isinstance(resource, PlainResource):
+            return resource._path
+        if isinstance(resource, DynamicResource):
+            return resource._orig_path
+        return None
+
     def index_resource(self, resource: AbstractResource) -> None:
         """Add a resource to the resource index."""
         resource_key = self._get_resource_index_key(resource)
@@ -1112,11 +1133,18 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         # so we keep them in a list to ensure that registration
         # order is respected.
         self._resource_index.setdefault(resource_key, []).append(resource)
+        if (path := self._get_resource_path(resource)) is not None:
+            self._resource_paths[path] = self._resource_paths.get(path, 0) + 1
 
     def unindex_resource(self, resource: AbstractResource) -> None:
         """Remove a resource from the resource index."""
         resource_key = self._get_resource_index_key(resource)
         self._resource_index[resource_key].remove(resource)
+        if (path := self._get_resource_path(resource)) is not None:
+            if self._resource_paths[path] > 1:
+                self._resource_paths[path] -= 1
+            else:
+                del self._resource_paths[path]
 
     def add_resource(self, path: str, *, name: str | None = None) -> Resource:
         if path and not path.startswith("/"):
@@ -1130,25 +1158,45 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
             resource = PlainResource(path, name=name)
         else:
             resource = DynamicResource(path, name=name)
+        # Check that registration is allowed before warning about a
+        # duplicate, so that e.g. a duplicate name still raises its
+        # ValueError even when warnings are configured as errors.
+        if self.frozen:
+            raise RuntimeError("Cannot register a resource into frozen router.")
+        if name is not None:
+            self._validate_resource_name(name)
         # Consecutive registrations for the same path and name are merged
         # above; a duplicate that reaches here was separated by another
         # resource or uses a different name, which is usually a mistake.
-        index_key = self._get_resource_index_key(resource)
-        if any(
-            existing.raw_match(path)
-            for existing in self._resource_index.get(index_key, ())
-        ):
-            warnings.warn(
-                f"Duplicate resource for path {path!r}: a resource for this "
-                "path was already registered and the new one will not be "
-                "merged with it. Register routes for the same path "
-                "consecutively (with the same name) to merge them into a "
-                "single resource.",
-                UserWarning,
-                stacklevel=3,
-            )
+        if path in self._resource_paths:
+            self._warn_duplicate_resource(path)
         self.register_resource(resource)
         return resource
+
+    def _warn_duplicate_resource(self, path: str) -> None:
+        # Point the warning at the caller, skipping the shortcut and
+        # route-table frames between the caller and add_resource().
+        stacklevel = 1
+        frame = inspect.currentframe()
+        try:
+            while frame is not None and frame.f_globals.get("__name__") in (
+                __name__,
+                "aiohttp.web_app",
+                "aiohttp.web_routedef",
+            ):
+                stacklevel += 1
+                frame = frame.f_back
+        finally:
+            del frame
+        warnings.warn(
+            f"Duplicate resource for path {path!r}: a resource for this "
+            "path was already registered and the new one will not be "
+            "merged with it. Register routes for the same path "
+            "consecutively (with the same name) to merge them into a "
+            "single resource.",
+            UserWarning,
+            stacklevel=stacklevel,
+        )
 
     def add_route(
         self,
