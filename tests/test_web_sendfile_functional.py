@@ -2,10 +2,12 @@ import asyncio
 import bz2
 import contextlib
 import gzip
+import os
 import pathlib
 import socket
+import sys
 from collections.abc import AsyncIterator, Iterable
-from typing import Protocol
+from typing import Any, Protocol
 from unittest import mock
 
 import pytest
@@ -195,6 +197,58 @@ async def test_static_file_ok_string_path(
     aiohttp_client: AiohttpClient, app_with_static_route: web.Application
 ) -> None:
     client = await aiohttp_client(app_with_static_route)
+
+    resp = await client.get("/")
+    assert resp.status == 200
+    txt = await resp.text()
+    assert "file content" == txt.rstrip()
+    assert "application/octet-stream" == resp.headers["Content-Type"]
+    assert resp.headers.get("Content-Encoding") is None
+    resp.release()
+    await client.close()
+
+
+if sys.platform == "win32":
+    _PathBase = pathlib.WindowsPath
+else:
+    _PathBase = pathlib.PosixPath
+
+
+class _MappedPath(_PathBase):
+    """``pathlib.Path`` subclass mapping a virtual name onto a real file."""
+
+    # Instances produced by ``with_suffix()`` keep this placeholder. The
+    # pre-compressed lookup then treats them as missing, which is expected as
+    # no compressed variant exists for the virtual name.
+    _target: pathlib.Path = pathlib.Path()
+
+    def __new__(cls, virtual_name: str, target: pathlib.Path) -> "_MappedPath":
+        self = super().__new__(cls, virtual_name)
+        self._target = target
+        return self
+
+    def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
+        return self._target.stat(follow_symlinks=follow_symlinks)
+
+    def lstat(self) -> os.stat_result:
+        return self._target.lstat()
+
+    def open(self, *args: Any, **kwargs: Any) -> Any:
+        return self._target.open(*args, **kwargs)
+
+
+async def test_static_file_ok_path_subclass(
+    aiohttp_client: AiohttpClient, sender: _Sender
+) -> None:
+    """A ``pathlib.Path`` subclass must not be coerced to a base ``Path``."""
+    real_path = pathlib.Path(__file__).parent / "data.unknown_mime_type"
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return sender(_MappedPath("virtual-name", real_path))
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
 
     resp = await client.get("/")
     assert resp.status == 200
