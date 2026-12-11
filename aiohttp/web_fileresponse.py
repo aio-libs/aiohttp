@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import io
 import math
 import os
@@ -99,11 +100,38 @@ class FileResponse(StreamResponse):
     ) -> None:
         super().__init__(status=status, reason=reason, headers=headers)
 
+        # A Last-Modified header passed in ``headers`` counts as explicitly
+        # set, so prepare() must not overwrite it with the file mtime.
+        self._last_modified_set = hdrs.LAST_MODIFIED in self._headers
         self._path = pathlib.Path(path)
         self._chunk_size = chunk_size
         if text_charset == "":
             raise ValueError("text_charset must not be an empty string")
         self._text_charset = text_charset
+
+    @property
+    def last_modified(self) -> datetime.datetime | None:
+        return super().last_modified
+
+    @last_modified.setter
+    def last_modified(
+        self, value: int | float | datetime.datetime | str | None
+    ) -> None:
+        # Track explicit assignment (including None) so prepare() does not
+        # overwrite it with the file mtime.
+        StreamResponse.last_modified.fset(self, value)  # type: ignore[attr-defined]
+        self._last_modified_set = True
+
+    def _effective_last_modified(self, file_mtime: float) -> float | None:
+        """Return the Last-Modified timestamp to use for this response.
+
+        An explicitly set value (including ``None``, which removes the
+        header) wins over the file mtime; otherwise the mtime is used.
+        """
+        if not self._last_modified_set:
+            return file_mtime
+        last_modified = self.last_modified
+        return None if last_modified is None else last_modified.timestamp()
 
     def _seek_and_read(self, fobj: BinaryIO, offset: int, chunk_size: int) -> bytes:
         fobj.seek(offset)
@@ -168,12 +196,13 @@ class FileResponse(StreamResponse):
         )
 
     async def _not_modified(
-        self, request: "BaseRequest", etag_value: str, last_modified: float
+        self, request: "BaseRequest", etag_value: str, last_modified: float | None
     ) -> AbstractStreamWriter | None:
         self.set_status(HTTPNotModified.status_code)
         self._length_check = False
         self.etag = etag_value
-        self.last_modified = last_modified
+        if last_modified is not None:
+            self.last_modified = last_modified
         # Delete any Content-Length headers provided by user. HTTP 304
         # should always have empty response body
         return await super().prepare(request)
@@ -205,6 +234,7 @@ class FileResponse(StreamResponse):
             return _FileResponseResult.NOT_ACCEPTABLE, None, st, None
 
         etag_value = f"{st.st_mtime_ns:x}-{st.st_size:x}"
+        last_modified = self._effective_last_modified(st.st_mtime)
 
         # https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1-2
         if (ifmatch := request.if_match) is not None and not self._etag_match(
@@ -215,7 +245,8 @@ class FileResponse(StreamResponse):
         if (
             (unmodsince := request.if_unmodified_since) is not None
             and ifmatch is None
-            and st.st_mtime > unmodsince.timestamp()
+            and last_modified is not None
+            and last_modified > unmodsince.timestamp()
         ):
             return _FileResponseResult.PRE_CONDITION_FAILED, None, st, file_encoding
 
@@ -228,7 +259,8 @@ class FileResponse(StreamResponse):
         if (
             (modsince := request.if_modified_since) is not None
             and ifnonematch is None
-            and st.st_mtime <= modsince.timestamp()
+            and last_modified is not None
+            and last_modified <= modsince.timestamp()
         ):
             return _FileResponseResult.NOT_MODIFIED, None, st, file_encoding
 
@@ -310,7 +342,7 @@ class FileResponse(StreamResponse):
 
         if response_result is _FileResponseResult.NOT_MODIFIED:
             etag_value = f"{st.st_mtime_ns:x}-{st.st_size:x}"
-            last_modified = st.st_mtime
+            last_modified = self._effective_last_modified(st.st_mtime)
             return await self._not_modified(request, etag_value, last_modified)
 
         assert fobj is not None
@@ -350,7 +382,10 @@ class FileResponse(StreamResponse):
             # https://www.rfc-editor.org/info/rfc9110/#section-13.1.5-10.2
             # Last-Modified is emitted as math.ceil(mtime), so the strong
             # comparison is against that same rounded value.
-            range_applies = math.ceil(file_mtime) == if_range.timestamp()
+            effective = self._effective_last_modified(file_mtime)
+            range_applies = (
+                effective is not None and math.ceil(effective) == if_range.timestamp()
+            )
         else:
             # A malformed validator can't match the current representation,
             # so only an absent header lets the Range through.
@@ -445,7 +480,8 @@ class FileResponse(StreamResponse):
             self._compression = False
 
         self.etag = etag_value
-        self.last_modified = file_mtime
+        if not self._last_modified_set:
+            self.last_modified = file_mtime
         self.content_length = count
 
         self._headers[hdrs.ACCEPT_RANGES] = "bytes"
