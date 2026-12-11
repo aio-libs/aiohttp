@@ -917,7 +917,14 @@ class ClientSession:
 
                         if url.origin() != redirect_origin:
                             cookies = None
-                            headers.popall(hdrs.AUTHORIZATION, None)
+                            if headers.popall(hdrs.AUTHORIZATION, None) is not None:
+                                warnings.warn(
+                                    "Authorization header was removed from the "
+                                    "request because the redirect target has a "
+                                    "different origin",
+                                    RuntimeWarning,
+                                    stacklevel=2,
+                                )
                             headers.popall(hdrs.COOKIE, None)
                             headers.popall(hdrs.PROXY_AUTHORIZATION, None)
 
