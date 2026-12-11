@@ -656,7 +656,16 @@ async def test_file_response_last_modified_removed(
     )
     assert resp.status == 200
     assert "Last-Modified" not in resp.headers
+    etag = resp.headers["ETag"]
     assert await resp.read() == HELLO_AIOHTTP
+
+    # A 304 from a matching If-None-Match must not resurrect the
+    # removed Last-Modified header from the file mtime either.
+    resp = await client.get("/", headers={"If-None-Match": etag})
+    assert resp.status == 304
+    assert "Last-Modified" not in resp.headers
+    assert resp.headers["ETag"] == etag
+    await resp.read()
 
     # With no Last-Modified, If-Unmodified-Since cannot fail either:
     # the file mtime is newer than this date and would give 412.
