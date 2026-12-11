@@ -497,7 +497,9 @@ def test_no_warn_on_resource_after_prefixed_dynamic_resource(
         router.add_resource("/v1/{id}", name="versioned-copy")
 
 
-def test_warn_on_duplicate_of_custom_resource(router: web.UrlDispatcher) -> None:
+async def test_warn_on_duplicate_of_custom_resource(
+    router: web.UrlDispatcher,
+) -> None:
     class CustomResource(web.AbstractResource):
         def __init__(self, path: str, *, name: str | None = None) -> None:
             super().__init__(name=name)
@@ -530,7 +532,18 @@ def test_warn_on_duplicate_of_custom_resource(router: web.UrlDispatcher) -> None
         def __iter__(self) -> Iterator[web.AbstractRoute]:
             return iter(())
 
-    router.register_resource(CustomResource("/custom", name="custom"))
+    resource = CustomResource("/custom", name="custom")
+    assert resource.canonical == "/custom"
+    assert str(resource.url_for()) == "/custom"
+    assert resource.get_info() == {"path": "/custom"}
+    assert len(resource) == 0
+    assert list(resource) == []
+    assert await resource.resolve(None) == (None, set())  # type: ignore[arg-type]
+    prefixed = CustomResource("/custom")
+    prefixed.add_prefix("/v1")
+    assert prefixed.canonical == "/v1/custom"
+
+    router.register_resource(resource)
     router.add_resource("/other")
 
     with pytest.warns(UserWarning, match="Duplicate resource for path '/custom'"):
