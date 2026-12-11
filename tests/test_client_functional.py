@@ -14,6 +14,7 @@ import ssl
 import sys
 import tarfile
 import time
+import warnings
 import zipfile
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -3944,24 +3945,26 @@ async def test_drop_auth_on_redirect_to_other_host(
     connector = aiohttp.TCPConnector(resolver=FakeResolver())
 
     async with aiohttp.ClientSession(connector=connector, ssl=False) as client:
-        async with client.get(
-            url_from,
-            headers={
-                "Authorization": "Basic dXNlcjpwYXNz",
-                "Proxy-Authorization": "Basic dXNlcjpwYXNz",
-                "Cookie": "a=b",
-            },
-        ) as resp:
-            assert resp.status == 200
-        async with client.get(
-            url_from,
-            headers={
-                "Authorization": "Basic dXNlcjpwYXNz",
-                "Proxy-Authorization": "Basic dXNlcjpwYXNz",
-            },
-            cookies={"a": "b"},
-        ) as resp:
-            assert resp.status == 200
+        with pytest.warns(RuntimeWarning, match="Authorization header was removed"):
+            async with client.get(
+                url_from,
+                headers={
+                    "Authorization": "Basic dXNlcjpwYXNz",
+                    "Proxy-Authorization": "Basic dXNlcjpwYXNz",
+                    "Cookie": "a=b",
+                },
+            ) as resp:
+                assert resp.status == 200
+        with pytest.warns(RuntimeWarning, match="Authorization header was removed"):
+            async with client.get(
+                url_from,
+                headers={
+                    "Authorization": "Basic dXNlcjpwYXNz",
+                    "Proxy-Authorization": "Basic dXNlcjpwYXNz",
+                },
+                cookies={"a": "b"},
+            ) as resp:
+                assert resp.status == 200
 
 
 async def test_drop_duplicate_auth_headers_on_redirect_to_other_host(
@@ -4005,8 +4008,9 @@ async def test_drop_duplicate_auth_headers_on_redirect_to_other_host(
 
     url = server_from.make_url("/path1")
     async with aiohttp.ClientSession() as client:
-        async with client.get(url, headers=headers) as resp:
-            assert resp.status == 200
+        with pytest.warns(RuntimeWarning, match="Authorization header was removed"):
+            async with client.get(url, headers=headers) as resp:
+                assert resp.status == 200
 
 
 async def test_drop_session_authorization_header_on_redirect_to_other_host(
@@ -4073,8 +4077,36 @@ async def test_drop_session_authorization_header_on_redirect_to_other_host(
         ssl=False,
         headers={"Authorization": "Basic dXNlcjpwYXNz"},
     ) as client:
-        async with client.get(url_from) as resp:
-            assert resp.status == 200
+        with pytest.warns(RuntimeWarning, match="Authorization header was removed"):
+            async with client.get(url_from) as resp:
+                assert resp.status == 200
+
+
+async def test_no_warning_when_redirect_keeps_authorization(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Same-origin redirects keep Authorization and must not warn."""
+
+    async def srv_from(request: web.Request) -> NoReturn:
+        raise web.HTTPFound("/path2")
+
+    async def srv_to(request: web.Request) -> web.Response:
+        assert request.headers["Authorization"] == "Basic dXNlcjpwYXNz"
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/path1", srv_from)
+    app.router.add_get("/path2", srv_to)
+    server = await aiohttp_server(app)
+
+    async with aiohttp.ClientSession() as client:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            async with client.get(
+                server.make_url("/path1"),
+                headers={"Authorization": "Basic dXNlcjpwYXNz"},
+            ) as resp:
+                assert resp.status == 200
 
 
 async def test_async_with_session() -> None:
