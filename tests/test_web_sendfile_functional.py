@@ -581,17 +581,33 @@ async def test_static_file_if_modified_since_future_date(
     await client.close()
 
 
+def _file_response_with_explicit_last_modified(
+    path: pathlib.Path, mode: str
+) -> web.FileResponse:
+    # The explicit value (2009) is newer than the file mtime used in
+    # these tests (2001), so the two give different answers.
+    explicit = "Fri, 13 Feb 2009 23:31:30 GMT"
+    if mode == "constructor":
+        return web.FileResponse(path, headers={"Last-Modified": explicit})
+    response = web.FileResponse(path)
+    if mode == "property":
+        response.last_modified = 1234567890
+    else:
+        assert mode == "direct"
+        response.headers["Last-Modified"] = explicit
+    return response
+
+
+@pytest.mark.parametrize("mode", ("property", "constructor", "direct"))
 async def test_file_response_explicit_last_modified(
-    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path, mode: str
 ) -> None:
     path = tmp_path / "hello.txt"
     path.write_bytes(HELLO_AIOHTTP)
     os.utime(path, (1000000000, 1000000000))
 
     async def handler(request: web.Request) -> web.FileResponse:
-        response = web.FileResponse(path)
-        response.last_modified = 1234567890
-        return response
+        return _file_response_with_explicit_last_modified(path, mode)
 
     app = web.Application()
     app.router.add_get("/", handler)
@@ -663,59 +679,6 @@ async def test_file_response_last_modified_removed(
     assert resp.status == 200
     assert "Last-Modified" not in resp.headers
     assert await resp.read() == HELLO_AIOHTTP
-    await client.close()
-
-
-def _file_response_with_explicit_last_modified(
-    path: pathlib.Path, mode: str
-) -> web.FileResponse:
-    # The explicit value (2009) is newer than the file mtime used in
-    # these tests (2001), so the two give different answers.
-    explicit = "Fri, 13 Feb 2009 23:31:30 GMT"
-    if mode == "constructor":
-        return web.FileResponse(path, headers={"Last-Modified": explicit})
-    response = web.FileResponse(path)
-    if mode == "property":
-        response.last_modified = 1234567890
-    else:
-        assert mode == "direct"
-        response.headers["Last-Modified"] = explicit
-    return response
-
-
-@pytest.mark.parametrize("mode", ("constructor", "direct"))
-async def test_file_response_last_modified_set_via_headers(
-    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path, mode: str
-) -> None:
-    path = tmp_path / "hello.txt"
-    path.write_bytes(HELLO_AIOHTTP)
-    os.utime(path, (1000000000, 1000000000))
-
-    async def handler(request: web.Request) -> web.FileResponse:
-        return _file_response_with_explicit_last_modified(path, mode)
-
-    app = web.Application()
-    app.router.add_get("/", handler)
-    client = await aiohttp_client(app)
-
-    resp = await client.get("/")
-    assert resp.status == 200
-    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
-    assert await resp.read() == HELLO_AIOHTTP
-
-    # The file is older than this date, the explicit value is newer.
-    resp = await client.get(
-        "/", headers={"If-Modified-Since": "Sat, 01 Jan 2005 00:00:00 GMT"}
-    )
-    assert resp.status == 200
-    await resp.read()
-
-    resp = await client.get(
-        "/", headers={"If-Modified-Since": "Fri, 13 Feb 2009 23:31:30 GMT"}
-    )
-    assert resp.status == 304
-    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
-    await resp.read()
     await client.close()
 
 
