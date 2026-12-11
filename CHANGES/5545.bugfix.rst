@@ -1,1 +1,1 @@
-Fixed FileResponse overwriting an explicitly set Last-Modified header with the file modification time. An explicitly removed header now stays removed, and conditional requests use the explicit value.
+Fixed FileResponse overwriting an explicitly set Last-Modified header with the file modification time. An explicitly removed header now stays removed, and conditional requests use the explicit value -- by :user:`vinod-codes`.
