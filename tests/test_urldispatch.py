@@ -1,6 +1,7 @@
 import pathlib
 import platform
 import re
+import warnings
 from collections.abc import (
     Awaitable,
     Callable,
@@ -352,6 +353,38 @@ def test_double_add_url_with_the_same_name(router: web.UrlDispatcher) -> None:
     with pytest.raises(ValueError) as ctx:
         router.add_route("GET", "/get_other", handler2, name="name")
     assert str(ctx.value).startswith("Duplicate 'name', already handled by")
+
+
+def test_warn_on_non_consecutive_duplicate_resource(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler)
+    router.add_route("GET", "/other", handler)
+
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/path'"):
+        router.add_route("POST", "/path", handler)
+
+
+def test_warn_on_duplicate_resource_with_different_name(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler, name="first")
+
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/path'"):
+        router.add_route("POST", "/path", handler, name="second")
+
+
+def test_no_warn_on_consecutive_duplicate_resource(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        router.add_route("GET", "/path", handler)
+        router.add_route("POST", "/path", handler)
+    assert len(list(router.resources())) == 1
 
 
 def test_route_plain(router: web.UrlDispatcher) -> None:
