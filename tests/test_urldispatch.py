@@ -1,3 +1,4 @@
+import inspect
 import pathlib
 import platform
 import re
@@ -385,6 +386,69 @@ def test_no_warn_on_consecutive_duplicate_resource(
         router.add_route("GET", "/path", handler)
         router.add_route("POST", "/path", handler)
     assert len(list(router.resources())) == 1
+
+
+def test_no_warn_on_distinct_dynamic_resources_with_same_prefix(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        router.add_route("GET", "/api/{customer}/show_1", handler)
+        router.add_route("GET", "/api/{customer}/show_2", handler)
+    with pytest.warns(
+        UserWarning, match="Duplicate resource for path '/api/{customer}/show_1'"
+    ):
+        router.add_route("POST", "/api/{customer}/show_1", handler)
+
+
+def test_duplicate_name_error_not_masked_by_duplicate_resource_warning(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler, name="name")
+    router.add_route("GET", "/other", handler)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="Duplicate 'name'"):
+            router.add_route("POST", "/path", handler, name="name")
+
+
+def test_duplicate_resource_warning_points_at_shortcut_caller(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler)
+    router.add_route("GET", "/other", handler)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        expected_lineno = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
+        router.add_post("/path", handler)
+
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+    assert caught[0].lineno == expected_lineno
+
+
+def test_duplicate_resource_warning_points_at_route_table_caller(
+    app: web.Application,
+) -> None:
+    handler = make_handler()
+    app.router.add_route("GET", "/path", handler)
+    app.router.add_route("GET", "/other", handler)
+    routes = web.RouteTableDef()
+    routes.post("/path")(handler)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        expected_lineno = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
+        app.add_routes(routes)
+
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+    assert caught[0].lineno == expected_lineno
 
 
 def test_route_plain(router: web.UrlDispatcher) -> None:
