@@ -2,6 +2,7 @@ import asyncio
 import bz2
 import contextlib
 import gzip
+import os
 import pathlib
 import socket
 from collections.abc import AsyncIterator, Iterable
@@ -577,6 +578,69 @@ async def test_static_file_if_modified_since_future_date(
     resp.close()
 
     resp.release()
+    await client.close()
+
+
+async def test_file_response_explicit_last_modified(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+) -> None:
+    path = tmp_path / "hello.txt"
+    path.write_bytes(HELLO_AIOHTTP)
+    os.utime(path, (1000000000, 1000000000))
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        response = web.FileResponse(path)
+        response.last_modified = 1234567890
+        return response
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    resp = await client.get("/")
+    assert resp.status == 200
+    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
+    assert await resp.read() == HELLO_AIOHTTP
+
+    # The explicit value, not the file mtime, drives If-Modified-Since:
+    # the file is older than this date, the explicit value is newer.
+    resp = await client.get(
+        "/", headers={"If-Modified-Since": "Sat, 01 Jan 2005 00:00:00 GMT"}
+    )
+    assert resp.status == 200
+    await resp.read()
+
+    resp = await client.get(
+        "/", headers={"If-Modified-Since": "Fri, 13 Feb 2009 23:31:30 GMT"}
+    )
+    assert resp.status == 304
+    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
+    await resp.read()
+    await client.close()
+
+
+async def test_file_response_last_modified_removed(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+) -> None:
+    path = tmp_path / "hello.txt"
+    path.write_bytes(HELLO_AIOHTTP)
+    os.utime(path, (1000000000, 1000000000))
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        response = web.FileResponse(path)
+        response.last_modified = None
+        return response
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    resp = await client.get(
+        "/", headers={"If-Modified-Since": "Fri, 31 Dec 9999 23:59:59 GMT"}
+    )
+    assert resp.status == 200
+    assert "Last-Modified" not in resp.headers
+    assert await resp.read() == HELLO_AIOHTTP
     await client.close()
 
 
