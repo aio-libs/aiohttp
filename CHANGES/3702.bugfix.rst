@@ -1,0 +1,3 @@
+Fixed ``client_max_size`` not being enforced when a request body is processed with
+:meth:`Request.multipart() <aiohttp.web.Request.multipart>`, so a multipart body made of
+many small parts was accepted no matter its total size -- by :user:`iruzen-dono`.
