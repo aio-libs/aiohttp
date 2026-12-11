@@ -734,8 +734,6 @@ cdef class HttpParser:
                 payload = self._payload
                 self._payload = None
                 if payload is not None:
-                    # A reader may already be waiting on this body: hand it the
-                    # error before dropping the reference, or it waits forever.
                     reraised_exc = ex
                     if self._payload_exception is not None:
                         reraised_exc = self._payload_exception(str(ex))
