@@ -8,6 +8,7 @@ from collections.abc import (
     Callable,
     Container,
     Iterable,
+    Iterator,
     Mapping,
     MutableMapping,
     Sized,
@@ -25,6 +26,7 @@ from aiohttp.test_utils import make_mocked_request
 from aiohttp.web_urldispatcher import (
     PATH_SEP,
     Domain,
+    DynamicResource,
     MaskDomain,
     SystemRoute,
     _default_expect_handler,
@@ -449,6 +451,90 @@ def test_duplicate_resource_warning_points_at_route_table_caller(
     assert len(caught) == 1
     assert caught[0].filename == __file__
     assert caught[0].lineno == expected_lineno
+
+
+def test_add_subapp_after_pre_freeze_with_empty_path(app: web.Application) -> None:
+    handler = make_handler()
+    subapp = web.Application()
+    subapp.router.add_get("", handler)
+    # Freezing rewrites the empty path to "/", which must not break
+    # mounting the (not yet frozen) subapp afterwards.
+    subapp.pre_freeze()
+
+    app.add_subapp("/sub", subapp)
+
+    assert [resource.canonical for resource in subapp.router.resources()] == ["/sub/"]
+
+
+def test_add_subapp_with_duplicate_resources(app: web.Application) -> None:
+    handler = make_handler()
+    subapp = web.Application()
+    subapp.router.add_get("/path", handler, name="first")
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/path'"):
+        subapp.router.add_post("/path", handler, name="second")
+
+    app.add_subapp("/sub", subapp)
+
+    assert [resource.canonical for resource in subapp.router.resources()] == [
+        "/sub/path",
+        "/sub/path",
+    ]
+
+
+def test_no_warn_on_resource_after_prefixed_dynamic_resource(
+    router: web.UrlDispatcher,
+) -> None:
+    resource = DynamicResource("/{id}", name="versioned")
+    resource.add_prefix("/v1")
+    router.register_resource(resource)
+    assert resource.raw_match("/v1/{id}")
+    assert not resource.raw_match("/{id}")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        router.add_resource("/{id}", name="plain")
+    with pytest.warns(UserWarning, match=r"Duplicate resource for path '/v1/\{id\}'"):
+        router.add_resource("/v1/{id}", name="versioned-copy")
+
+
+def test_warn_on_duplicate_of_custom_resource(router: web.UrlDispatcher) -> None:
+    class CustomResource(web.AbstractResource):
+        def __init__(self, path: str, *, name: str | None = None) -> None:
+            super().__init__(name=name)
+            self._path = path
+
+        @property
+        def canonical(self) -> str:
+            return self._path
+
+        def url_for(self, **kwargs: str) -> URL:
+            return URL.build(path=self._path)
+
+        async def resolve(
+            self, request: web.Request
+        ) -> tuple[web.UrlMappingMatchInfo | None, set[str]]:
+            return None, set()
+
+        def add_prefix(self, prefix: str) -> None:
+            self._path = prefix + self._path
+
+        def get_info(self) -> dict[str, str]:  # type: ignore[override]
+            return {"path": self._path}
+
+        def raw_match(self, path: str) -> bool:
+            return path == self._path
+
+        def __len__(self) -> int:
+            return 0
+
+        def __iter__(self) -> Iterator[web.AbstractRoute]:
+            return iter(())
+
+    router.register_resource(CustomResource("/custom", name="custom"))
+    router.add_resource("/other")
+
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/custom'"):
+        router.add_resource("/custom", name="custom-copy")
 
 
 def test_route_plain(router: web.UrlDispatcher) -> None:
