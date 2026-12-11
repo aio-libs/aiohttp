@@ -1565,10 +1565,9 @@ async def test_HTTP_302_REDIRECT_HEAD(aiohttp_client: AiohttpClient) -> None:
         raise web.HTTPFound(location="/")
 
     app = web.Application()
+    # add_get() also registers HEAD, so no explicit add_head() is needed.
     app.router.add_get("/", handler)
     app.router.add_get("/redirect", redirect)
-    app.router.add_head("/", handler)
-    app.router.add_head("/redirect", redirect)
     client = await aiohttp_client(app)
 
     async with client.request("head", "/redirect") as resp:
