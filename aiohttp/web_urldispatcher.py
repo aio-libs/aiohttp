@@ -450,6 +450,7 @@ class DynamicResource(Resource):
         assert len(prefix) > 1
         self._pattern = re.compile(re.escape(prefix) + self._pattern.pattern)
         self._formatter = prefix + self._formatter
+        self._orig_path = prefix + self._orig_path
 
     def _match(self, path: str) -> dict[str, str] | None:
         match = self._pattern.fullmatch(path)
@@ -995,6 +996,17 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         # duplicate registration can be detected with a single lookup
         # instead of scanning every resource sharing a path prefix.
         self._resource_paths: dict[str, int] = {}
+        # The path each resource was counted under when it was indexed,
+        # keyed by id(resource). A resource's path can change after
+        # indexing (freezing turns "" into "/", prefixing a subapp
+        # rewrites paths), so unindexing must decrement the count for
+        # the remembered path rather than the current one.
+        self._counted_resource_paths: dict[int, str] = {}
+        # Indexed resources with a custom raw_match() implementation.
+        # The paths they match cannot be enumerated for the counted
+        # lookup above, so they are checked directly when a new
+        # resource is registered.
+        self._custom_resources: dict[int, AbstractResource] = {}
         self._matched_sub_app_resources: list[MatchedSubAppResource] = []
 
     async def resolve(self, request: Request) -> UrlMappingMatchInfo:
@@ -1134,17 +1146,28 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         # order is respected.
         self._resource_index.setdefault(resource_key, []).append(resource)
         if (path := self._get_resource_path(resource)) is not None:
+            self._counted_resource_paths[id(resource)] = path
             self._resource_paths[path] = self._resource_paths.get(path, 0) + 1
+        if type(resource).raw_match not in (
+            PlainResource.raw_match,
+            DynamicResource.raw_match,
+            PrefixResource.raw_match,
+        ):
+            # Plain/dynamic resources are covered by the counted paths
+            # and PrefixResource.raw_match() never matches, so only
+            # custom implementations need the direct check.
+            self._custom_resources[id(resource)] = resource
 
     def unindex_resource(self, resource: AbstractResource) -> None:
         """Remove a resource from the resource index."""
         resource_key = self._get_resource_index_key(resource)
         self._resource_index[resource_key].remove(resource)
-        if (path := self._get_resource_path(resource)) is not None:
+        if (path := self._counted_resource_paths.pop(id(resource), None)) is not None:
             if self._resource_paths[path] > 1:
                 self._resource_paths[path] -= 1
             else:
                 del self._resource_paths[path]
+        self._custom_resources.pop(id(resource), None)
 
     def add_resource(self, path: str, *, name: str | None = None) -> Resource:
         if path and not path.startswith("/"):
@@ -1168,7 +1191,9 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         # Consecutive registrations for the same path and name are merged
         # above; a duplicate that reaches here was separated by another
         # resource or uses a different name, which is usually a mistake.
-        if path in self._resource_paths:
+        if path in self._resource_paths or any(
+            custom.raw_match(path) for custom in self._custom_resources.values()
+        ):
             self._warn_duplicate_resource(path)
         self.register_resource(resource)
         return resource
