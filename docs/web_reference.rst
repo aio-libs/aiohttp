@@ -987,7 +987,7 @@ and :ref:`aiohttp-web-signals` handlers::
    Supports the ``Content-Range`` and ``If-Range`` HTTP Headers in requests.
 
    The *Last-Modified* header defaults to the file modification time.
-   Setting it explicitly -- via *headers*, :attr:`headers`, or
+   Setting it explicitly -- via *headers*, :attr:`~StreamResponse.headers`, or
    :attr:`~StreamResponse.last_modified` (including to ``None`` to remove
    the header) -- overrides that default, and the explicit value is used
    for conditional requests.
