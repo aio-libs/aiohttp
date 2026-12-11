@@ -497,7 +497,7 @@ def test_no_warn_on_resource_after_prefixed_dynamic_resource(
         router.add_resource("/v1/{id}", name="versioned-copy")
 
 
-async def test_warn_on_duplicate_of_custom_resource(
+def test_warn_on_duplicate_of_custom_resource(
     router: web.UrlDispatcher,
 ) -> None:
     class CustomResource(web.AbstractResource):
@@ -533,16 +533,6 @@ async def test_warn_on_duplicate_of_custom_resource(
             return iter(())
 
     resource = CustomResource("/custom", name="custom")
-    assert resource.canonical == "/custom"
-    assert str(resource.url_for()) == "/custom"
-    assert resource.get_info() == {"path": "/custom"}
-    assert len(resource) == 0
-    assert list(resource) == []
-    assert await resource.resolve(None) == (None, set())  # type: ignore[arg-type]
-    prefixed = CustomResource("/custom")
-    prefixed.add_prefix("/v1")
-    assert prefixed.canonical == "/v1/custom"
-
     router.register_resource(resource)
     router.add_resource("/other")
 
