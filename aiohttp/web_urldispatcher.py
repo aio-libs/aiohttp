@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import sys
+import warnings
 from collections.abc import (
     Awaitable,
     Callable,
@@ -1127,9 +1128,25 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
                 return cast(Resource, resource)
         if not ("{" in path or "}" in path or ROUTE_RE.search(path)):
             resource = PlainResource(path, name=name)
-            self.register_resource(resource)
-            return resource
-        resource = DynamicResource(path, name=name)
+        else:
+            resource = DynamicResource(path, name=name)
+        # Consecutive registrations for the same path and name are merged
+        # above; a duplicate that reaches here was separated by another
+        # resource or uses a different name, which is usually a mistake.
+        index_key = self._get_resource_index_key(resource)
+        if any(
+            existing.raw_match(path)
+            for existing in self._resource_index.get(index_key, ())
+        ):
+            warnings.warn(
+                f"Duplicate resource for path {path!r}: a resource for this "
+                "path was already registered and the new one will not be "
+                "merged with it. Register routes for the same path "
+                "consecutively (with the same name) to merge them into a "
+                "single resource.",
+                UserWarning,
+                stacklevel=3,
+            )
         self.register_resource(resource)
         return resource
 
