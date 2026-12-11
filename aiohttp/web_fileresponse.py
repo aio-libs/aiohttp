@@ -125,13 +125,18 @@ class FileResponse(StreamResponse):
     def _effective_last_modified(self, file_mtime: float) -> float | None:
         """Return the Last-Modified timestamp to use for this response.
 
-        An explicitly set value (including ``None``, which removes the
-        header) wins over the file mtime; otherwise the mtime is used.
+        A Last-Modified header currently present wins over the file mtime,
+        however it was set -- via the constructor, the ``last_modified``
+        property, or a direct write to ``headers``. An explicitly removed
+        header (``last_modified`` set to ``None``) stays removed; otherwise
+        the mtime is used.
         """
-        if not self._last_modified_set:
-            return file_mtime
-        last_modified = self.last_modified
-        return None if last_modified is None else last_modified.timestamp()
+        if hdrs.LAST_MODIFIED in self._headers:
+            last_modified = self.last_modified
+            return None if last_modified is None else last_modified.timestamp()
+        if self._last_modified_set:
+            return None
+        return file_mtime
 
     def _seek_and_read(self, fobj: BinaryIO, offset: int, chunk_size: int) -> bytes:
         fobj.seek(offset)
@@ -480,7 +485,7 @@ class FileResponse(StreamResponse):
             self._compression = False
 
         self.etag = etag_value
-        if not self._last_modified_set:
+        if not self._last_modified_set and hdrs.LAST_MODIFIED not in self._headers:
             self.last_modified = file_mtime
         self.content_length = count
 
