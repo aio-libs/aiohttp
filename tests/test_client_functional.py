@@ -4008,9 +4008,13 @@ async def test_drop_duplicate_auth_headers_on_redirect_to_other_host(
 
     url = server_from.make_url("/path1")
     async with aiohttp.ClientSession() as client:
-        with pytest.warns(RuntimeWarning, match="Authorization header was removed"):
+        with pytest.warns(
+            RuntimeWarning, match="Authorization header was removed"
+        ) as caught:
             async with client.get(url, headers=headers) as resp:
                 assert resp.status == 200
+        # The warning must point at the caller, not inside aiohttp.
+        assert caught[0].filename == __file__
 
 
 async def test_drop_session_authorization_header_on_redirect_to_other_host(
