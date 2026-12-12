@@ -189,12 +189,26 @@ async def test_raw_server_does_not_swallow_base_exceptions(
         await cli.get("/path/to", timeout=client.ClientTimeout(10))
 
 
-async def test_raw_server_cancelled_in_write_eof(
-    aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
+@pytest.mark.parametrize(
+    ("exc_type", "logged"),
+    (
+        (
+            asyncio.CancelledError,
+            mock.call.debug("Ignored premature client disconnection"),
+        ),
+        (RuntimeError, mock.call.exception("Unhandled exception", exc_info=mock.ANY)),
+    ),
+    ids=("cancelled", "unhandled"),
+)
+async def test_raw_server_exception_in_write_eof(
+    exc_type: type[BaseException],
+    logged: mock._Call,
+    aiohttp_raw_server: AiohttpRawServer,
+    aiohttp_client: AiohttpClient,
 ) -> None:
     class MyResponse(web.Response):
         async def write_eof(self, data: bytes = b"") -> NoReturn:
-            raise asyncio.CancelledError("error")
+            raise exc_type("error")
 
     async def handler(request: web.BaseRequest) -> MyResponse:
         resp = MyResponse(text=str(request.rel_url))
@@ -202,14 +216,14 @@ async def test_raw_server_cancelled_in_write_eof(
 
     loop = asyncio.get_running_loop()
     loop.set_debug(True)
-    logger = mock.Mock()
+    logger = mock.create_autospec(logging.Logger, spec_set=True, instance=True)
     server = await aiohttp_raw_server(handler, logger=logger)
     cli = await aiohttp_client(server)  # type: ignore[var-annotated]
 
     with pytest.raises(client.ServerDisconnectedError):
         await cli.get("/path/to")
 
-    logger.debug.assert_called_with("Ignored premature client disconnection")
+    assert logged in logger.mock_calls
 
 
 @pytest.mark.parametrize(
