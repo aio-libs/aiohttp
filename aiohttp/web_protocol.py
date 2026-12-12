@@ -102,8 +102,12 @@ ERROR = RawRequestMessage(
 )
 
 
-class RequestPayloadError(Exception):
+class RequestPayloadError(HTTPBadRequest):
     """Payload parsing error."""
+
+    def __init__(self, *args: object) -> None:
+        # Error message is discarded for server.
+        super().__init__()
 
 
 class PayloadAccessError(Exception):

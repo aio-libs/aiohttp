@@ -1,0 +1,4 @@
+Changed reading a malformed request body (e.g. with ``request.post()``) to raise
+``HTTPBadRequest``, so that it is answered with 400 rather than 500 and can be
+handled by middlewares; ``RequestPayloadError`` is now a subclass of it
+-- by :user:`Dreamsorcerer`.
