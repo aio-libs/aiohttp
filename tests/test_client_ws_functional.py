@@ -2036,7 +2036,9 @@ async def test_wss_close_aborts_when_peer_skips_tls_shutdown(
             writer.write(b"\x88\x02" + WSCloseCode.OK.to_bytes(2, "big"))
             await writer.drain()
             # Stop reading so the client's TLS close_notify is never answered.
-            writer.transport.pause_reading()
+            transport = writer.transport
+            assert isinstance(transport, asyncio.ReadTransport)
+            transport.pause_reading()
             parked.set()
             await shutdown.wait()
         except (ConnectionError, OSError, asyncio.IncompleteReadError):
@@ -2046,20 +2048,20 @@ async def test_wss_close_aborts_when_peer_skips_tls_shutdown(
         raw_server, unused_port_socket, ssl_context=ssl_ctx
     ) as port:
         try:
-            session = aiohttp.ClientSession()
-            ws = await session.ws_connect(
-                f"wss://127.0.0.1:{port}/", ssl=client_ssl_ctx
-            )
-            await ws.send_str("hello")
-            assert await ws.receive_str() == "hello"
-            sock = ws.get_extra_info("socket")
-            assert sock is not None
-            await ws.close()
-            await session.close()
-            # abort()/connection_lost is scheduled with call_soon.
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-            assert parked.is_set()
-            assert sock.fileno() == -1
+            async with aiohttp.ClientSession() as session:
+                ws = await session.ws_connect(
+                    f"wss://127.0.0.1:{port}/", ssl=client_ssl_ctx
+                )
+                await ws.send_str("hello")
+                assert await ws.receive_str() == "hello"
+                sock = ws.get_extra_info("socket")
+                assert sock is not None
+                await ws.close()
+                await session.close()
+                # abort()/connection_lost is scheduled with call_soon.
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                assert parked.is_set()
+                assert sock.fileno() == -1
         finally:
             shutdown.set()

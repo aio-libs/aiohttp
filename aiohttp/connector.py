@@ -1103,10 +1103,10 @@ class TCPConnector(BaseConnector):
         if self._ssl_shutdown_timeout != 0:
             return False
         transport = protocol.transport
-        return (
-            key.is_ssl
-            and transport is not None
-            and transport.get_extra_info("sslcontext") is not None
+        # key.is_ssl is the target URL scheme, not the transport: a ws://
+        # request through an https:// proxy is TLS with key.is_ssl False.
+        return transport is not None and isinstance(
+            transport.get_extra_info("sslcontext"), ssl.SSLContext
         )
 
     def _close_immediately(self, *, abort_ssl: bool = False) -> list[Awaitable[object]]:
