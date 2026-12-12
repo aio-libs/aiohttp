@@ -19,7 +19,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import suppress
-from types import TracebackType
+from types import FrameType, TracebackType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -173,6 +173,28 @@ else:
 # drop tabs and newlines before splitting a URL.
 _C0_CONTROL_OR_SPACE = "".join(map(chr, range(0x21)))
 _REMOVE_TAB_OR_NEWLINE = str.maketrans("", "", "\t\n\r")
+
+
+def _caller_stacklevel() -> int:
+    """Return the ``stacklevel`` pointing at the first caller outside aiohttp.
+
+    The level is relative to the caller of this function, so it can be
+    passed straight to ``warnings.warn`` there. Internal frames such as
+    ``_BaseRequestContextManager.__aenter__`` are skipped, so a warning
+    raised deep inside a request is attributed to the user's code.
+    """
+    frame: FrameType | None = sys._getframe(1)
+    stacklevel = 1
+    try:
+        while frame is not None:
+            module = frame.f_globals.get("__name__", "")
+            if module != "aiohttp" and not module.startswith("aiohttp."):
+                break
+            frame = frame.f_back
+            stacklevel += 1
+    finally:
+        del frame
+    return stacklevel
 
 
 def _has_no_authority(location: str, scheme: str) -> bool:
@@ -917,7 +939,14 @@ class ClientSession:
 
                         if url.origin() != redirect_origin:
                             cookies = None
-                            headers.popall(hdrs.AUTHORIZATION, None)
+                            if headers.popall(hdrs.AUTHORIZATION, None) is not None:
+                                warnings.warn(
+                                    "Authorization header was removed from the "
+                                    "request because the redirect target has a "
+                                    "different origin",
+                                    RuntimeWarning,
+                                    stacklevel=_caller_stacklevel(),
+                                )
                             headers.popall(hdrs.COOKIE, None)
                             headers.popall(hdrs.PROXY_AUTHORIZATION, None)
 

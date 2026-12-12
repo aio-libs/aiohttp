@@ -1,0 +1,1 @@
+Added a RuntimeWarning when the Authorization header is removed from a request because a redirect target has a different origin, instead of dropping it silently -- by :user:`vinod-codes`.
