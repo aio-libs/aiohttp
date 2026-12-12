@@ -28,6 +28,17 @@ def test_access_logger_format() -> None:
     assert expected == access_logger._log_format
 
 
+@pytest.mark.parametrize(
+    ("log_format", "expected"),
+    (("%{FOO}e %s", "%{FOO}e 200"), ("%O %s", "%O 200")),
+)
+def test_access_logger_unsupported_atoms(log_format: str, expected: str) -> None:
+    mock_logger = mock.Mock()
+    access_logger = AccessLogger(mock_logger, log_format)
+    access_logger.log(mock.Mock(), mock.Mock(status=200), 0.0)
+    mock_logger.info.assert_called_with(expected, extra={"response_status": 200})
+
+
 @pytest.mark.skipif(
     IS_PYPY,
     reason="""
