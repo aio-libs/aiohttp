@@ -590,12 +590,17 @@ jobs:
         submodules: true
     - name: Setup Python
       id: python-install
-      uses: actions/setup-python@v7.1.0
+      # important: do not use system python
+      env:
+        UV_PYTHON_PREFERENCE: only-managed
+      uses: astral-sh/setup-uv@v10.4.2
       with:
         python-version: '3.12'
+        activate-environment: true
+        enable-cache: true
     - name: Install dependencies
       run: |
-        python -Im pip install -U pip wheel setuptools build twine -r requirements/test.in -c requirements/test.txt
+        uv pip install -U pip wheel setuptools build twine -r requirements/test.in -c requirements/test.txt
     - name: Uninstall blocbuster
       run: python -m pip uninstall blockbuster -y
     - name: Restore llhttp generated files
@@ -609,7 +614,7 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_CYTHON_TRACE: 1
-      run: python -m pip install -e .
+      run: uv pip install -e .
     - name: Run tests with Cython tracing
       env:
         COLOR: yes
