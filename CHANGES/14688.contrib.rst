@@ -1,0 +1,2 @@
+Fixed flaky coverage of the client tests for a timeout while reading headers
+by connecting before the timeout starts -- by :user:`Dreamsorcerer`.
