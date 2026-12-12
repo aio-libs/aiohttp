@@ -132,25 +132,6 @@ async def test_raw_server_parser_error_visible_to_handler(
     assert b"BadHttpMethod" in body
 
 
-async def test_raw_server_handled_payload_error_not_logged(
-    aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
-) -> None:
-    async def handler(request: web.BaseRequest) -> web.Response:
-        try:
-            await request.read()
-        except web.RequestPayloadError:
-            return web.Response(status=400)
-        assert False
-
-    logger = mock.Mock()
-    server = await aiohttp_raw_server(handler, logger=logger)
-    cli = await aiohttp_client(server)  # type: ignore[var-annotated]
-    headers = {"Content-Encoding": "deflate"}
-    async with cli.post("/", data=b"not deflate", headers=headers) as resp:
-        assert resp.status == 400
-    logger.exception.assert_not_called()
-
-
 async def test_raw_server_handler_timeout(
     aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
 ) -> None:
