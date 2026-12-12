@@ -2851,6 +2851,8 @@ async def test_request_clone(aiohttp_client: AiohttpClient) -> None:
 
 
 async def test_await(aiohttp_server: AiohttpServer) -> None:
+    handler_finished = asyncio.Event()
+
     async def handler(request: web.Request) -> web.StreamResponse:
         resp = web.StreamResponse(headers={"content-length": str(4)})
         await resp.prepare(request)
@@ -2862,6 +2864,7 @@ async def test_await(aiohttp_server: AiohttpServer) -> None:
         await resp.write(b"test")
         await asyncio.sleep(0.01)
         await resp.write_eof()
+        handler_finished.set()
         return resp
 
     app = web.Application()
@@ -2873,6 +2876,8 @@ async def test_await(aiohttp_server: AiohttpServer) -> None:
         assert resp.status == 200
         assert resp.connection is not None
         await resp.read()
+        # The body is complete before the handler is, so let it finish too.
+        await handler_finished.wait()
         resp.release()
         assert resp.connection is None
 
