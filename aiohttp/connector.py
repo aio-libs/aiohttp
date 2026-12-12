@@ -328,9 +328,10 @@ class H2Connection(Connection):
     async def send_request(self, req: "ClientRequest") -> "ClientResponse":
         if req._continue is not None:
             raise NotImplementedError("expect100 is not supported over HTTP/2")
+        # h2 doesn't call `set_response_params` here because
+        # these would be overwritten by every request
         protocol = self._protocol
         assert protocol is not None
-        protocol.set_response_params(**req._response_params)
         return await req._send(self)
 
     async def read_response(self) -> tuple["RawResponseMessage", "StreamReader"]:
@@ -810,7 +811,7 @@ class BaseConnector:
                     for trace in traces:
                         await trace.send_connection_create_end()
                 conn = await self._connection_factory(
-                    self, key, proto, self._loop, req=req
+                    self, key, proto, self._loop, req=req, is_new=True,
                 )
             except BaseException:
                 self._release_acquired(key, placeholder)
@@ -850,20 +851,25 @@ class BaseConnector:
         proto: Any,
         loop: Any,
         req: ClientRequest | None = None,
+        *,
+        is_new: bool = False,
     ) -> Connection:
         if proto.version.major == 2:
-            config: StreamConfig
+            if is_new and req is not None:
+                # Connection-level params are set once, on the first
+                # request that created this connection. Per-request
+                # params travel via StreamConfig below. H1 continues to
+                # set them in Connection.send_request on every request.
+                proto.set_response_params(**req._response_params)
+            config = StreamConfig()
             if req is not None:
                 params = req._response_params
-                max_decompress_size = None
                 config = StreamConfig(
                     auto_decompress=params.get("auto_decompress"),
                     read_bufsize=params.get("read_bufsize"),
-                    # could be a session-level param
-                    max_decompress_size=max_decompress_size,
+                    max_decompress_size=None,
+                    timer=params.get("timer"),
                 )
-            else:
-                config = StreamConfig()
             h2_stream = await proto.create_stream(config=config)
             return H2Connection(connector, key, proto, loop, h2_stream)
         return Connection(connector, key, proto, loop)

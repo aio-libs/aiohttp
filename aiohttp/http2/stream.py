@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from ..http_exceptions import ContentEncodingError
 from ..http_parser import DeflateBuffer, RawResponseMessage
 from ..streams import StreamReader
+from ..helpers import BaseTimerContext
 from .adapter import feed_headers
 from .errors import ErrorCode, ProtocolError
 from .settings import Setting
@@ -32,6 +33,7 @@ class StreamConfig(NamedTuple):
     auto_decompress: bool | None = None
     read_bufsize: int | None = None
     max_decompress_size: int | None = None
+    timer: BaseTimerContext | None = None
 
 
 class _StreamFlowControl:
@@ -103,6 +105,7 @@ class Stream:
         "_headers_received",
         "_inbound_window_initial",
         "_auto_decompress",
+        "_timer",
         "closed_event",
         "limit",
     )
@@ -137,12 +140,10 @@ class Stream:
         self._pending_data: bytearray = bytearray()
         self._headers_received = False
 
-        # !
         self._auto_decompress = (
-            protocol._auto_decompress
-            if config.auto_decompress is None
-            else config.auto_decompress
+            True if config.auto_decompress is None else config.auto_decompress
         )
+        self._timer = config.timer
         self.limit = (
             MAX_DECOMPRESS_SIZE
             if config.max_decompress_size is None
@@ -163,6 +164,7 @@ class Stream:
             _StreamFlowControl(self),  # type: ignore[arg-type]
             low_water,
             loop=loop,
+            timer=config.timer,
         )
 
         self.closed_event: asyncio.Event = asyncio.Event()

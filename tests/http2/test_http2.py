@@ -133,7 +133,6 @@ def stream_setup() -> Generator[Any, None, None]:
 
     # Mock protocol
     protocol = MagicMock()
-    protocol._auto_decompress = True
 
     stream = Stream(stream_id=1, conn=conn, loop=loop, protocol=protocol)
     stream.body_reader = MagicMock()
@@ -689,6 +688,134 @@ class TestMiscellaneous:
         proto, _ = protocol
         proto._connection = None
         proto.data_received(b"anything")  # must not raise
+
+    @pytest.mark.asyncio
+    async def test_overlapping_requests_do_not_clobber_stream_configs(
+        self, h2_client: Any, monkeypatch: Any
+    ) -> None:
+        """Concurrent in-flight requests each keep their own StreamConfig.
+
+        HTTP/2 multiplexes streams over one connection. If per-request response
+        params were stored on the shared protocol (as the legacy HTTP/1.1
+        ``set_response_params`` path did), issuing request B would overwrite the
+        configuration that request A's stream was built with.
+
+        This pins the current design: each request's params are captured as a
+        ``StreamConfig`` at stream-creation time and cannot be mutated by later
+        requests.
+        """
+        session, transport, _ = h2_client
+
+        stream_configs: list[Any] = []
+        stream_objects: list[Stream] = []
+        original_create_stream = Http2Protocol.create_stream
+
+        async def capture_create_stream(
+            proto: Http2Protocol, *args: Any, **kwargs: Any
+        ) -> Stream:
+            stream = await original_create_stream(proto, *args, **kwargs)
+            stream_configs.append(kwargs.get("config"))
+            stream_objects.append(stream)
+            return stream
+
+        monkeypatch.setattr(Http2Protocol, "create_stream", capture_create_stream)
+
+        # Request A: decompression ON, 8 KiB reader.
+        task_a = asyncio.create_task(
+            session.get(URL, auto_decompress=True, read_bufsize=8192)
+        )
+        await asyncio.sleep(0.01)  # A has its stream and is awaiting HEADERS
+
+        # Request B: decompression OFF, 4 KiB reader -- issued while A is
+        # still in flight so both streams coexist on the same protocol.
+        task_b = asyncio.create_task(
+            session.get(URL, auto_decompress=False, read_bufsize=4096)
+        )
+        await asyncio.sleep(0.01)
+
+        assert len(stream_configs) == 2
+        cfg_a, cfg_b = stream_configs
+        assert cfg_a is not None and cfg_b is not None
+        assert cfg_a.auto_decompress is True
+        assert cfg_b.auto_decompress is False
+        assert cfg_a.read_bufsize == 8192
+        assert cfg_b.read_bufsize == 4096
+
+        # Each stream materialised the config it was created with; B's
+        # arrival did not retroactively mutate A.
+        stream_a, stream_b = stream_objects
+        assert stream_a._auto_decompress is True
+        assert stream_b._auto_decompress is False
+
+        # Complete both so the fixture tears down cleanly.
+        proto = transport._protocol
+
+        assert proto is not None
+        proto.data_received(
+            build_headers_frame(
+                stream_a.stream_id, [(":status", "200")], end_stream=True
+            )
+        )
+        proto.data_received(
+            build_headers_frame(
+                stream_b.stream_id, [(":status", "200")], end_stream=True
+            )
+        )
+        resp_a, resp_b = await asyncio.gather(task_a, task_b)
+        assert resp_a.status == 200
+        assert resp_b.status == 200
+
+    @pytest.mark.asyncio
+    async def test_rst_stream_while_waiting_for_flow_control(
+        self, connection: tuple[Http2Connection, MagicMock], mock_transport: MagicMock
+    ) -> None:
+        """RST_STREAM during a flow-control wait must unblock send_data.
+
+        Regression test for two failure modes when the server resets a stream
+        while the client is blocked on ``_flow_control_updated``:
+
+        1. ``send_data`` must not emit any further DATA frames after the
+           reset -- writing to a closed stream is a protocol violation and
+           the stream has already been rejected upstream.
+        2. ``send_data`` must wake up; otherwise a caller blocked on a socket
+           write would hang forever waiting for a WINDOW_UPDATE that will
+           never arrive for this stream.
+        """
+        conn, transport = connection
+        stream = await conn.create_stream()
+        stream.state = StreamState.OPEN
+
+        # Room for exactly one chunk. send_data sends it, then blocks.
+        conn.session_outbound_window = 10
+        stream.outbound_window = 10
+
+        def data_frame_count() -> int:
+            return sum(
+                1
+                for call in transport.write.call_args_list
+                if call.args[0][3:4] == FrameType.DATA.to_bytes(1, "big")
+            )
+
+        send_task = asyncio.create_task(
+            conn.send_data(stream.stream_id, b"x" * 100, end_stream=False)
+        )
+        await asyncio.sleep(0.01)
+
+        # One chunk sent; now blocked on flow control.
+        assert not send_task.done()
+        writes_at_reset = data_frame_count()
+        assert writes_at_reset == 1
+
+        # Server resets the stream while we are blocked.
+        conn.data_received(build_rst_stream(stream.stream_id, error_code=0x8))
+
+        # Must unblock; the pre-fix ``break`` deadlocks here.
+        await asyncio.wait_for(send_task, timeout=1.0)
+
+        # Must not have sent any more DATA after the reset.
+        assert data_frame_count() == writes_at_reset, (
+            "send_data emitted DATA frame(s) after RST_STREAM closed the stream"
+        )
 
 
 class TestStreamStateMachine:
@@ -1253,7 +1380,7 @@ class TestReceiveHeaders:
 
     async def test_no_end_stream_auto_decompress_false(self, stream_setup: Any) -> None:
         stream, conn, protocol, _ = stream_setup
-        protocol._auto_decompress = False
+        stream._auto_decompress = False
         pending = b"raw-bytes"
         stream._pending_data = bytearray(pending)
         headers = make_headers()
@@ -1626,19 +1753,17 @@ class TestProtocolMethods:
         assert isinstance(exc_arg, SocketTimeoutError)
 
     @pytest.mark.asyncio
-    async def test_set_response_params_sets_timeout_and_decompress(
+    async def test_set_response_params_sets_timeout(
         self, protocol: tuple[Http2Protocol, MagicMock]
     ) -> None:
         proto, _ = protocol
         proto.set_response_params(
             read_timeout=7.5,
-            auto_decompress=False,
             # other parameters are ignored
             skip_payload=True,
             read_until_eof=True,
         )
         assert proto._read_timeout == 7.5
-        assert proto._auto_decompress is False
 
     @pytest.mark.asyncio
     async def test_create_stream_when_no_connection(

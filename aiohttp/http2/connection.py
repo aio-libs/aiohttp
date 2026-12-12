@@ -612,6 +612,8 @@ class Http2Connection:
         self.streams.pop(stream.stream_id, None)
         # Release stream concurrency slot
         self._maybe_unblock_streams()
+        # server sends RST_STREAM while we are writing
+        self._flow_control_updated.set()
 
     def _maybe_unblock_streams(self) -> None:
         """Create streams from pending requests if concurrency allows."""
@@ -675,6 +677,15 @@ class Http2Connection:
             ):
                 self._flow_control_updated.clear()
                 await self._flow_control_updated.wait()
+
+                # stream might have been reset while we were blocked
+                # so we stop sending data
+                # NOTE perhaps this should be something like "stream.is_closed"
+                if stream_id not in self.streams:
+                    # if the stream is not present
+                    # we already called fut.set_exception
+                    # so we don't have to do anything else here
+                    return
 
             # this might change dynamically
             max_frame_size = self.remote_settings[Setting.MAX_FRAME_SIZE]
@@ -831,7 +842,7 @@ class Http2Protocol(BaseProtocol):
         self._read_timeout: float | None = None
         self._read_timeout_handle: asyncio.TimerHandle | None = None
 
-        self._auto_decompress: bool = True
+        self._timeout_ceil_threshold: float = 5
 
         self.version = HttpVersion2
 
@@ -1029,15 +1040,30 @@ class Http2Protocol(BaseProtocol):
         max_field_size: int = 8190,
         max_headers: int = 128,
     ) -> None:
-        # read_bufsize should be respected
-        # however, the read_buffsize is controlled by the settings
-        # and the settings are negotiated with the server
-        del skip_payload, read_until_eof, read_bufsize, timeout_ceil_threshold  # compat
-        del max_line_size, max_field_size, max_headers  # HTTP/1.1
+        """Configure response parameters for an HTTP/2 connection.
 
+        HTTP/2 is multiplexed: this method is only called once per
+        *connection* (from ``_connection_factory``). Stream-level
+        parameters are supplied separately via :class:`StreamConfig`
+        so that concurrent requests do not clobber each other.
+        """
+        # --- HTTP/1.1-only parameters: not applicable to HTTP/2 -------
+        # - skip_payload / read_until_eof: h2 uses END_STREAM to
+        #   delimit bodies and has no "skip" concept.
+        # - max_line_size / max_field_size / max_headers: h2 does
+        #   header-block parsing, bounded by SETTINGS_MAX_HEADER_LIST_SIZE
+        #   and MAX_HEADER_BLOCK_SIZE, not by line/field limits.
+        del skip_payload, read_until_eof
+        del max_line_size, max_field_size, max_headers
+
+        # --- Stream-level parameters: forwarded via StreamConfig ------
+        # Accept them here for API compatibility with the HTTP/1.1
+        # caller, but do not store them on the connection.
+        del timer, auto_decompress, read_bufsize
+
+        # --- Connection-level parameters ------------------------------
         self._read_timeout = read_timeout
-        # we probably want to remove this
-        self._auto_decompress = auto_decompress
+        self._timeout_ceil_threshold = timeout_ceil_threshold
 
     # ------------------------------------------------------------------
     # HTTP/2 API
