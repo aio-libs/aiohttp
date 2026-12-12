@@ -1,0 +1,4 @@
+Fixed ``AttributeError: 'UrlDispatcher' object has no attribute 'add_trace'`` when registering
+a ``TRACE`` or ``CONNECT`` route with ``web.route()`` or ``RouteTableDef.route()``;
+those ``hdrs.METH_ALL`` members have no ``add_<method>()`` shortcut, so they now go through
+``add_route()`` the way methods outside ``METH_ALL`` already did -- by :user:`Lesereingrape`.

@@ -4,7 +4,7 @@ from typing import NoReturn
 import pytest
 from yarl import URL
 
-from aiohttp import web
+from aiohttp import hdrs, web
 from aiohttp.web_urldispatcher import UrlDispatcher
 
 
@@ -118,6 +118,48 @@ def test_route(router: UrlDispatcher) -> None:
     assert route.handler is handler
     assert route.method == "OTHER"
     assert str(route.url_for()) == "/"
+
+
+def test_route_method_without_convenience_adder(router: UrlDispatcher) -> None:
+    # CONNECT and TRACE are listed in hdrs.METH_ALL, but UrlDispatcher has no
+    # add_connect()/add_trace() shortcut: they must go through add_route().
+    # RouteTableDef.route() appends the same RouteDef (web_routedef.py:175), so the
+    # decorator form needs no separate test.
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    assert hdrs.METH_CONNECT in hdrs.METH_ALL
+    assert hdrs.METH_TRACE in hdrs.METH_ALL
+    assert not hasattr(router, "add_connect")
+    assert not hasattr(router, "add_trace")
+
+    router.add_routes(
+        [
+            web.route(hdrs.METH_CONNECT, "/connect", handler, name="connect"),
+            web.route(hdrs.METH_TRACE, "/trace", handler, name="trace"),
+        ]
+    )
+
+    assert {r.method: str(r.url_for()) for r in router.routes()} == {
+        "CONNECT": "/connect",
+        "TRACE": "/trace",
+    }
+    assert all(r.handler is handler for r in router.routes())
+
+
+def test_route_method_shadows_other_adder_name(router: UrlDispatcher) -> None:
+    # A method missing from hdrs.METH_ALL must not be dispatched to a
+    # same-named UrlDispatcher shortcut such as add_static().
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes([web.route("STATIC", "/path", handler)])
+
+    assert len(router.resources()) == 1
+
+    route = list(router.routes())[0]
+    assert route.method == "STATIC"
+    assert str(route.url_for()) == "/path"
 
 
 def test_static(router: UrlDispatcher) -> None:
