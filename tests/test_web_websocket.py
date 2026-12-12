@@ -264,6 +264,31 @@ async def test_heartbeat_reset_coalesces_on_data(
         assert reset.call_count == 1
 
 
+async def test_send_heartbeat_reschedules_when_fired_early(
+    make_request: _RequestMaker,
+) -> None:
+    """Test that a heartbeat firing before the deadline is rescheduled."""
+    req = make_request("GET", "/")
+    ws = web.WebSocketResponse(heartbeat=60)
+    await ws.prepare(req)
+    handle = ws._heartbeat_cb
+    assert handle is not None
+
+    # Received data moves the deadline without rescheduling the pending
+    # heartbeat, so it can fire too early. Run it now, long before the
+    # deadline, in its place.
+    handle.cancel()
+    ws._send_heartbeat()
+
+    new_handle = ws._heartbeat_cb
+    assert new_handle is not None
+    assert new_handle.when() == ws._heartbeat_when
+    # No PING was sent.
+    assert ws._pong_response_cb is None
+    assert ws._ping_task is None
+    new_handle.cancel()
+
+
 async def test_receive_does_not_reset_heartbeat() -> None:
     ws = web.WebSocketResponse(heartbeat=0.05)
     msg = mock.Mock(type=WSMsgType.TEXT)
