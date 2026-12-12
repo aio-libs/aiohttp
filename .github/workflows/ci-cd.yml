@@ -302,6 +302,8 @@ jobs:
         UV_PYTHON_PREFERENCE: only-managed
       uses: astral-sh/setup-uv@v10.4.2
       with:
+        # Later versions install PyPy 8.1.1: https://github.com/pypy/pypy/issues/5850
+        version: 0.13.14
         python-version: ${{ matrix.pyver }}
         activate-environment: true
         enable-cache: true
