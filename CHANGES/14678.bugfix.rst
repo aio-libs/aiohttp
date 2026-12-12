@@ -1,0 +1,4 @@
+``StreamResponse.write()`` and ``StreamResponse.write_eof()`` now raise
+:exc:`TypeError` when ``data`` is not byte-ish, as the reference docs already promised,
+instead of relying on an ``assert`` that ``PYTHONOPTIMIZE`` strips out
+-- by :user:`Lesereingrape`.
