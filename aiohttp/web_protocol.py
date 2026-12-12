@@ -15,6 +15,7 @@ import yarl
 from multidict import CIMultiDict
 from propcache import under_cached_property
 
+from . import _raw_log
 from .abc import AbstractAccessLogger, AbstractAsyncAccessLogger, AbstractStreamWriter
 from .base_protocol import BaseProtocol
 from .helpers import (
@@ -488,6 +489,9 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
         pass
 
     def data_received(self, data: bytes) -> None:
+        if _raw_log.ENABLED:
+            _raw_log.log("C", data)
+
         if self._force_close or self._close:
             return
         # parse http messages
@@ -773,7 +777,7 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
             start = loop.time() if self._logging_enabled else None
 
             manager.requests_count += 1
-            writer = StreamWriter(self, loop)
+            writer = StreamWriter(self, loop, raw_prefix="S")
             pre_handler_error: HTTPBadRequest | None = None
             if isinstance(message, _ErrInfo):
                 pre_handler_error = HTTPBadRequest(

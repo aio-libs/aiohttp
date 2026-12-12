@@ -13,6 +13,7 @@ We have the following loggers enumerated by names:
 - ``'aiohttp.access'``
 - ``'aiohttp.client'``
 - ``'aiohttp.internal'``
+- ``'aiohttp.raw'``
 - ``'aiohttp.server'``
 - ``'aiohttp.web'``
 - ``'aiohttp.websocket'``
@@ -197,3 +198,41 @@ instance) to the :meth:`aiohttp.web.AppRunner` constructor.
 
 .. _accesslog:
     https://gunicorn.org/reference/settings/#accesslog
+
+
+Raw traffic logging
+-------------------
+
+For debugging protocol-level issues, *aiohttp* can log the raw bytes it reads
+from and writes to the transport. This is disabled by default because it has a
+noticeable cost and can expose sensitive data.
+
+Set the ``AIOHTTP_RAW_LOG`` environment variable before importing *aiohttp*
+(any non-empty value enables it)::
+
+    $ AIOHTTP_RAW_LOG=1 python my_app.py
+
+The lines are written to the ``'aiohttp.raw'`` logger at :obj:`logging.INFO`,
+so a minimal logging configuration is still needed::
+
+    import logging
+    logging.basicConfig(level=logging.INFO)
+
+``C>`` marks bytes sent by the client and ``S>`` marks bytes sent by the
+server, which keeps the output readable on both sides of a connection::
+
+    C> GET / HTTP/1.1
+    C> Host: example.com
+    C>
+    S> HTTP/1.1 200 OK
+    S> Content-Length: 5
+    S>
+    S> hello
+
+.. warning::
+
+   Raw traffic includes every header and body verbatim, which may contain
+   credentials, cookies, and personal data. Do not enable it in production
+   and review the output before sharing it.
+
+.. versionadded:: 4.0.0
