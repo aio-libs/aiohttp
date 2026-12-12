@@ -107,7 +107,6 @@ class RequestPayloadError(HTTPBadRequest):
 
     def __init__(self, *args: object) -> None:
         super().__init__()
-        self.args = args
 
 
 class PayloadAccessError(Exception):
