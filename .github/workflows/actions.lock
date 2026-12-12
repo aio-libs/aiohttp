@@ -13,8 +13,7 @@ workflows:
     '.github/workflows/dependency-submission.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/github-script@v9.0.0'
-    '.github/workflows/label-remove.yml':
-        - 'actions-ecosystem/action-remove-labels@v1.3.0'
+    '.github/workflows/label-remove.yml': []
     '.github/workflows/labels.yml':
         - 'actions/github-script@v9.0.0'
     '.github/workflows/reusable-cibuildwheel.yml':
@@ -25,11 +24,6 @@ workflows:
     '.github/workflows/stale.yml':
         - 'actions/stale@v11.0.0'
 dependencies:
-    'actions-ecosystem/action-remove-labels@v1.3.0':
-        ref: 'v1.3.0'
-        commit: 'sha1-2ce5d41b4b6aa8503e285553f75ed56e0a40bae0'
-        owner_id: 56633079
-        repo_id: 260787457
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'

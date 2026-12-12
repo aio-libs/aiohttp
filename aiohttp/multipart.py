@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import binascii
 import builtins
@@ -22,6 +23,7 @@ from urllib.parse import parse_qsl, unquote, urlencode
 from multidict import CIMultiDict
 
 from .abc import AbstractStreamWriter
+from .client_exceptions import ClientConnectionResetError
 from .compression_utils import ZLibCompressor, ZLibDecompressor
 from .hdrs import (
     CONTENT_DISPOSITION,
@@ -522,7 +524,9 @@ class BodyPartReader:
             if self._content_eof:
                 break
         if len(chunk) > size:
-            self._content.unread_data(chunk[size:])
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=DeprecationWarning)
+                self._content.unread_data(chunk[size:])
             chunk = chunk[:size]
 
         assert self._prev_chunk is not None
@@ -554,6 +558,11 @@ class BodyPartReader:
             line = self._unread.popleft()
         else:
             line = await self._content.readline()
+
+        if not line:
+            # The stream ended before the boundary.
+            self._at_eof = True
+            return b""
 
         if line.startswith(self._boundary):
             # the very last boundary may not come with \r\n,
@@ -618,7 +627,7 @@ class BodyPartReader:
         )
 
     def at_eof(self) -> bool:
-        """Returns True if the boundary was reached or False otherwise."""
+        """Returns True if the boundary or the end of the body was reached."""
         return self._at_eof
 
     def _apply_content_transfer_decoding(self, data: bytes) -> bytes:
@@ -865,9 +874,13 @@ class MultipartReader:
             if params.get("name") == "_charset_":
                 # Longest encoding in https://encoding.spec.whatwg.org/encodings.json
                 # is 19 characters, so 32 should be more than enough for any valid encoding.
-                charset = await part.read_chunk(32)
-                if len(charset) > 31:
-                    raise RuntimeError("Invalid default charset")
+                # read_chunk() takes no less than the boundary length.
+                size = max(32, part._boundary_len)
+                charset = bytearray()
+                while not part.at_eof():
+                    charset += await part.read_chunk(size)
+                    if len(charset) > 31:
+                        raise RuntimeError("Invalid default charset")
                 self._default_charset = charset.strip().decode()
                 part = await self.fetch_next_part()
         self._last_part = part
@@ -937,22 +950,29 @@ class MultipartReader:
 
         return boundary
 
-    async def _readline(self) -> bytes:
+    async def _readline(self, *, max_line_length: int | None = None) -> bytes:
         if self._unread:
             return self._unread.pop()
-        return await self._content.readline()
+        return await self._content.readline(max_line_length=max_line_length)
 
     async def _read_until_first_boundary(self) -> None:
+        # Each line of the preamble costs a readline() call, so cap its size.
+        preamble_size = 0
         while True:
             chunk = await self._readline()
             if chunk == b"":
                 raise ValueError(f"Could not find starting boundary {self._boundary!r}")
+            preamble_size += len(chunk)
             chunk = chunk.rstrip()
             if chunk == self._boundary:
                 return
             elif chunk == self._boundary + b"--":
                 self._at_eof = True
                 return
+            if preamble_size > self._max_field_size:
+                raise BadHttpMessage(
+                    f"Multipart preamble is longer than {self._max_field_size} bytes"
+                )
 
     async def _read_boundary(self) -> None:
         chunk = (await self._readline()).rstrip()
@@ -961,7 +981,10 @@ class MultipartReader:
         elif chunk == self._boundary + b"--":
             self._at_eof = True
             epilogue = await self._readline()
-            next_line = await self._readline()
+            # Without an epilogue, the line just read is the parent's boundary
+            # and the next one may be a header of the parent's next part.
+            limit = self._max_field_size if epilogue[:2] == b"--" else None
+            next_line = await self._readline(max_line_length=limit)
 
             # the epilogue is expected and then either the end of input or the
             # parent multipart boundary, if the parent boundary is found then
@@ -980,7 +1003,7 @@ class MultipartReader:
     async def _read_headers(self) -> HeadersDictProxy:
         lines = []
         while True:
-            chunk = await self._content.readline(max_line_length=self._max_field_size)
+            chunk = await self._readline(max_line_length=self._max_field_size)
             chunk = chunk.rstrip(b"\r\n")
             lines.append(chunk)
             if not chunk:
@@ -1336,6 +1359,7 @@ class MultipartPayloadWriter:
         self._buffer = buffer
         self._encoding: str | None = None
         self._compress: ZLibCompressor | None = None
+        self._compress_cancelled = False
         self._encoding_buffer: bytearray | None = None
 
     async def _write_chunk(self, chunk: bytes) -> None:
@@ -1364,6 +1388,10 @@ class MultipartPayloadWriter:
 
     async def write_eof(self) -> None:
         if self._compress is not None:
+            if self._compress_cancelled:
+                raise ClientConnectionResetError(
+                    "Cannot write after a compressed write was cancelled"
+                )
             chunk = self._compress.flush()
             if chunk:
                 self._compress = None
@@ -1380,8 +1408,19 @@ class MultipartPayloadWriter:
 
     async def write(self, chunk: bytes) -> None:
         if self._compress is not None:
+            if self._compress_cancelled:
+                raise ClientConnectionResetError(
+                    "Cannot write after a compressed write was cancelled"
+                )
             if chunk:
-                chunk = await self._compress.compress(chunk)
+                try:
+                    chunk = await self._compress.compress(chunk)
+                except asyncio.CancelledError:
+                    # The executor can't be interrupted, so the compressor may have
+                    # consumed a chunk whose output was dropped. Nothing written
+                    # after that would decompress, so the part can't be completed.
+                    self._compress_cancelled = True
+                    raise
                 if not chunk:
                     return
 

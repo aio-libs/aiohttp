@@ -90,6 +90,9 @@ _TARGET_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
 VERSRE: Final[Pattern[str]] = re.compile(r"HTTP/(\d)\.(\d)", re.ASCII)
 DIGITS: Final[Pattern[str]] = re.compile(r"\d+", re.ASCII)
 HEXDIGITS: Final[Pattern[bytes]] = re.compile(rb"[0-9a-fA-F]+")
+_CONNECTION_CLOSE_RE: Final[Pattern[str]] = re.compile(
+    r"(?:^|,)[ \t]*close(?![^ \t,])", re.ASCII | re.IGNORECASE
+)
 
 
 def _has_authority(target: str) -> bool:
@@ -673,7 +676,7 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                 if token and token.isascii()
             }
 
-            if "close" in conn_tokens:
+            if _CONNECTION_CLOSE_RE.search(conn_values):
                 close_conn = True
             elif "keep-alive" in conn_tokens:
                 close_conn = False
@@ -1090,11 +1093,9 @@ class HttpPayloadParser:
                             size_b = chunk[start:i]  # strip chunk-extensions
                             # Verify no LF in the chunk-extension
                             if b"\n" in (ext := chunk[i:pos]):
-                                exc = TransferEncodingError(
+                                raise TransferEncodingError(
                                     f"Unexpected LF in chunk-extension: {ext!r}"
                                 )
-                                set_exception(self.payload, exc)
-                                raise exc
                         else:
                             size_b = chunk[start:pos]
 
@@ -1102,11 +1103,9 @@ class HttpPayloadParser:
                             size_b = size_b.strip()
 
                         if not re.fullmatch(HEXDIGITS, size_b):
-                            exc = TransferEncodingError(
+                            raise TransferEncodingError(
                                 chunk[start:pos].decode("ascii", "surrogateescape")
                             )
-                            set_exception(self.payload, exc)
-                            raise exc
                         size = int(bytes(size_b), 16)
 
                         start = pos + len(SEP)
@@ -1120,11 +1119,9 @@ class HttpPayloadParser:
                             self.payload.begin_http_chunk_receiving()
                     else:
                         if chunk.find(b"\n", start) >= 0:
-                            exc = TransferEncodingError(
+                            raise TransferEncodingError(
                                 "Bad chunk-size line ending, expected CRLF"
                             )
-                            set_exception(self.payload, exc)
-                            raise exc
                         self._chunk_tail = chunk[start:]
                         return PayloadState.PAYLOAD_NEEDS_INPUT, b""
 
@@ -1160,11 +1157,9 @@ class HttpPayloadParser:
                         start += len(SEP)
                         self._chunk = ChunkState.PARSE_CHUNKED_SIZE
                     elif end - start >= len(SEP) or chunk[start:] != SEP[: end - start]:
-                        exc = TransferEncodingError(
+                        raise TransferEncodingError(
                             "Chunk size mismatch: expected CRLF after chunk data"
                         )
-                        set_exception(self.payload, exc)
-                        raise exc
                     else:
                         self._chunk_tail = chunk[start:]
                         return PayloadState.PAYLOAD_NEEDS_INPUT, b""
@@ -1173,11 +1168,9 @@ class HttpPayloadParser:
                     pos = chunk.find(SEP, start)
                     if pos < 0:  # No line found
                         if chunk.find(b"\n", start) >= 0:
-                            exc = TransferEncodingError(
+                            raise TransferEncodingError(
                                 "Bad trailer line ending, expected CRLF"
                             )
-                            set_exception(self.payload, exc)
-                            raise exc
                         self._chunk_tail = chunk[start:]
                         return PayloadState.PAYLOAD_NEEDS_INPUT, b""
 
