@@ -3,6 +3,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import Protocol
 
+from . import _raw_log
 from ._websocket.reader import WebSocketDataQueue
 from .base_protocol import BaseProtocol
 from .client_exceptions import (
@@ -316,6 +317,9 @@ class ResponseHandler(BaseProtocol, DataQueue[tuple[RawResponseMessage, StreamRe
             set_exception(self._payload, exc)
 
     def data_received(self, data: bytes) -> None:
+        if _raw_log.ENABLED:
+            _raw_log.log("S", data)
+
         if self._payload_parser_failed:
             # Dropped, not closed on, so queued messages stay answerable and
             # the peer's FIN still arrives. Discarded bytes are not progress,

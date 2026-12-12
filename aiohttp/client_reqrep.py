@@ -1114,7 +1114,7 @@ class ClientRequestBase:
         )
 
     def _create_writer(self, protocol: BaseProtocol) -> StreamWriter:
-        return StreamWriter(protocol, self.loop)
+        return StreamWriter(protocol, self.loop, raw_prefix="C")
 
     def _should_write(self, protocol: BaseProtocol) -> bool:
         return protocol.writing_paused
@@ -1617,6 +1617,7 @@ class ClientRequest(ClientRequestBase):
         writer = StreamWriter(
             protocol,
             self.loop,
+            raw_prefix="C",
             on_chunk_sent=(
                 functools.partial(self._on_chunk_request_sent, self.method, self.url)
                 if self._traces
