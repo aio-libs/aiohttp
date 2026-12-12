@@ -813,9 +813,9 @@ class TestMiscellaneous:
         await asyncio.wait_for(send_task, timeout=1.0)
 
         # Must not have sent any more DATA after the reset.
-        assert data_frame_count() == writes_at_reset, (
-            "send_data emitted DATA frame(s) after RST_STREAM closed the stream"
-        )
+        assert (
+            data_frame_count() == writes_at_reset
+        ), "send_data emitted DATA frame(s) after RST_STREAM closed the stream"
 
 
 class TestStreamStateMachine:

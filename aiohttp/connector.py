@@ -811,7 +811,12 @@ class BaseConnector:
                     for trace in traces:
                         await trace.send_connection_create_end()
                 conn = await self._connection_factory(
-                    self, key, proto, self._loop, req=req, is_new=True,
+                    self,
+                    key,
+                    proto,
+                    self._loop,
+                    req=req,
+                    is_new=True,
                 )
             except BaseException:
                 self._release_acquired(key, placeholder)

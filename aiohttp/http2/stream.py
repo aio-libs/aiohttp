@@ -4,10 +4,10 @@ from collections.abc import Iterable
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from ..helpers import BaseTimerContext
 from ..http_exceptions import ContentEncodingError
 from ..http_parser import DeflateBuffer, RawResponseMessage
 from ..streams import StreamReader
-from ..helpers import BaseTimerContext
 from .adapter import feed_headers
 from .errors import ErrorCode, ProtocolError
 from .settings import Setting
