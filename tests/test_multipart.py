@@ -1617,9 +1617,19 @@ async def test_writer_compressed_part_write_cancelled(
 
     class CancelledWritePayload(payload.BytesPayload):
         async def write(self, writer: AbstractStreamWriter) -> None:
-            with pytest.raises(TimeoutError):
-                async with asyncio.timeout(0):
-                    await writer.write(self._value)
+            # Cancel the task synchronously, before the write is
+            # awaited, so the cancellation is already pending when
+            # compress() suspends on the executor: Task records it
+            # and cancels the executor future at suspension time.
+            # Scheduling the cancel with call_soon() (or a zero
+            # timeout) is racy: on a loaded runner the loop may not
+            # run the callback before the executor finishes, and the
+            # write then completes without raising CancelledError.
+            task = asyncio.current_task()
+            assert task is not None
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await writer.write(self._value)
             if keeps_writing:
                 await writer.write(b"more")
 
