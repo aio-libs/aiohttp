@@ -1,0 +1,1 @@
+Omit headers and redirect details from the representation of :exc:`aiohttp.ClientResponseError` -- by :user:`abidlemdimigh`.

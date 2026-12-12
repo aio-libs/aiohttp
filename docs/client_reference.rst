@@ -2898,6 +2898,9 @@ Response errors
 
    These exceptions could happen after we get response from server.
 
+   The exception representation omits request and response headers and redirect
+   objects. Access these details through the attributes below when needed.
+
    Derived from :exc:`ClientError`
 
    .. attribute:: request_info

@@ -67,20 +67,23 @@ class TestClientResponseError:
 
     def test_repr(self) -> None:
         err = client.ClientResponseError(request_info=self.request_info, history=())
-        assert repr(err) == (f"ClientResponseError({self.request_info!r}, ())")
+        assert repr(err) == "ClientResponseError(method='GET', redirects=0)"
 
+    def test_repr_omits_headers(self) -> None:
+        info = client.RequestInfo(
+            url=self.request_info.url,
+            method="GET",
+            headers=CIMultiDictProxy(CIMultiDict(Authorization="request-marker")),
+        )
+        headers = HeadersDictProxy(CIMultiDict({"Set-Cookie": "response-marker"}))
         err = client.ClientResponseError(
-            request_info=self.request_info,
-            history=(),
-            status=400,
-            message="Something wrong",
-            headers=HeadersDictProxy(CIMultiDict()),
+            request_info=info, history=(), status=400, message="Bad", headers=headers
         )
         assert repr(err) == (
-            "ClientResponseError(%r, (), status=400, "
-            "message='Something wrong', headers=<HeadersDictProxy()>)"
-            % (self.request_info,)
+            "ClientResponseError(method='GET', redirects=0, status=400, message='Bad')"
         )
+        assert err.request_info.headers["Authorization"] == "request-marker"
+        assert err.headers is headers
 
     def test_str(self) -> None:
         err = client.ClientResponseError(
