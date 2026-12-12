@@ -673,10 +673,6 @@ holds the underlying parser exception. As long as an exception doesn't
 propagate out of a middleware, the middleware can modify -- or replace
 -- every response the server sends.
 
-A parser error in the request body is raised when the body is read
-(e.g. by :meth:`~aiohttp.web.BaseRequest.post`), also as an
-:exc:`HTTPBadRequest` with the parser exception as its ``__cause__``.
-
 .. versionchanged:: 4.0
 
    Malformed requests are now dispatched through the middleware chain.
@@ -710,6 +706,11 @@ level; the middleware below changes it to a ``debug`` level::
                 text=exc.text,
                 headers=exc.headers,
             )
+
+A parser error in the request body is raised when the body is read
+(e.g. by :meth:`~aiohttp.web.BaseRequest.post`), also as an
+:exc:`HTTPBadRequest` with the parser exception as its ``__cause__``,
+but is not logged.
 
 Request Body Stream Consumption
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
