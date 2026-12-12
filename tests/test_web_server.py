@@ -704,6 +704,29 @@ async def test_other_response_after_abandoned_response(
     assert first is reused
 
 
+@pytest.mark.parametrize("raises", (True, False))
+async def test_raw_server_other_response_after_started_response(
+    raises: bool, aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
+) -> None:
+    async def handler(request: web.BaseRequest) -> web.StreamResponse:
+        resp = web.StreamResponse(headers={"Content-Length": "4"})
+        await resp.prepare(request)
+        if raises:
+            raise web.HTTPBadRequest()
+        return web.Response()
+
+    logger = mock.create_autospec(logging.Logger, spec_set=True, instance=True)
+    server = await aiohttp_raw_server(handler, logger=logger)
+    cli = await aiohttp_client(server)  # type: ignore[var-annotated]
+    async with cli.get("/path/to") as resp:
+        assert resp.status == 200
+        # The other response must not be sent as the body.
+        with pytest.raises(client.ClientPayloadError):
+            await resp.read()
+
+    logger.exception.assert_called_with("Unhandled exception", exc_info=mock.ANY)
+
+
 async def test_no_future_warning_on_disconnect_during_backpressure(
     aiohttp_server: AiohttpServer,
 ) -> None:
