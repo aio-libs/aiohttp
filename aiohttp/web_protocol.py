@@ -750,6 +750,10 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                 finally:
                     self._waiter = None
 
+                if self._force_close:
+                    # https://github.com/python/mypy/issues/9457
+                    break  # type: ignore[unreachable]
+
             message, payload = self._messages.popleft()
 
             # Free a parser slot; resume reading once drained to low water so
@@ -837,6 +841,8 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                         except (asyncio.CancelledError, TimeoutError):
                             if (t := asyncio.current_task()) and t.cancelling():
                                 raise
+                        except RequestPayloadError:
+                            pass  # Malformed body, so the connection is closed below.
 
                     # if payload still uncompleted
                     if not payload.is_eof() and not self._force_close:

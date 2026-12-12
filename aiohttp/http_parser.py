@@ -90,6 +90,9 @@ _TARGET_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
 VERSRE: Final[Pattern[str]] = re.compile(r"HTTP/(\d)\.(\d)", re.ASCII)
 DIGITS: Final[Pattern[str]] = re.compile(r"\d+", re.ASCII)
 HEXDIGITS: Final[Pattern[bytes]] = re.compile(rb"[0-9a-fA-F]+")
+_CONNECTION_CLOSE_RE: Final[Pattern[str]] = re.compile(
+    r"(?:^|,)[ \t]*close(?![^ \t,])", re.ASCII | re.IGNORECASE
+)
 
 
 def _has_authority(target: str) -> bool:
@@ -122,6 +125,53 @@ SINGLETON_HEADERS: Final[frozenset[str]] = frozenset(
         "user-agent",
     }
 )
+
+# Content codings from Content-Encoding the parser can decode transparently.
+SUPPORTED_CONTENT_CODINGS: Final[frozenset[str]] = frozenset(
+    {"gzip", "deflate", "br", "zstd"}
+)
+# Each nested coding multiplies the decompression amplification an attacker
+# can request, so chains longer than this are refused outright.
+MAX_CONTENT_CODINGS: Final[int] = 2
+# A coding fed by another coding costs the peer no wire bytes, so its input has
+# to be paid for with output instead: each byte it produces covers two it was
+# fed, which leaves room for framing overhead and for a delivery it stopped
+# short of at max_length. Beyond that, this much may be outstanding, for input
+# a decoder holds until a block completes: zstd's blocks, the largest, reach 128 KiB.
+MAX_UNPAID_CODING_INPUT: Final[int] = 2**18
+
+
+def parse_content_encoding(value: str, auto_decompress: bool) -> str | None:
+    """Parse a Content-Encoding header value into a decodable coding chain.
+
+    Returns the lowercased codings joined with "," in the order they were
+    applied when every listed coding is supported, or None when the payload
+    must be passed through as-is. A chain of more than MAX_CONTENT_CODINGS
+    supported codings raises ContentEncodingError when auto_decompress is
+    True: an explicit error beats handing compressed bytes to the caller,
+    while bounding the decompression amplification a peer can request.
+    """
+    if not value.isascii():
+        return None
+    enc = value.lower()
+    if enc in SUPPORTED_CONTENT_CODINGS:
+        return enc
+    if "," not in enc:
+        return None
+    # https://www.rfc-editor.org/info/rfc9110/#section-8.4-5
+    # https://www.rfc-editor.org/rfc/rfc9110.html#name-recipient-requirements
+    codings = [
+        c for c in (t.strip(" \t") for t in enc.split(",")) if c and c != "identity"
+    ]
+    if not codings or not SUPPORTED_CONTENT_CODINGS.issuperset(codings):
+        return None
+    if len(codings) > MAX_CONTENT_CODINGS:
+        if auto_decompress:
+            raise ContentEncodingError(
+                f"Content-Encoding lists more than {MAX_CONTENT_CODINGS} codings"
+            )
+        return None
+    return ",".join(codings)
 
 
 class RawRequestMessage(NamedTuple):
@@ -626,7 +676,7 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                 if token and token.isascii()
             }
 
-            if "close" in conn_tokens:
+            if _CONNECTION_CLOSE_RE.search(conn_values):
                 close_conn = True
             elif "keep-alive" in conn_tokens:
                 close_conn = False
@@ -635,12 +685,9 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
             if "upgrade" in conn_tokens and headers.get(hdrs.UPGRADE):
                 upgrade = True
 
-        # encoding
-        enc = headers.get(hdrs.CONTENT_ENCODING, "")
-        if enc.isascii():  # Must be checked before .lower()
-            enc = enc.lower()
-            if enc in {"gzip", "deflate", "br", "zstd"}:
-                encoding = enc
+        enc = headers.get(hdrs.CONTENT_ENCODING)
+        if enc is not None:
+            encoding = parse_content_encoding(enc, self._auto_decompress)
 
         # chunking
         te = headers.get(hdrs.TRANSFER_ENCODING)
@@ -1028,69 +1075,70 @@ class HttpPayloadParser:
                 chunk = self._chunk_tail + chunk
                 self._chunk_tail = b""
 
-            while chunk or self._more_data_available:
+            start = 0
+            end = len(chunk)
+            while start < end or self._more_data_available:
                 # read next chunk size
                 if self._chunk == ChunkState.PARSE_CHUNKED_SIZE:
-                    pos = chunk.find(SEP)
+                    pos = chunk.find(SEP, start)
                     if pos >= 0:
                         # Only chunk-size lines reach here; trailers enforce
                         # _max_field_size separately in PARSE_TRAILERS below.
-                        if pos > self._max_line_size:
-                            raise LineTooLong(chunk[:100] + b"...", self._max_line_size)
-                        i = chunk.find(CHUNK_EXT, 0, pos)
+                        if pos - start > self._max_line_size:
+                            raise LineTooLong(
+                                chunk[start : start + 100] + b"...", self._max_line_size
+                            )
+                        i = chunk.find(CHUNK_EXT, start, pos)
                         if i >= 0:
-                            size_b = chunk[:i]  # strip chunk-extensions
+                            size_b = chunk[start:i]  # strip chunk-extensions
                             # Verify no LF in the chunk-extension
                             if b"\n" in (ext := chunk[i:pos]):
-                                exc = TransferEncodingError(
+                                raise TransferEncodingError(
                                     f"Unexpected LF in chunk-extension: {ext!r}"
                                 )
-                                set_exception(self.payload, exc)
-                                raise exc
                         else:
-                            size_b = chunk[:pos]
+                            size_b = chunk[start:pos]
 
                         if self._lax:  # Allow whitespace in lax mode.
                             size_b = size_b.strip()
 
                         if not re.fullmatch(HEXDIGITS, size_b):
-                            exc = TransferEncodingError(
-                                chunk[:pos].decode("ascii", "surrogateescape")
+                            raise TransferEncodingError(
+                                chunk[start:pos].decode("ascii", "surrogateescape")
                             )
-                            set_exception(self.payload, exc)
-                            raise exc
                         size = int(bytes(size_b), 16)
 
-                        chunk = chunk[pos + len(SEP) :]
+                        start = pos + len(SEP)
                         if size == 0:  # eof marker
                             self._chunk = ChunkState.PARSE_TRAILERS
-                            if self._lax and chunk.startswith(b"\r"):
-                                chunk = chunk[1:]
+                            if self._lax and chunk.startswith(b"\r", start):
+                                start += 1
                         else:
                             self._chunk = ChunkState.PARSE_CHUNKED_CHUNK
                             self._chunk_size = size
                             self.payload.begin_http_chunk_receiving()
                     else:
-                        if b"\n" in chunk:
-                            exc = TransferEncodingError(
+                        if chunk.find(b"\n", start) >= 0:
+                            raise TransferEncodingError(
                                 "Bad chunk-size line ending, expected CRLF"
                             )
-                            set_exception(self.payload, exc)
-                            raise exc
-                        self._chunk_tail = chunk
+                        self._chunk_tail = chunk[start:]
                         return PayloadState.PAYLOAD_NEEDS_INPUT, b""
 
                 # read chunk and feed buffer
                 if self._chunk == ChunkState.PARSE_CHUNKED_CHUNK:
                     if self._paused:
                         self._paused = False
-                        self._chunk_tail = chunk
+                        self._chunk_tail = chunk[start:]
                         return PayloadState.PAYLOAD_HAS_PENDING_INPUT, b""
 
                     required = self._chunk_size
-                    self._chunk_size = max(required - len(chunk), 0)
-                    self._more_data_available = self.payload.feed_data(chunk[:required])
-                    chunk = chunk[required:]
+                    stop = min(start + required, end)
+                    self._chunk_size = required - (stop - start)
+                    self._more_data_available = self.payload.feed_data(
+                        chunk[start:stop]
+                    )
+                    start = stop
 
                     if self._more_data_available:
                         continue
@@ -1103,35 +1151,31 @@ class HttpPayloadParser:
 
                 # toss the CRLF at the end of the chunk
                 if self._chunk == ChunkState.PARSE_CHUNKED_CHUNK_EOF:
-                    if self._lax and chunk.startswith(b"\r"):
-                        chunk = chunk[1:]
-                    if chunk[: len(SEP)] == SEP:
-                        chunk = chunk[len(SEP) :]
+                    if self._lax and chunk.startswith(b"\r", start):
+                        start += 1
+                    if chunk.startswith(SEP, start):
+                        start += len(SEP)
                         self._chunk = ChunkState.PARSE_CHUNKED_SIZE
-                    elif len(chunk) >= len(SEP) or chunk != SEP[: len(chunk)]:
-                        exc = TransferEncodingError(
+                    elif end - start >= len(SEP) or chunk[start:] != SEP[: end - start]:
+                        raise TransferEncodingError(
                             "Chunk size mismatch: expected CRLF after chunk data"
                         )
-                        set_exception(self.payload, exc)
-                        raise exc
                     else:
-                        self._chunk_tail = chunk
+                        self._chunk_tail = chunk[start:]
                         return PayloadState.PAYLOAD_NEEDS_INPUT, b""
 
                 if self._chunk == ChunkState.PARSE_TRAILERS:
-                    pos = chunk.find(SEP)
+                    pos = chunk.find(SEP, start)
                     if pos < 0:  # No line found
-                        if b"\n" in chunk:
-                            exc = TransferEncodingError(
+                        if chunk.find(b"\n", start) >= 0:
+                            raise TransferEncodingError(
                                 "Bad trailer line ending, expected CRLF"
                             )
-                            set_exception(self.payload, exc)
-                            raise exc
-                        self._chunk_tail = chunk
+                        self._chunk_tail = chunk[start:]
                         return PayloadState.PAYLOAD_NEEDS_INPUT, b""
 
-                    line = chunk[:pos]
-                    chunk = chunk[pos + len(SEP) :]
+                    line = chunk[start:pos]
+                    start = pos + len(SEP)
                     if SEP == b"\n":  # For lax response parsing
                         line = line.rstrip(b"\r")
 
@@ -1154,7 +1198,7 @@ class HttpPayloadParser:
                         finally:
                             self._trailer_lines.clear()
                         self.payload.feed_eof()
-                        return PayloadState.PAYLOAD_COMPLETE, chunk
+                        return PayloadState.PAYLOAD_COMPLETE, chunk[start:]
 
         # Read all bytes until eof
         elif self._type == ParseState.PARSE_UNTIL_EOF:
@@ -1174,30 +1218,26 @@ class HttpPayloadParser:
         return PayloadState.PAYLOAD_NEEDS_INPUT, b""
 
 
-class DeflateBuffer:
-    """DeflateStream decompress stream and feed data into specified stream."""
+class _DecompressStage:
+    """One coding of a Content-Encoding chain and its decompressor."""
 
-    def __init__(
-        self,
-        out: StreamReader,
-        encoding: str | None,
-        max_decompress_size: int = DEFAULT_CHUNK_SIZE,
-    ) -> None:
-        self.out = out
-        self.size = 0
-        out.total_compressed_bytes = self.size
-        self.encoding = encoding
+    __slots__ = ("coding", "decompressor", "_chained", "_unpaid", "_started_decoding")
+
+    def __init__(self, coding: str, chained: bool) -> None:
+        self.coding = coding
+        self._chained = chained
+        self._unpaid = 0
         self._started_decoding = False
 
         self.decompressor: BrotliDecompressor | ZLibDecompressor | ZSTDDecompressor
-        if encoding == "br":
+        if coding == "br":
             if not HAS_BROTLI:
                 raise ContentEncodingError(
                     "Can not decode content-encoding: brotli (br). "
                     "Please install `Brotli`"
                 )
             self.decompressor = BrotliDecompressor()
-        elif encoding == "zstd":
+        elif coding == "zstd":
             if not HAS_ZSTD:
                 raise ContentEncodingError(
                     "Can not decode content-encoding: zstandard (zstd). "
@@ -1205,8 +1245,52 @@ class DeflateBuffer:
                 )
             self.decompressor = ZSTDDecompressor()
         else:
-            self.decompressor = ZLibDecompressor(encoding=encoding)
+            self.decompressor = ZLibDecompressor(encoding=coding)
 
+    def decompress(self, chunk: bytes, max_length: int) -> bytes:
+        # Inspect the first real byte once to choose the decompressor. An empty
+        # chunk (e.g. a chunk-size line arriving without body bytes) has no
+        # header to sniff, so skip it and wait for the first data byte.
+        if not self._started_decoding and chunk:
+            # RFC1950
+            # bits 0..3 = CM = 0b1000 = 8 = "deflate"
+            # bits 4..7 = CINFO = 1..7 = windows size.
+            if self.coding == "deflate" and chunk[0] & 0xF != 8:
+                # Change the decoder to decompress incorrectly compressed data
+                # Actually we should issue a warning about non-RFC-compliant data.
+                self.decompressor = ZLibDecompressor(
+                    encoding=self.coding, suppress_deflate_header=True
+                )
+            self._started_decoding = True
+        out = self.decompressor.decompress_sync(chunk, max_length=max_length)
+
+        # Ensure that chained encodings are still bound.
+        if self._chained:
+            self._unpaid = max(0, self._unpaid + len(chunk) - 2 * len(out))
+            if self._unpaid > MAX_UNPAID_CODING_INPUT:
+                raise ValueError(f"{self.coding} is not producing output for its input")
+        return out
+
+
+class DeflateBuffer:
+    """DeflateStream decompress stream and feed data into specified stream."""
+
+    def __init__(
+        self,
+        out: StreamReader,
+        encoding: str,
+        max_decompress_size: int = DEFAULT_CHUNK_SIZE,
+    ) -> None:
+        self.out = out
+        self.size = 0
+        out.total_compressed_bytes = self.size
+        self.encoding = encoding
+        # https://www.rfc-editor.org/info/rfc9110/#section-8.4-5
+        codings = [c.strip(" \t").lower() for c in encoding.split(",")]
+        self._stages = [
+            _DecompressStage(coding, chained=i > 0)
+            for i, coding in enumerate(reversed(codings))
+        ]
         self._max_decompress_size = max_decompress_size
 
     def set_exception(
@@ -1221,27 +1305,27 @@ class DeflateBuffer:
         self.size += len(chunk)
         self.out.total_compressed_bytes = self.size
 
-        # Inspect the first real byte once to choose the decompressor. An empty
-        # chunk (e.g. a chunk-size line arriving without body bytes) has no
-        # header to sniff, so skip it and wait for the first data byte.
-        if not self._started_decoding and chunk:
-            # RFC1950
-            # bits 0..3 = CM = 0b1000 = 8 = "deflate"
-            # bits 4..7 = CINFO = 1..7 = windows size.
-            if self.encoding == "deflate" and chunk[0] & 0xF != 8:
-                # Change the decoder to decompress incorrectly compressed data
-                # Actually we should issue a warning about non-RFC-compliant data.
-                self.decompressor = ZLibDecompressor(
-                    encoding=self.encoding, suppress_deflate_header=True
-                )
-            self._started_decoding = True
+        stages = self._stages
+        start = 0
+        if not chunk:
+            # Resume the walk at the stage nearest the output that still holds
+            # pending data: draining it before pumping earlier stages caps the
+            # input a stage can accumulate at one max_length-sized delivery.
+            for i in range(len(stages) - 1, 0, -1):
+                if stages[i].decompressor.data_available:
+                    start = i
+                    break
 
         low_water = self.out._low_water
         max_length = (
             0 if low_water >= sys.maxsize else max(self._max_decompress_size, low_water)
         )
+        delivery = min(max_length or MAX_UNPAID_CODING_INPUT, MAX_UNPAID_CODING_INPUT)
+        last = len(stages) - 1
         try:
-            chunk = self.decompressor.decompress_sync(chunk, max_length=max_length)
+            for i in range(start, len(stages)):
+                limit = max_length if i == last else delivery
+                chunk = stages[i].decompress(chunk, limit)
         except Exception:
             raise ContentEncodingError(
                 "Can not decode content-encoding: %s" % self.encoding
@@ -1249,19 +1333,23 @@ class DeflateBuffer:
 
         if chunk:
             self.out.feed_data(chunk)
-        return self.decompressor.data_available
+        return any(stage.decompressor.data_available for stage in stages)
 
     def feed_eof(self) -> None:
-        chunk = self.decompressor.flush()
-        # This should never contain data as we defer the call until exhausting
-        # the decompression. If .flush() is returning data, this may indicate a
-        # zip bomb vulnerability as it will decompress all remaining data at once.
-        assert not chunk
+        for stage in self._stages:
+            chunk = stage.decompressor.flush()
+            # This should never contain data as we defer the call until
+            # exhausting the decompression. If .flush() is returning data, this
+            # may indicate a zip bomb vulnerability as it will decompress all
+            # remaining data at once.
+            assert not chunk
 
-        if self.size > 0:
-            # decompressor is not brotli unless encoding is "br"
-            if self.encoding == "deflate" and not self.decompressor.eof:  # type: ignore[union-attr]
-                raise ContentEncodingError("deflate")
+            if self.size > 0 and not stage.decompressor.stream_complete:
+                # Every stage must end exactly on a stream/member boundary,
+                # or bytes were lost in transit.
+                raise ContentEncodingError(
+                    "Truncated stream for content-encoding: %s" % stage.coding
+                )
 
         self.out.feed_eof()
 

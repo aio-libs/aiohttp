@@ -307,6 +307,9 @@ ask to raise the status.
   Circuit breaker middleware for aiohttp clients with one breaker per host; it fails fast
   while a host is degraded and trips on failure rate or slow responses.
 
+- `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
+  Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+
 - `proxmint <https://proxmint.com/docs/python>`_
   Client middleware that rotates requests through a pool of proxies, dropping
   any that fail and retrying through the next.

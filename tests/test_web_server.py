@@ -1,6 +1,9 @@
 import asyncio
 import gc
+import logging
+import os
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from typing import Any, NoReturn
 from unittest import mock
@@ -9,6 +12,7 @@ import pytest
 from pytest_aiohttp import AiohttpClient, AiohttpRawServer, AiohttpServer
 
 from aiohttp import client, web
+from aiohttp.http import StreamWriter
 from aiohttp.http_exceptions import BadStatusLine
 
 
@@ -185,12 +189,26 @@ async def test_raw_server_does_not_swallow_base_exceptions(
         await cli.get("/path/to", timeout=client.ClientTimeout(10))
 
 
-async def test_raw_server_cancelled_in_write_eof(
-    aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
+@pytest.mark.parametrize(
+    ("exc_type", "logged"),
+    (
+        (
+            asyncio.CancelledError,
+            mock.call.debug("Ignored premature client disconnection"),
+        ),
+        (RuntimeError, mock.call.exception("Unhandled exception", exc_info=mock.ANY)),
+    ),
+    ids=("cancelled", "unhandled"),
+)
+async def test_raw_server_exception_in_write_eof(
+    exc_type: type[BaseException],
+    logged: mock._Call,
+    aiohttp_raw_server: AiohttpRawServer,
+    aiohttp_client: AiohttpClient,
 ) -> None:
     class MyResponse(web.Response):
         async def write_eof(self, data: bytes = b"") -> NoReturn:
-            raise asyncio.CancelledError("error")
+            raise exc_type("error")
 
     async def handler(request: web.BaseRequest) -> MyResponse:
         resp = MyResponse(text=str(request.rel_url))
@@ -198,14 +216,77 @@ async def test_raw_server_cancelled_in_write_eof(
 
     loop = asyncio.get_running_loop()
     loop.set_debug(True)
-    logger = mock.Mock()
+    logger = mock.create_autospec(logging.Logger, spec_set=True, instance=True)
     server = await aiohttp_raw_server(handler, logger=logger)
     cli = await aiohttp_client(server)  # type: ignore[var-annotated]
 
     with pytest.raises(client.ServerDisconnectedError):
         await cli.get("/path/to")
 
-    logger.debug.assert_called_with("Ignored premature client disconnection")
+    assert logged in logger.mock_calls
+
+
+@pytest.mark.parametrize(
+    "compressed", (True, False), ids=("compressed", "uncompressed")
+)
+@pytest.mark.parametrize("keeps_writing", (True, False))
+async def test_write_cancelled_in_handler(
+    compressed: bool,
+    keeps_writing: bool,
+    aiohttp_client: AiohttpClient,
+    slow_executor: ThreadPoolExecutor,
+) -> None:
+    sent = 0
+    transports: list[asyncio.Transport | None] = []
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        nonlocal sent
+        transports.append(request.transport)
+        resp = web.StreamResponse()
+        if compressed:
+            resp.enable_compression(web.ContentCoding.gzip)
+        writer = await resp.prepare(request)
+        if compressed:
+            assert isinstance(writer, StreamWriter)
+            assert writer._compress is not None
+            writer._compress._executor = slow_executor
+        chunk = os.urandom(65536)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(0):
+                # Compression yields to the executor straight away. Without it,
+                # nothing yields to the event loop until writing is paused.
+                while True:
+                    sent += len(chunk)
+                    await resp.write(chunk)
+        if keeps_writing:
+            with suppress(ConnectionResetError):
+                # Large enough to need another drain.
+                sent += len(chunk) * 2
+                await resp.write(chunk * 2)
+        return resp
+
+    async def ping(request: web.Request) -> web.Response:
+        transports.append(request.transport)
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    app.router.add_get("/ping", ping)
+    # Without decompression a corrupt body would be read without complaint.
+    cli = await aiohttp_client(app, auto_decompress=False)
+
+    async with cli.get("/") as resp:
+        assert resp.status == 200
+        if compressed:
+            with pytest.raises(client.ClientPayloadError):
+                await resp.read()
+        else:
+            assert len(await resp.read()) == sent
+    async with cli.get("/ping") as resp:
+        assert resp.status == 200
+
+    cancelled, following = transports
+    assert (cancelled is following) is not compressed
 
 
 async def test_raw_server_not_http_exception_debug(
@@ -371,6 +452,200 @@ async def test_no_handler_cancellation(unused_port_socket: socket.socket) -> Non
         assert done_event.is_set()
     finally:
         await asyncio.gather(runner.shutdown(), site.stop())
+
+
+async def test_response_returned_after_cancelled_prepare(
+    aiohttp_client: AiohttpClient, slow_executor: ThreadPoolExecutor
+) -> None:
+    """Test a handler that returns a response whose prepare() was cancelled.
+
+    The cancelled attempt wrote no headers, so the response must not count as
+    prepared, or the peer gets a body with no status line or headers on a
+    connection that is then reused.
+    """
+    body_thread_size = 1024
+    body = b"answer" * body_thread_size
+    transports: list[asyncio.Transport | None] = []
+
+    async def handler(request: web.Request) -> web.Response:
+        transports.append(request.transport)
+        resp = web.Response(
+            body=body, zlib_executor_size=body_thread_size, zlib_executor=slow_executor
+        )
+        resp.enable_compression(web.ContentCoding.gzip)
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0):
+                await resp.prepare(request)
+        return resp
+
+    async def ping(request: web.Request) -> web.Response:
+        transports.append(request.transport)
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    app.router.add_get("/ping", ping)
+    cli = await aiohttp_client(app)
+
+    async with cli.get("/") as resp:
+        assert resp.status == 200
+        assert resp.headers["Content-Encoding"] == "gzip"
+        assert await resp.read() == body
+    async with cli.get("/ping") as resp:
+        assert resp.status == 200
+
+    cancelled, reused = transports
+    assert cancelled is reused
+
+
+@pytest.mark.parametrize("compress", (False, True))
+async def test_raw_server_error_page_after_failed_prepare(
+    compress: bool, aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
+) -> None:
+    """Test the error page sent after prepare() failed on a streaming response.
+
+    The failed response had already set the writer up for its own body, which
+    must not carry over to the error page that is sent instead.
+    """
+    # disable debug mode not to print traceback
+    asyncio.get_running_loop().set_debug(False)
+
+    async def handler(request: web.BaseRequest) -> web.StreamResponse:
+        resp = web.StreamResponse(headers={"X-Injected": "a\r\nb"})
+        if compress:
+            resp.enable_compression(web.ContentCoding.gzip)
+        await resp.prepare(request)
+        assert False
+
+    logger = mock.Mock()
+    server = await aiohttp_raw_server(handler, logger=logger)
+    cli = await aiohttp_client(server)  # type: ignore[var-annotated]
+    resp = await cli.get("/path/to")
+    assert resp.status == 500
+    txt = await resp.text()
+    assert txt == "500 Internal Server Error\n\nServer got itself in trouble"
+
+
+@pytest.mark.parametrize("leftover", ("chunked", "compressed", "length"))
+async def test_other_response_after_failed_prepare(
+    leftover: str, aiohttp_client: AiohttpClient
+) -> None:
+    """Test a handler that sends another response after prepare() failed.
+
+    The failed response had already set the writer up for its own body, which
+    must not carry over, or the response sent instead is chunked, compressed
+    or cut short like it on a connection that is then reused.
+    """
+    transports: list[asyncio.Transport | None] = []
+    failures = [RuntimeError("signal failed")]
+
+    async def on_prepare(request: web.Request, response: web.StreamResponse) -> None:
+        if failures:
+            raise failures.pop()
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        transports.append(request.transport)
+        failed = web.StreamResponse()
+        if leftover == "compressed":
+            failed.enable_compression(web.ContentCoding.gzip)
+        elif leftover == "length":
+            failed.content_length = 2
+        with pytest.raises(RuntimeError, match="signal failed"):
+            await failed.prepare(request)
+
+        if leftover != "length":
+            return web.Response(text="fallback")
+        # Only an explicitly chunked response does not set a length of its own.
+        resp = web.StreamResponse()
+        resp.enable_chunked_encoding()
+        await resp.prepare(request)
+        await resp.write(b"fallback")
+        return resp
+
+    async def ping(request: web.Request) -> web.Response:
+        transports.append(request.transport)
+        return web.Response()
+
+    app = web.Application()
+    app.on_response_prepare.append(on_prepare)
+    app.router.add_get("/", handler)
+    app.router.add_get("/ping", ping)
+    cli = await aiohttp_client(app)
+
+    async with cli.get("/") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "fallback"
+    async with cli.get("/ping") as resp:
+        assert resp.status == 200
+
+    first, reused = transports
+    assert first is reused
+
+
+@pytest.mark.parametrize("compress", (False, True))
+async def test_raw_server_error_page_after_abandoned_response(
+    compress: bool, aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
+) -> None:
+
+    async def handler(request: web.BaseRequest) -> NoReturn:
+        resp = web.Response(text="abandoned")
+        resp.enable_chunked_encoding()
+        if compress:
+            resp.enable_compression(web.ContentCoding.gzip)
+        await resp.prepare(request)
+        raise RuntimeError("handler failed")
+
+    logger = mock.Mock()
+    server = await aiohttp_raw_server(handler, logger=logger)
+    cli = await aiohttp_client(server)  # type: ignore[var-annotated]
+    resp = await cli.get("/path/to")
+    assert resp.status == 500
+    txt = await resp.text()
+    # Whether a traceback follows depends on the debug mode.
+    assert txt.startswith("500 Internal Server Error\n\n")
+
+
+@pytest.mark.parametrize("leftover", ("chunked", "compressed", "length"))
+async def test_other_response_after_abandoned_response(
+    leftover: str, aiohttp_client: AiohttpClient
+) -> None:
+    transports: list[asyncio.Transport | None] = []
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        transports.append(request.transport)
+        abandoned = web.Response(text="ab")
+        if leftover != "length":
+            abandoned.enable_chunked_encoding()
+        if leftover == "compressed":
+            abandoned.enable_compression(web.ContentCoding.gzip)
+        await abandoned.prepare(request)
+
+        if leftover != "length":
+            return web.Response(text="fallback")
+        # Only an explicitly chunked response does not set a length of its own.
+        resp = web.StreamResponse()
+        resp.enable_chunked_encoding()
+        await resp.prepare(request)
+        await resp.write(b"fallback")
+        return resp
+
+    async def ping(request: web.Request) -> web.Response:
+        transports.append(request.transport)
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    app.router.add_get("/ping", ping)
+    cli = await aiohttp_client(app)
+
+    async with cli.get("/") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "fallback"
+    async with cli.get("/ping") as resp:
+        assert resp.status == 200
+
+    first, reused = transports
+    assert first is reused
 
 
 async def test_no_future_warning_on_disconnect_during_backpressure(

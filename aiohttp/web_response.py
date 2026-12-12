@@ -14,6 +14,7 @@ from multidict import CIMultiDict, istr
 
 from . import hdrs, payload
 from .abc import AbstractStreamWriter
+from .client_exceptions import ClientConnectionResetError
 from .compression_utils import MAX_SYNC_CHUNK_SIZE, ZLibCompressor
 from .helpers import (
     ETAG_ANY,
@@ -31,6 +32,7 @@ from .helpers import (
     validate_etag_value,
 )
 from .http import SERVER_SOFTWARE, HttpVersion10, HttpVersion11
+from .multipart import MultipartWriter
 from .payload import Payload
 from .typedefs import JSONBytesEncoder, JSONEncoder, LooseHeaders
 
@@ -85,6 +87,7 @@ class StreamResponse(
     _payload_writer: AbstractStreamWriter | None = None
     _eof_sent: bool = False
     _must_be_empty_body: bool | None = None
+    _discard_body = False
     _body_length = 0
     _send_headers_immediately = True
 
@@ -266,6 +269,16 @@ class StreamResponse(
                 "%a, %d %b %Y %H:%M:%S GMT", time.gmtime(math.ceil(value))
             )
         elif isinstance(value, datetime.datetime):
+            if value.utcoffset() is None:
+                warnings.warn(
+                    DeprecationWarning(
+                        "'last_modified' property received an offset-naive datetime, "
+                        "which is interpreted as UTC. This will raise an error in "
+                        "a future version. Please specify a timezone for your "
+                        "datetime object."
+                    ),
+                    stacklevel=2,
+                )
             if value.microsecond:
                 value = value.replace(microsecond=0) + datetime.timedelta(seconds=1)
             self._headers[hdrs.LAST_MODIFIED] = time.strftime(
@@ -331,9 +344,11 @@ class StreamResponse(
             return
         assert self._payload_writer is not None
         self._headers[hdrs.CONTENT_ENCODING] = coding.value
-        self._payload_writer.enable_compression(
-            coding.value, self._compression_strategy
-        )
+        # The compressor flushes a gzip/deflate stream at EOF, even when empty.
+        if not self._discard_body:
+            self._payload_writer.enable_compression(
+                coding.value, self._compression_strategy
+            )
         # Compressed payload may have different content length,
         # remove the header
         self._headers.popall(hdrs.CONTENT_LENGTH, None)
@@ -356,15 +371,33 @@ class StreamResponse(
         if self._payload_writer is not None:
             return self._payload_writer
         self._must_be_empty_body = must_be_empty_body(request.method, self.status)
+        self._discard_body = (
+            self._must_be_empty_body
+            and self.status != 101
+            and not (200 <= self.status < 300 and request.method == hdrs.METH_CONNECT)
+        )
         return await self._start(request)
 
     async def _start(self, request: "BaseRequest") -> AbstractStreamWriter:
         self._req = request
         writer = self._payload_writer = request._payload_writer
 
-        await self._prepare_headers()
-        await request._prepare_hook(self)
-        await self._write_headers()
+        try:
+            # An earlier response may have been prepared and then never sent,
+            # leaving the writer set up for it.
+            writer.reset()
+            await self._prepare_headers()
+            await request._prepare_hook(self)
+            await self._write_headers()
+        except BaseException:
+            # No headers were written, so the response must not be left looking
+            # prepared, otherwise its body could later be sent without them.
+            self._req = None
+            self._payload_writer = None
+            # Nor may the writer stay set up for this response, otherwise another
+            # one sent in its place would be chunked, compressed or cut short like it.
+            writer.reset()
+            raise
 
         return writer
 
@@ -457,6 +490,13 @@ class StreamResponse(
             raise RuntimeError("Cannot call write() after write_eof()")
         if self._payload_writer is None:
             raise RuntimeError("Cannot call write() before prepare()")
+        if self._discard_body:
+            assert self._req is not None
+            if self._req.transport is None:
+                raise ClientConnectionResetError("Cannot write to closing transport")
+            # Yield to event loop as we may not yield across writes after discarding body.
+            await asyncio.sleep(0)
+            return
 
         await self._payload_writer.write(data)
 
@@ -480,7 +520,7 @@ class StreamResponse(
 
         assert self._payload_writer is not None, "Response has not been started"
 
-        await self._payload_writer.write_eof(data)
+        await self._payload_writer.write_eof(b"" if self._discard_body else data)
         self._eof_sent = True
         self._req = None
         self._body_length = self._payload_writer.output_size
@@ -537,6 +577,8 @@ class Response(StreamResponse):
 
     _compressed_body: bytes | None = None
     _send_headers_immediately = False
+    _body_restarts = False
+    _body_written = False
 
     def __init__(
         self,
@@ -640,7 +682,11 @@ class Response(StreamResponse):
         # Note: When _body is a Payload (e.g. FilePayload), this may do blocking I/O
         # This is generally safe as most common payloads (BytesPayload, StringPayload)
         # don't do blocking I/O, but be careful with file-based payloads
-        return self._body.decode(self.charset or "utf-8")
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", "MultipartWriter.decode", DeprecationWarning
+            )
+            return self._body.decode(self.charset or "utf-8")
 
     @text.setter
     def text(self, text: str) -> None:
@@ -690,10 +736,29 @@ class Response(StreamResponse):
         if body is None or self._must_be_empty_body:
             await super().write_eof()
         elif isinstance(self._body, Payload):
-            try:
-                await self._body.write(self._payload_writer)
-            finally:
-                await self._body.close()
+            if self._body_restarts and self._payload_writer.length == 0:
+                # The interrupted write had reached the content length.
+                self._body_written = True
+            if not self._body_written:
+                if self._body_restarts:
+                    transport = self._req.transport
+                    if transport is not None:
+                        transport.close()
+                    raise ConnectionResetError(
+                        "Cannot write after a payload write was interrupted"
+                    )
+                try:
+                    await self._body.write(self._payload_writer)
+                except BaseException:
+                    # A payload that is not consumed can be replayed.
+                    # A multipart writer always repeats its boundaries.
+                    self._body_restarts = not self._body.consumed or isinstance(
+                        self._body, MultipartWriter
+                    )
+                    raise
+                finally:
+                    await self._body.close()
+                self._body_written = True
             await super().write_eof()
         else:
             await super().write_eof(cast(bytes, body))
