@@ -1,0 +1,3 @@
+Fixed flaky coverage of the server WebSocket heartbeat tests whose client
+never answers the PING, by disabling the PONG timeout that could end their
+handlers early on a slow run -- by :user:`Dreamsorcerer`.
