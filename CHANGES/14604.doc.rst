@@ -1,0 +1,4 @@
+Fixed parameter names in the reference documentation that did not match the
+code, for example ``ETag(value)``, ``Fingerprint(fingerprint)`` and
+``add_routes(routes)``, and removed parameters that no longer exist
+-- by :user:`thejesh23`.
