@@ -5,6 +5,7 @@ import gc
 import hashlib
 import json
 import socket
+import ssl
 import struct
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -36,6 +37,8 @@ from aiohttp.http import WS_KEY, WebSocketError, WSCloseCode
 async def _raw_ws_server(
     handler: Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]],
     sock: socket.socket,
+    *,
+    ssl_context: ssl.SSLContext | None = None,
 ) -> AsyncIterator[int]:
     """Serve one raw WebSocket peer and tear it down without waiting on it."""
     writers: list[asyncio.StreamWriter] = []
@@ -44,7 +47,7 @@ async def _raw_ws_server(
         writers.append(writer)
         await handler(reader, writer)
 
-    server = await asyncio.start_server(serve, sock=sock)
+    server = await asyncio.start_server(serve, sock=sock, ssl=ssl_context)
     try:
         yield sock.getsockname()[1]
     finally:
@@ -72,6 +75,23 @@ async def _accept_ws(
         b"Connection: Upgrade\r\n"
         b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n"
     )
+
+
+async def _read_ws_frame(reader: asyncio.StreamReader) -> tuple[int, bytes]:
+    """Read one (possibly masked) WebSocket frame from a raw peer."""
+    header = await reader.readexactly(2)
+    masked = bool(header[1] & 0x80)
+    length = header[1] & 0x7F
+    if length == 126:
+        length = int.from_bytes(await reader.readexactly(2), "big")
+    elif length == 127:
+        length = int.from_bytes(await reader.readexactly(8), "big")
+    mask = await reader.readexactly(4) if masked else b""
+    payload = bytearray(await reader.readexactly(length))
+    if masked:
+        for i in range(length):
+            payload[i] ^= mask[i % 4]
+    return header[0] & 0x0F, bytes(payload)
 
 
 class PatchableWebSocketDataQueue(WebSocketDataQueue):
@@ -1985,3 +2005,61 @@ async def test_tail_bounded_while_a_trace_callback_suspends(
                     assert tail_at_pause, "the buffer was never bounded"
                     # One read may already be in flight when the pause lands.
                     assert tail_at_pause[0] <= 2 * DEFAULT_CHUNK_SIZE
+
+
+async def test_wss_close_aborts_when_peer_skips_tls_shutdown(
+    unused_port_socket: socket.socket,
+    ssl_ctx: ssl.SSLContext,
+    client_ssl_ctx: ssl.SSLContext,
+) -> None:
+    """Closing a WSS client must not leak the socket if TLS shutdown never finishes.
+
+    After the WebSocket close handshake, ``ClientWebSocketResponse.close()``
+    used to start a graceful TLS shutdown and drop the connection from the
+    connector. ``session.close()`` then had nothing left to abort, so a peer
+    that keeps TCP open without sending close_notify left the selector
+    transport unclosed (#14700).
+    """
+    shutdown = asyncio.Event()
+    parked = asyncio.Event()
+
+    async def raw_server(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            await _accept_ws(reader, writer)
+            await writer.drain()
+            _opcode, payload = await _read_ws_frame(reader)
+            writer.write(bytes((0x81, len(payload))) + payload)
+            await writer.drain()
+            await _read_ws_frame(reader)
+            writer.write(b"\x88\x02" + WSCloseCode.OK.to_bytes(2, "big"))
+            await writer.drain()
+            # Stop reading so the client's TLS close_notify is never answered.
+            writer.transport.pause_reading()
+            parked.set()
+            await shutdown.wait()
+        except (ConnectionError, OSError, asyncio.IncompleteReadError):
+            return
+
+    async with _raw_ws_server(
+        raw_server, unused_port_socket, ssl_context=ssl_ctx
+    ) as port:
+        try:
+            session = aiohttp.ClientSession()
+            ws = await session.ws_connect(
+                f"wss://127.0.0.1:{port}/", ssl=client_ssl_ctx
+            )
+            await ws.send_str("hello")
+            assert await ws.receive_str() == "hello"
+            sock = ws.get_extra_info("socket")
+            assert sock is not None
+            await ws.close()
+            await session.close()
+            # abort()/connection_lost is scheduled with call_soon.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert parked.is_set()
+            assert sock.fileno() == -1
+        finally:
+            shutdown.set()
