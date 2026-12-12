@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import os
 import pathlib
 import socket
@@ -1199,7 +1200,7 @@ async def test_bad_request_payload(
 
         return web.Response()
 
-    logger = mock.Mock()
+    logger = mock.create_autospec(logging.Logger, spec_set=True, instance=True)
     app = web.Application()
     app.router.add_post("/", handler)
     server = await aiohttp_server(app, logger=logger)
