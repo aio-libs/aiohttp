@@ -707,11 +707,6 @@ level; the middleware below changes it to a ``debug`` level::
                 headers=exc.headers,
             )
 
-A parser error in the request body is raised when the body is read
-(e.g. by :meth:`~aiohttp.web.BaseRequest.post`), also as an
-:exc:`HTTPBadRequest` with the parser exception as its ``__cause__``,
-but is not logged.
-
 Request Body Stream Consumption
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
