@@ -33,7 +33,7 @@ from aiohttp.http_parser import (
     PayloadState,
 )
 from aiohttp.http_writer import HttpVersion
-from aiohttp.web_protocol import RequestHandler
+from aiohttp.web_protocol import RequestHandler, RequestPayloadError
 from aiohttp.web_server import Server
 
 try:
@@ -2740,14 +2740,14 @@ async def test_request_chunked_reject_bad_trailer(parser: HttpRequestParser) -> 
 
 
 def test_request_chunked_error_reaches_payload(
-    event_loop: asyncio.AbstractEventLoop,
-    server: Server[Request],
+    loop: asyncio.AbstractEventLoop,
+    server: Server,
     request_cls: type[HttpRequestParser],
 ) -> None:
-    protocol = RequestHandler(server, loop=event_loop)
+    protocol = RequestHandler(server, loop=loop)
     parser = request_cls(
         protocol,
-        event_loop,
+        loop,
         limit=DEFAULT_CHUNK_SIZE,
         payload_exception=RequestPayloadError,
     )
