@@ -43,6 +43,7 @@ from .helpers import (
     sentinel,
     set_exception,
 )
+from .http_exceptions import BadHttpMessage
 from .http_parser import RawRequestMessage
 from .http_writer import HttpVersion
 from .multipart import BodyPartReader, MultipartReader
@@ -84,6 +85,14 @@ class _CloneKwargs(TypedDict, total=False):
 # of many tiny parts exhaust the process's file descriptors; spooling bounds
 # that at ``client_max_size // _FILE_SPOOL_MAX_SIZE`` descriptors per request.
 _FILE_SPOOL_MAX_SIZE: Final[int] = 1024**2
+
+
+class _MultipartReader(MultipartReader):
+    async def next(self) -> MultipartReader | BodyPartReader | None:
+        try:
+            return await super().next()
+        except BadHttpMessage as exc:
+            raise HTTPBadRequest() from exc
 
 
 @frozen_dataclass_decorator
@@ -747,7 +756,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
     async def multipart(self) -> MultipartReader:
         """Return async iterator to process BODY as multipart."""
-        return MultipartReader(
+        return _MultipartReader(
             self._headers,
             self._payload,
             client_max_size=self._client_max_size,

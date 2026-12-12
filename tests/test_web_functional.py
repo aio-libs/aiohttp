@@ -363,6 +363,39 @@ async def test_multipart_client_max_size(aiohttp_client: AiohttpClient) -> None:
         assert resp.status == 413
 
 
+async def test_malformed_body_error_middleware(aiohttp_client: AiohttpClient) -> None:
+    async def error_middleware(
+        request: web.Request, handler: Handler
+    ) -> web.StreamResponse:
+        try:
+            return await handler(request)
+        except web.HTTPException as exc:
+            return web.json_response({"error": exc.reason}, status=exc.status)
+
+    async def handler(request: web.Request) -> web.Response:
+        await request.post()  # Should raise HTTPBadRequest
+        assert False
+
+    app = web.Application(middlewares=[error_middleware])
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    many = b"".join(b"X-%d: a\r\n" % i for i in range(130))
+    body = b"--b\r\n" + many + b"\r\n1\r\n--b--\r\n"
+    headers = {"Content-Type": "multipart/form-data; boundary=b"}
+    async with client.post("/", data=body, headers=headers) as resp:
+        assert resp.status == 400
+        assert await resp.json() == {"error": "Bad Request"}
+
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Encoding": "deflate",
+    }
+    async with client.post("/", data=b"not deflate", headers=headers) as resp:
+        assert resp.status == 400
+        assert await resp.json() == {"error": "Bad Request"}
+
+
 async def test_multipart_empty(aiohttp_client: AiohttpClient) -> None:
     with multipart.MultipartWriter() as writer:
         pass
