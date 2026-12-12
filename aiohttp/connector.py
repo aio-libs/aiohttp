@@ -557,14 +557,7 @@ class BaseConnector:
                         waiters.append(closed)
 
             for proto in self._acquired:
-                if (
-                    abort_ssl
-                    and proto.transport
-                    and proto.transport.get_extra_info("sslcontext") is not None
-                ):
-                    proto.abort()
-                else:
-                    proto.close()
+                proto.abort()
                 if closed := proto.closed:
                     waiters.append(closed)
 
