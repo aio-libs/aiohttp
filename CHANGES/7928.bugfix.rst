@@ -1,0 +1,4 @@
+Fixed :py:class:`~aiohttp.web.FileResponse` coercing a :class:`pathlib.Path`
+subclass into a plain ``pathlib.Path``, which discarded the subclass overrides
+and made path implementations backed by storage other than the local filesystem
+fail with ``404 Not Found`` -- by :user:`iruzen-dono`.
