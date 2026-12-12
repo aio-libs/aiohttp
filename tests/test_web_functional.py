@@ -2615,6 +2615,32 @@ async def test_post_max_client_size_counts_multipart_headers(
         assert resp.status == 413
 
 
+async def test_multipart_client_max_size_counts_total_body(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        reader = await request.multipart()
+        assert isinstance(reader, multipart.MultipartReader)
+        part = await reader.next()
+        while part is not None:
+            await part.release()
+            part = await reader.next()
+        return web.Response(text="ok")
+
+    app = web.Application(client_max_size=100)
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    # Every part is well below the limit on its own, but the body as a whole
+    # is not, so the request must be rejected.
+    body = _multipart_file_parts(30)
+    assert len(body) > 100
+    async with client.post(
+        "/", data=body, headers={CONTENT_TYPE: "multipart/form-data; boundary=b"}
+    ) as resp:
+        assert resp.status == 413
+
+
 @pytest.mark.parametrize(
     "max_size",
     (_FILE_SPOOL_MAX_SIZE, 2 * _FILE_SPOOL_MAX_SIZE),
@@ -2763,7 +2789,7 @@ async def test_response_with_bodypart(aiohttp_client: AiohttpClient) -> None:
         part = await reader.next()
         return web.Response(body=part)
 
-    app = web.Application(client_max_size=2)
+    app = web.Application(client_max_size=1024)
     app.router.add_post("/", handler)
     client = await aiohttp_client(app)
 
@@ -2789,7 +2815,7 @@ async def test_response_with_bodypart_named(
         part = await reader.next()
         return web.Response(body=part)
 
-    app = web.Application(client_max_size=2)
+    app = web.Application(client_max_size=1024)
     app.router.add_post("/", handler)
     client = await aiohttp_client(app)
 
@@ -2817,7 +2843,7 @@ async def test_response_with_bodypart_invalid_name(
         part = await reader.next()
         return web.Response(body=part)
 
-    app = web.Application(client_max_size=2)
+    app = web.Application(client_max_size=1024)
     app.router.add_post("/", handler)
     client = await aiohttp_client(app)
 

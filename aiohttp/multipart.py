@@ -864,6 +864,11 @@ class MultipartReader:
             return None  # type: ignore[unreachable]
 
         part = await self.fetch_next_part()
+        # The limit applies to the whole request body, not to a single part,
+        # so it has to be checked before the part is handed out. Otherwise a
+        # body made of many small parts is accepted no matter its size.
+        if 0 < self._client_max_size < self._content.total_bytes:
+            raise self._max_size_error_cls(self._client_max_size)
         # https://datatracker.ietf.org/doc/html/rfc7578#section-4.6
         if (
             self._last_part is None
