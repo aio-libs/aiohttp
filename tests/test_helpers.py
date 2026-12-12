@@ -104,6 +104,11 @@ def test_parse_mimetype(mimetype: str, expected: helpers.MimeType) -> None:
     assert result == expected
 
 
+def test_parse_mimetype_empty_parameter_key_is_skipped() -> None:
+    result = helpers.parse_mimetype("text/html; =bar; charset=utf-8")
+    assert result.parameters == MultiDictProxy(MultiDict({"charset": "utf-8"}))
+
+
 # ------------------- parse_content_type ------------------------------
 
 
@@ -582,6 +587,15 @@ def test_content_disposition_bad_type() -> None:
         helpers.content_disposition_header("foo\x00bar")
     with pytest.raises(ValueError):
         helpers.content_disposition_header("")
+
+
+def test_content_disposition_noquote_rejects_crlf() -> None:
+    # quote_fields=False must not let CR/LF through raw into the header.
+    for bad in ("file\r\nname", "file\nname", "file\rname"):
+        with pytest.raises(ValueError, match="CR/LF"):
+            helpers.content_disposition_header(
+                "attachment", quote_fields=False, params={"filename": bad}
+            )
 
 
 def test_set_content_disposition_bad_param() -> None:
