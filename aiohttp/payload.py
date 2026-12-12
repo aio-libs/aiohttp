@@ -1,4 +1,5 @@
 import asyncio
+import codecs
 import enum
 import io
 import json
@@ -723,6 +724,7 @@ class IOBasePayload(Payload):
 class TextIOPayload(IOBasePayload):
     _value: io.TextIOBase
     # _autoclose = False (inherited) - Has text file handle that needs explicit closing
+    _encoder: codecs.IncrementalEncoder | None = None
 
     def __init__(
         self,
@@ -751,6 +753,32 @@ class TextIOPayload(IOBasePayload):
             **kwargs,
         )
 
+    @property
+    def size(self) -> int | None:
+        """Size unknown as file bytes get re-encoded for a text stream."""
+        return None
+
+    def _encode(self, chunk: str) -> bytes:
+        """Encode one chunk with a single encoder for the whole stream.
+
+        A fresh encoder per chunk repeats the BOM of utf-16/utf-32 at every
+        chunk boundary and resets the shift state of stateful codecs, so one
+        incremental encoder spans the stream and is flushed once at EOF.
+        """
+        if chunk:
+            if self._encoder is None:
+                self._encoder = codecs.getincrementalencoder(
+                    self._encoding or "utf-8"
+                )()
+            return self._encoder.encode(chunk)
+        # An empty read means EOF. Flush the encoder once and drop it, so a
+        # stream that wrote nothing stays empty rather than emitting a lone BOM,
+        # and the write loop still sees a genuine end-of-stream marker.
+        if self._encoder is None:
+            return b""
+        encoder, self._encoder = self._encoder, None
+        return encoder.encode("", final=True)
+
     def _read_and_available_len(
         self, remaining_content_len: int | None
     ) -> tuple[int | None, bytes]:
@@ -777,14 +805,18 @@ class TextIOPayload(IOBasePayload):
         """
         self._set_or_restore_start_position()
         size = self.size
-        chunk = self._value.read(
-            min(
-                DEFAULT_CHUNK_SIZE,
-                size or DEFAULT_CHUNK_SIZE,
-                remaining_content_len or DEFAULT_CHUNK_SIZE,
+        # Start of a pass over the stream, so drop any encoder left behind by a
+        # previous write.
+        self._encoder = None
+        return size, self._encode(
+            self._value.read(
+                min(
+                    DEFAULT_CHUNK_SIZE,
+                    size or DEFAULT_CHUNK_SIZE,
+                    remaining_content_len or DEFAULT_CHUNK_SIZE,
+                )
             )
         )
-        return size, chunk.encode(self._encoding) if self._encoding else chunk.encode()
 
     def _read(self, remaining_content_len: int | None) -> bytes:
         """
@@ -804,8 +836,9 @@ class TextIOPayload(IOBasePayload):
         the specified encoding (or UTF-8 if none was provided).
 
         """
-        chunk = self._value.read(remaining_content_len or DEFAULT_CHUNK_SIZE)
-        return chunk.encode(self._encoding) if self._encoding else chunk.encode()
+        return self._encode(
+            self._value.read(remaining_content_len or DEFAULT_CHUNK_SIZE)
+        )
 
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str:
         """
