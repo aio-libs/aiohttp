@@ -733,6 +733,8 @@ class RequestHandler(BaseProtocol):
                         except (asyncio.CancelledError, TimeoutError):
                             if (t := asyncio.current_task()) and t.cancelling():
                                 raise
+                        except RequestPayloadError:
+                            pass  # Malformed body, so the connection is closed below.
 
                     # if payload still uncompleted
                     if not payload.is_eof() and not self._force_close:
