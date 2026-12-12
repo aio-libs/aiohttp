@@ -1,5 +1,6 @@
 import asyncio
 import gc
+import logging
 import os
 import socket
 from concurrent.futures import ThreadPoolExecutor
@@ -644,7 +645,7 @@ async def test_raw_server_other_response_after_started_response(
             raise web.HTTPBadRequest()
         return web.Response()
 
-    logger = mock.Mock()
+    logger = mock.create_autospec(logging.Logger, spec_set=True, instance=True)
     server = await aiohttp_raw_server(handler, logger=logger)
     cli = await aiohttp_client(server)  # type: ignore[var-annotated]
     async with cli.get("/path/to") as resp:
