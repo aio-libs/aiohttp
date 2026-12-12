@@ -299,6 +299,39 @@ async def test_del_empty_connector() -> None:
     assert not exc_handler.called
 
 
+@pytest.mark.parametrize("debug", (False, True))
+async def test_del_called_directly(key: ConnectionKey, debug: bool) -> None:
+    """Test every branch of __del__() without relying on the garbage collector.
+
+    PyPy runs most finalizers from inside the trace function, hidden from coverage.
+    """
+    loop = asyncio.get_running_loop()
+    # Debug mode is only needed while the source traceback is captured.
+    loop.set_debug(debug)
+    conn = aiohttp.BaseConnector()
+    loop.set_debug(False)
+    exc_handler = mock.Mock()
+    loop.set_exception_handler(exc_handler)
+
+    conn.__del__()
+    exc_handler.assert_not_called()
+
+    proto = create_mocked_conn(loop, should_close=False)
+    conn._release(key, proto)
+    with pytest.warns(ResourceWarning, match="Unclosed connector"):
+        conn.__del__()
+
+    assert conn.closed
+    proto.close.assert_called_once_with()
+    msg = {"connector": conn, "connections": mock.ANY, "message": "Unclosed connector"}
+    if debug:
+        msg["source_traceback"] = mock.ANY
+    exc_handler.assert_called_once_with(loop, msg)
+
+    conn.__del__()
+    exc_handler.assert_called_once()
+
+
 async def test_create_conn() -> None:
     conn = aiohttp.BaseConnector()
     with pytest.raises(NotImplementedError):
