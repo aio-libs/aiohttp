@@ -1961,9 +1961,8 @@ async def test_upgrade_tail_is_byte_limited(
         await asyncio.wait_for(handler_started.wait(), 1)
 
         async def send_until_paused() -> None:
+            # Stopped by the cancellation below once reading is paused.
             for _ in range(chunks):  # pragma: no branch
-                if reading_paused.is_set():
-                    break
                 writer.write(chunk)
                 await writer.drain()
 
