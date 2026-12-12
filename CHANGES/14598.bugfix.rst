@@ -1,4 +1,5 @@
-Fixed ``AccessLogger`` raising :exc:`KeyError` for
-every connection when the access log format contained ``%{FOO}e`` or
-``%O``, which are no longer supported and are now logged literally
+Fixed a :exc:`KeyError` during access logger initialization when the log format
+contained the unsupported directives ``%{FOO}e`` or ``%O``. These directives
+are now logged as literal text.
+
 -- by :user:`SHURIKA6`.
