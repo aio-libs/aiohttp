@@ -2895,7 +2895,7 @@ async def test_response_context_manager_error(aiohttp_server) -> None:
     await session.close()
 
 
-async def aiohttp_client_api_context_manager(aiohttp_server):
+async def test_client_api_context_manager(aiohttp_server):
     async def handler(request):
         return web.Response()
 
