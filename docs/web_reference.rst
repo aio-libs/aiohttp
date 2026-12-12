@@ -1885,12 +1885,26 @@ Application and Router
       *variable rule* like ``'/a/{var}'`` (see
       :ref:`handling variable paths <aiohttp-web-variable-handler>`)
 
+      Registering routes for the same *path* consecutively, with the
+      same *name*, merges them into a single resource. Registering a
+      resource for a *path* that already has one in any other way
+      emits a :exc:`UserWarning`, as the new resource will not be
+      merged with the existing one. The same applies to the route
+      registration shortcuts such as :meth:`add_route` and
+      :meth:`add_post`, which call this method.
+
       :param str path: resource path spec.
 
       :param str name: optional resource name.
 
       :return: created resource instance (:class:`PlainResource` or
                :class:`DynamicResource`).
+
+      .. versionchanged:: 4.0
+
+         A :exc:`UserWarning` is emitted when a resource is registered
+         for a *path* that already has a resource but cannot be merged
+         with it.
 
    .. method:: add_route(method, path, handler, *, \
                          name=None, expect_handler=None)
