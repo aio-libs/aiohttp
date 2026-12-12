@@ -560,6 +560,81 @@ async def test_release_ssl_transport(ssl_key: ConnectionKey) -> None:
         await conn.close()
 
 
+async def test_release_ssl_should_close_aborts_when_shutdown_timeout_zero(
+    ssl_key: ConnectionKey,
+) -> None:
+    """Released SSL connections are aborted so a hanging TLS shutdown cannot leak."""
+    conn = aiohttp.TCPConnector()
+    proto = create_mocked_conn(asyncio.get_running_loop())
+    transport = mock.Mock()
+    transport.get_extra_info.return_value = ssl.create_default_context()
+    proto.transport = transport
+    conn._acquired.add(proto)
+
+    conn._release(ssl_key, proto, should_close=True)
+
+    proto.abort.assert_called_once()
+    proto.close.assert_not_called()
+    await conn.close()
+
+
+async def test_release_ssl_should_close_aborts_tls_transport_without_ssl_key(
+    key: ConnectionKey,
+) -> None:
+    """TLS is taken from the transport, not ConnectionKey.is_ssl."""
+    conn = aiohttp.TCPConnector()
+    proto = create_mocked_conn(asyncio.get_running_loop())
+    transport = mock.Mock()
+    transport.get_extra_info.return_value = ssl.create_default_context()
+    proto.transport = transport
+    conn._acquired.add(proto)
+
+    conn._release(key, proto, should_close=True)
+
+    proto.abort.assert_called_once()
+    proto.close.assert_not_called()
+    await conn.close()
+
+
+async def test_release_should_close_does_not_abort_mocked_plain_transport(
+    ssl_key: ConnectionKey,
+) -> None:
+    """A mocked or plain transport is not treated as TLS, even for an https key."""
+    conn = aiohttp.TCPConnector()
+    proto = create_mocked_conn(asyncio.get_running_loop())
+    transport = mock.Mock()
+    # Mock.get_extra_info() returns a truthy Mock unless configured.
+    proto.transport = transport
+    conn._acquired.add(proto)
+
+    conn._release(ssl_key, proto, should_close=True)
+
+    proto.close.assert_called_once()
+    proto.abort.assert_not_called()
+    await conn.close()
+
+
+async def test_release_ssl_should_close_uses_close_when_shutdown_timeout_nonzero(
+    ssl_key: ConnectionKey,
+) -> None:
+    """A non-zero ssl_shutdown_timeout still starts a graceful TLS close."""
+    with pytest.warns(
+        DeprecationWarning, match="ssl_shutdown_timeout parameter is deprecated"
+    ):
+        conn = aiohttp.TCPConnector(ssl_shutdown_timeout=1.0)
+    proto = create_mocked_conn(asyncio.get_running_loop())
+    transport = mock.Mock()
+    transport.get_extra_info.return_value = ssl.create_default_context()
+    proto.transport = transport
+    conn._acquired.add(proto)
+
+    conn._release(ssl_key, proto, should_close=True)
+
+    proto.close.assert_called_once()
+    proto.abort.assert_not_called()
+    await conn.close()
+
+
 async def test_release_already_closed(key: ConnectionKey) -> None:
     conn = aiohttp.BaseConnector()
 
