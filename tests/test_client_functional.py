@@ -2484,10 +2484,12 @@ async def test_expect100_continue_with_none_payload(
     # POST request with expect100=True but no body (data=None)
     async with client.post("/", expect100=True, data=None) as resp:
         assert resp.status == 200
+        # Expect handler should still be called even with no body.
+        # Asserted before read(): when read() has to await the cancelled writer,
+        # Python 3.11 fails to trace the lines after it, so their coverage
+        # depends on timing. https://github.com/python/cpython/issues/106749
+        assert expect_received
         assert await resp.read() == b"OK"
-
-    # Expect handler should still be called even with no body
-    assert expect_received
 
 
 @pytest.mark.usefixtures("parametrize_zlib_backend")
