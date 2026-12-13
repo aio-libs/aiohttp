@@ -983,14 +983,38 @@ class TestMultipartReader:
             assert await part.read() == b"--B--x"
             assert await reader.next() is None
 
+    async def test_boundary_prefix_line_readline(self) -> None:
+        """readline() returns boundary-prefix lines as content lines."""
+        with Stream(
+            b"--B\r\n"
+            b'Content-Disposition: form-data; name="x"\r\n'
+            b"\r\n"
+            b"--Bnotboundary\r\n"
+            b"line3\r\n"
+            b"--B--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/form-data;boundary=B"}, stream
+            )
+            part = await reader.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.readline() == b"--Bnotboundary\r\n"
+            assert await part.readline() == b"line3"
+            assert await part.readline() == b""
+            assert await reader.next() is None
+
     async def test_boundary_at_eof_during_read(self) -> None:
         """EOF arriving while a boundary verdict is undecided ends the part."""
 
         class EofDuringReadStream(StreamReader):
             def __init__(self) -> None:
+                super().__init__(
+                    mock.Mock(spec=BaseProtocol),
+                    DEFAULT_CHUNK_SIZE,
+                    loop=asyncio.get_running_loop(),
+                )
                 self.content = [
-                    b"--B\r\n",
-                    b'Content-Disposition: form-data; name="x"\r\n',
+                    b"--B\r\n" b'Content-Disposition: form-data; name="x"\r\n',
                     b"\r\n",
                     b"body",
                     b"\r\n--B\r",
@@ -1009,24 +1033,30 @@ class TestMultipartReader:
                 line = b""
                 while self.content and b"\n" not in line:
                     line += self.content.pop(0)
-                line, *extra = line.split(b"\n", maxsplit=1)
-                if extra and extra[0]:
-                    self.content.insert(0, extra[0])
+                if b"\n" not in line:
+                    # Partial line at EOF, as a real stream returns it.
+                    return line
+                line, extra = line.split(b"\n", maxsplit=1)
+                if extra:
+                    self.content.insert(0, extra)
                 return line + b"\n"
 
             def unread_data(self, data: bytes) -> None:
-                if self.content:
-                    self.content[0] = data + self.content[0]
-                else:
-                    self.content.append(data)
+                self.content.insert(0, data)
 
+        stream = EofDuringReadStream()
         reader = aiohttp.MultipartReader(
-            {CONTENT_TYPE: "multipart/form-data;boundary=B"}, EofDuringReadStream()
+            {CONTENT_TYPE: "multipart/form-data;boundary=B"}, stream
         )
         part = await reader.next()
         assert isinstance(part, BodyPartReader)
         assert await part.read() == b"body"
         assert part.at_eof()
+        # The undecided boundary bytes are pushed back for the next part,
+        # which is empty because the input ends right after them.
+        assert stream.content == [b"--B\r"]
+        part = await reader.next()
+        assert isinstance(part, BodyPartReader)
 
     async def test_read_boundary_across_chunks(self) -> None:
         class SplitBoundaryStream(StreamReader):
