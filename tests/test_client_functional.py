@@ -1347,6 +1347,57 @@ async def test_request_exception_cleanup_with_no_total_timeout(
         await client.get("/", raise_for_status=True)
 
 
+async def test_total_timeout_excludes_pool_queue_wait(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """The total timeout starts once a connection is acquired.
+
+    Time spent waiting for a free connection in the pool must not count
+    toward ``total``; the ``connect`` timeout bounds that wait instead.
+    """
+
+    async def handler(request: web.Request) -> web.Response:
+        await asyncio.sleep(0.4)
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app, connector=aiohttp.TCPConnector(limit=1))
+
+    first = asyncio.create_task(client.get("/"))
+    await asyncio.sleep(0.05)
+    # Queue wait (~0.35s) plus execution (~0.4s) exceeds total=0.6, but
+    # execution alone does not, so the request must succeed.
+    async with client.get("/", timeout=aiohttp.ClientTimeout(total=0.6)) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "ok"
+    resp_first = await first
+    assert resp_first.status == 200
+    resp_first.release()
+
+
+async def test_connect_timeout_bounds_pool_queue_wait(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """Waiting for a free connection is bounded by the connect timeout."""
+
+    async def handler(request: web.Request) -> web.Response:
+        await asyncio.sleep(0.4)
+        return web.Response(text="ok")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app, connector=aiohttp.TCPConnector(limit=1))
+
+    first = asyncio.create_task(client.get("/"))
+    await asyncio.sleep(0.05)
+    with pytest.raises(aiohttp.ConnectionTimeoutError):
+        await client.get("/", timeout=aiohttp.ClientTimeout(total=5, connect=0.1))
+    resp_first = await first
+    assert resp_first.status == 200
+    resp_first.release()
+
+
 async def test_timeout_on_reading_data(
     aiohttp_client: AiohttpClient, mocker: MockerFixture
 ) -> None:
