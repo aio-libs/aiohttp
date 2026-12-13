@@ -240,6 +240,18 @@ async def test_bytes_payload_write_with_length_truncated() -> None:
     assert len(writer.get_written_bytes()) == 5
 
 
+async def test_bytes_payload_plain_memoryview() -> None:
+    """Plain byte memoryviews keep their size, decoding, and writes."""
+    p = payload.BytesPayload(memoryview(b"abcdefgh"))
+    writer = MockStreamWriter()
+
+    assert p.size == 8
+    assert p.decode() == "abcdefgh"
+    assert await p.as_bytes() == b"abcdefgh"
+    await p.write_with_length(writer, 4)
+    assert writer.get_written_bytes() == b"abcd"
+
+
 async def test_bytes_payload_typed_memoryview_write_with_length() -> None:
     """Typed memoryviews are truncated by bytes, not by elements."""
     p = payload.BytesPayload(memoryview(b"abcdefgh").cast("H"))
