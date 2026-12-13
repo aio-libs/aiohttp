@@ -338,7 +338,7 @@ class Payload(ABC):
 
 
 class BytesPayload(Payload):
-    _value: bytes
+    _value: bytes | bytearray | memoryview[Any]
     # _consumed = False (inherited) - Bytes are immutable and can be reused
     _autoclose = True  # No file handle, just bytes in memory
 
@@ -352,6 +352,13 @@ class BytesPayload(Payload):
 
         if isinstance(value, memoryview):
             self._size = value.nbytes
+            if value.ndim != 1 or value.itemsize != 1:
+                # Normalize to a byte view so that slicing counts bytes
+                # rather than elements of the original format.
+                try:
+                    self._value = value.cast("c")
+                except (TypeError, ValueError):
+                    self._value = value.tobytes()
         elif isinstance(value, (bytes, bytearray)):
             self._size = len(value)
         else:
@@ -367,7 +374,7 @@ class BytesPayload(Payload):
             )
 
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str:
-        return self._value.decode(encoding, errors)
+        return bytes(self._value).decode(encoding, errors)
 
     async def as_bytes(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
         """
@@ -376,7 +383,7 @@ class BytesPayload(Payload):
         This method returns the raw bytes content of the payload.
         It is equivalent to accessing the _value attribute directly.
         """
-        return self._value
+        return bytes(self._value)
 
     async def write(self, writer: AbstractStreamWriter) -> None:
         """
