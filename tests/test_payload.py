@@ -268,6 +268,14 @@ async def test_bytes_payload_multidimensional_memoryview() -> None:
     assert p.size == 8
 
 
+async def test_bytes_payload_non_contiguous_memoryview() -> None:
+    """Non-contiguous views fall back to a bytes copy."""
+    p = payload.BytesPayload(memoryview(b"abcdefgh").cast("H")[::2])
+    assert p.size == 4
+    assert p.decode() == "abef"
+    assert await p.as_bytes() == b"abef"
+
+
 async def test_iobase_payload_write_with_length_no_limit() -> None:
     """Test IOBasePayload writing with no content length limit."""
     data = b"0123456789"
