@@ -240,6 +240,34 @@ async def test_bytes_payload_write_with_length_truncated() -> None:
     assert len(writer.get_written_bytes()) == 5
 
 
+async def test_bytes_payload_typed_memoryview_write_with_length() -> None:
+    """Typed memoryviews are truncated by bytes, not by elements."""
+    p = payload.BytesPayload(memoryview(b"abcdefgh").cast("H"))
+    writer = MockStreamWriter()
+
+    await p.write_with_length(writer, 4)
+    assert writer.get_written_bytes() == b"abcd"
+
+
+async def test_bytes_payload_typed_memoryview_decode_and_as_bytes() -> None:
+    """Typed memoryviews decode and return bytes like plain bytes."""
+    p = payload.BytesPayload(memoryview(b"abcdefgh").cast("H"))
+    assert p.decode() == "abcdefgh"
+    result = await p.as_bytes()
+    assert isinstance(result, bytes)
+    assert result == b"abcdefgh"
+
+
+async def test_bytes_payload_multidimensional_memoryview() -> None:
+    """Multidimensional memoryviews write their raw bytes."""
+    p = payload.BytesPayload(memoryview(b"abcdefgh").cast("H", [2, 2]))
+    writer = MockStreamWriter()
+
+    await p.write_with_length(writer, 3)
+    assert writer.get_written_bytes() == b"abc"
+    assert p.size == 8
+
+
 async def test_iobase_payload_write_with_length_no_limit() -> None:
     """Test IOBasePayload writing with no content length limit."""
     data = b"0123456789"
