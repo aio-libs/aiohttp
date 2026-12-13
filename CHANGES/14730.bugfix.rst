@@ -1,1 +1,1 @@
-Fixed :py:attr:`aiohttp.web.BaseRequest.if_match` and :py:attr:`aiohttp.web.BaseRequest.if_none_match` to recognize the ``*`` wildcard ETag when surrounded by whitespace.
+Fixed :py:attr:`aiohttp.web.BaseRequest.if_match` and :py:attr:`aiohttp.web.BaseRequest.if_none_match` to recognize the ``*`` wildcard ETag when surrounded by whitespace -- by :user:`SamuelIVX`.
