@@ -947,6 +947,42 @@ class TestMultipartReader:
             with pytest.raises(ValueError):
                 await reader.next()
 
+    async def test_boundary_prefix_line_is_part_content(self) -> None:
+        """A line starting with the boundary prefix is content, not a delimiter."""
+        with Stream(
+            b"--B\r\n"
+            b'Content-Disposition: form-data; name="x"\r\n'
+            b"\r\n"
+            b"line1\r\n"
+            b"--Bnotboundary\r\n"
+            b"line3\r\n"
+            b"--B--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/form-data;boundary=B"}, stream
+            )
+            part = await reader.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.read() == b"line1\r\n--Bnotboundary\r\nline3"
+            assert await reader.next() is None
+
+    async def test_final_boundary_prefix_line_is_part_content(self) -> None:
+        """A line like the final boundary plus junk is content, not a delimiter."""
+        with Stream(
+            b"--B\r\n"
+            b'Content-Disposition: form-data; name="x"\r\n'
+            b"\r\n"
+            b"--B--x\r\n"
+            b"--B--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/form-data;boundary=B"}, stream
+            )
+            part = await reader.next()
+            assert isinstance(part, BodyPartReader)
+            assert await part.read() == b"--B--x"
+            assert await reader.next() is None
+
     async def test_read_boundary_across_chunks(self) -> None:
         class SplitBoundaryStream(StreamReader):
             def __init__(self) -> None:
