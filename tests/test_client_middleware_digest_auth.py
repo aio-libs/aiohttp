@@ -1421,6 +1421,129 @@ async def test_does_not_answer_cross_origin_challenge_without_redirect(
     assert other_auth_headers == [None]
 
 
+async def test_admitted_origin_cannot_extend_protection_space(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Only the anchor origin's ``domain`` directive admits other origins.
+
+    An origin the anchor admitted may issue its own challenge, which is
+    answered and scopes the protection space to that origin alone: the
+    ``domain`` it advertises must not admit a third origin.
+    """
+    third_auth_headers: list[str | None] = []
+
+    async def third_handler(request: Request) -> Response:
+        third_auth_headers.append(request.headers.get(hdrs.AUTHORIZATION))
+        return Response(
+            status=401,
+            headers={hdrs.WWW_AUTHENTICATE: 'Digest realm="third", nonce="t1"'},
+        )
+
+    third_app = Application()
+    third_app.router.add_get("/", third_handler)
+    third_server = await aiohttp_server(third_app)
+    third_origin = str(third_server.make_url("/").origin())
+
+    admitted_auth_headers: list[str | None] = []
+
+    async def admitted_handler(request: Request) -> Response:
+        auth_header = request.headers.get(hdrs.AUTHORIZATION)
+        admitted_auth_headers.append(auth_header)
+        if auth_header is None or 'nonce="a1"' not in auth_header:
+            challenge = f'Digest realm="admitted", nonce="a1", domain="{third_origin}/"'
+            return Response(status=401, headers={hdrs.WWW_AUTHENTICATE: challenge})
+        return Response(text="admitted")
+
+    admitted_app = Application()
+    admitted_app.router.add_get("/", admitted_handler)
+    admitted_server = await aiohttp_server(admitted_app)
+    admitted_origin = str(admitted_server.make_url("/").origin())
+
+    anchor_auth_headers: list[str | None] = []
+
+    async def anchor_handler(request: Request) -> Response:
+        auth_header = request.headers.get(hdrs.AUTHORIZATION)
+        anchor_auth_headers.append(auth_header)
+        if auth_header is None or 'realm="anchor"' not in auth_header:
+            challenge = (
+                f'Digest realm="anchor", nonce="n1", domain="/ {admitted_origin}/"'
+            )
+            return Response(status=401, headers={hdrs.WWW_AUTHENTICATE: challenge})
+        return Response(text="anchor")
+
+    anchor_app = Application()
+    anchor_app.router.add_get("/", anchor_handler)
+    anchor_server = await aiohttp_server(anchor_app)
+
+    digest_auth = DigestAuthMiddleware("user", "pass")
+    async with ClientSession(middlewares=(digest_auth,)) as session:
+        async with session.get(anchor_server.make_url("/")) as response:
+            assert response.status == 200
+        async with session.get(admitted_server.make_url("/")) as response:
+            assert response.status == 200
+        async with session.get(third_server.make_url("/")) as response:
+            assert response.status == 401
+        assert third_auth_headers == [None]
+        async with session.get(admitted_server.make_url("/")) as response:
+            assert response.status == 200
+        async with session.get(anchor_server.make_url("/")) as response:
+            assert response.status == 200
+
+    # Preemptive with the anchor's challenge, the retry with its own, then
+    # preemptive again with its own.
+    assert len(admitted_auth_headers) == 3
+    preemptive, retry, later = admitted_auth_headers
+    assert preemptive is not None and 'nonce="n1"' in preemptive
+    assert retry is not None and 'nonce="a1"' in retry
+    assert later is not None and 'nonce="a1"' in later
+    # The anchor never receives a digest computed for the admitted origin's
+    # challenge; it challenges again and is answered.
+    assert len(anchor_auth_headers) == 4
+    assert anchor_auth_headers[2] is None
+    assert anchor_auth_headers[3] is not None
+    assert 'realm="anchor"' in anchor_auth_headers[3]
+
+
+async def test_admitted_origin_bad_challenge_does_not_break_anchor(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """A challenge the middleware cannot answer only fails its own origin."""
+
+    async def admitted_handler(request: Request) -> Response:
+        return Response(
+            status=401,
+            headers={hdrs.WWW_AUTHENTICATE: 'Digest realm="admitted", qop="auth"'},
+        )
+
+    admitted_app = Application()
+    admitted_app.router.add_get("/", admitted_handler)
+    admitted_server = await aiohttp_server(admitted_app)
+    admitted_origin = str(admitted_server.make_url("/").origin())
+
+    async def anchor_handler(request: Request) -> Response:
+        auth_header = request.headers.get(hdrs.AUTHORIZATION)
+        if auth_header is None or 'realm="anchor"' not in auth_header:
+            challenge = (
+                f'Digest realm="anchor", nonce="n1", domain="/ {admitted_origin}/"'
+            )
+            return Response(status=401, headers={hdrs.WWW_AUTHENTICATE: challenge})
+        return Response(text="anchor")
+
+    anchor_app = Application()
+    anchor_app.router.add_get("/", anchor_handler)
+    anchor_server = await aiohttp_server(anchor_app)
+
+    digest_auth = DigestAuthMiddleware("user", "pass")
+    async with ClientSession(middlewares=(digest_auth,)) as session:
+        async with session.get(anchor_server.make_url("/")) as response:
+            assert response.status == 200
+        with pytest.raises(ClientError, match="nonce"):
+            async with session.get(admitted_server.make_url("/")):
+                pass
+        async with session.get(anchor_server.make_url("/")) as response:
+            assert response.status == 200
+
+
 @pytest.mark.parametrize(
     ("status", "headers", "expected"),
     [
