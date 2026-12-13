@@ -566,7 +566,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
     @staticmethod
     def _etag_values(etag_header: str) -> Iterator[ETag]:
         """Extract `ETag` objects from raw header."""
-        if etag_header == ETAG_ANY:
+        if etag_header.strip() == ETAG_ANY:
             yield ETag(
                 is_weak=False,
                 value=ETAG_ANY,

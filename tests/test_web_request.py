@@ -1621,6 +1621,10 @@ def test_weakref_creation() -> None:
             "*",
             (ETag(is_weak=False, value="*"),),
         ),
+        pytest.param(
+            " * ",
+            (ETag(is_weak=False, value="*"),),
+        ),
     ),
 )
 def test_etag_headers(
