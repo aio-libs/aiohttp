@@ -270,6 +270,9 @@ class AbstractStreamWriter(ABC):
         For backwards compatibility, this method does nothing by default.
         """
 
+    def set_eof(self) -> None:
+        """Indicate that the message is complete. Does nothing by default."""
+
 
 class AbstractAccessLogger(ABC):
     """Abstract writer to access log."""

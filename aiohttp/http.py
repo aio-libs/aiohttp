@@ -10,6 +10,7 @@ from .http_parser import (
     RawRequestMessage,
     RawResponseMessage,
 )
+from .http_version import HttpVersion, HttpVersion10, HttpVersion11
 from .http_websocket import (
     WS_CLOSED_MESSAGE,
     WS_CLOSING_MESSAGE,
@@ -25,7 +26,7 @@ from .http_websocket import (
     ws_ext_gen,
     ws_ext_parse,
 )
-from .http_writer import HttpVersion, HttpVersion10, HttpVersion11, StreamWriter
+from .http_writer import StreamWriter
 
 __all__ = (
     "HttpProcessingError",

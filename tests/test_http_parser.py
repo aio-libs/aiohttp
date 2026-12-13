@@ -35,7 +35,7 @@ from aiohttp.http_parser import (
     HttpResponseParserPy,
     PayloadState,
 )
-from aiohttp.http_writer import HttpVersion
+from aiohttp.http_version import HttpVersion
 from aiohttp.web_protocol import RequestHandler, RequestPayloadError
 from aiohttp.web_request import Request
 from aiohttp.web_server import Server

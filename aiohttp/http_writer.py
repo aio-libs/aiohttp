@@ -4,7 +4,7 @@ import asyncio
 import re
 import sys
 from collections.abc import Awaitable, Callable, Iterable
-from typing import TYPE_CHECKING, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from multidict import CIMultiDict
 
@@ -14,7 +14,7 @@ from .client_exceptions import ClientConnectionResetError
 from .compression_utils import ZLibCompressor
 from .helpers import NO_EXTENSIONS
 
-__all__ = ("StreamWriter", "HttpVersion", "HttpVersion10", "HttpVersion11")
+__all__ = ("StreamWriter",)
 
 
 MIN_PAYLOAD_FOR_WRITELINES = 2048
@@ -26,16 +26,6 @@ SKIP_WRITELINES = IS_PY313_BEFORE_313_2 or IS_PY_BEFORE_312_9
 # on Python 3.13+ until 3.13.2
 # and on older versions it not any faster than write
 # CVE-2024-12254: https://github.com/python/cpython/pull/127656
-
-
-class HttpVersion(NamedTuple):
-    major: int
-    minor: int
-
-
-HttpVersion10 = HttpVersion(1, 0)
-HttpVersion11 = HttpVersion(1, 1)
-
 
 _T_OnChunkSent = (
     Callable[
