@@ -87,7 +87,11 @@ class TestClientResponseError:
         if redirect_count:
             assert "redirect-marker" in repr(history)
         err = client.ClientResponseError(
-            request_info=info, history=history, status=400, message="Bad", headers=headers
+            request_info=info,
+            history=history,
+            status=400,
+            message="Bad",
+            headers=headers,
         )
         assert repr(err) == (
             f"ClientResponseError(method='GET', redirects={redirect_count}, "
