@@ -1538,8 +1538,7 @@ async def test_admitted_origin_bad_challenge_does_not_break_anchor(
         async with session.get(anchor_server.make_url("/")) as response:
             assert response.status == 200
         with pytest.raises(ClientError, match="nonce"):
-            async with session.get(admitted_server.make_url("/")):
-                pass
+            await session.get(admitted_server.make_url("/"))
         async with session.get(anchor_server.make_url("/")) as response:
             assert response.status == 200
 
