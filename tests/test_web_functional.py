@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import os
 import pathlib
 import socket
@@ -1188,7 +1189,9 @@ async def test_response_with_precompressed_body_brotli(
     resp.release()
 
 
-async def test_bad_request_payload(aiohttp_client: AiohttpClient) -> None:
+async def test_bad_request_payload(
+    aiohttp_server: AiohttpServer, aiohttp_client: AiohttpClient
+) -> None:
     async def handler(request: web.Request) -> web.Response:
         assert request.method == "POST"
 
@@ -1197,14 +1200,17 @@ async def test_bad_request_payload(aiohttp_client: AiohttpClient) -> None:
 
         return web.Response()
 
+    logger = mock.create_autospec(logging.Logger, spec_set=True, instance=True)
     app = web.Application()
     app.router.add_post("/", handler)
-    client = await aiohttp_client(app)
+    server = await aiohttp_server(app, logger=logger)
+    client = await aiohttp_client(server)  # type: ignore[var-annotated]
 
     resp = await client.post("/", data=b"test", headers={"content-encoding": "gzip"})
     assert 200 == resp.status
 
     resp.release()
+    logger.exception.assert_not_called()
 
 
 async def test_stream_response_multiple_chunks(aiohttp_client: AiohttpClient) -> None:

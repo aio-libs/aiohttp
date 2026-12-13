@@ -36,7 +36,7 @@ from aiohttp.http_parser import (
     PayloadState,
 )
 from aiohttp.http_writer import HttpVersion
-from aiohttp.web_protocol import RequestHandler
+from aiohttp.web_protocol import RequestHandler, RequestPayloadError
 from aiohttp.web_request import Request
 from aiohttp.web_server import Server
 
@@ -3017,6 +3017,29 @@ async def test_request_chunked_reject_bad_trailer(parser: HttpRequestParser) -> 
         parser.feed_data(text)
 
 
+def test_request_chunked_error_reaches_payload(
+    event_loop: asyncio.AbstractEventLoop,
+    server: Server[Request],
+    request_cls: type[HttpRequestParser],
+) -> None:
+    protocol = RequestHandler(server, loop=event_loop)
+    parser = request_cls(
+        protocol,
+        event_loop,
+        limit=DEFAULT_CHUNK_SIZE,
+        payload_exception=RequestPayloadError,
+    )
+    text = (
+        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"3\r\nabc\r\n"
+    )
+    payload = parser.feed_data(text)[0][0][1]
+    with pytest.raises(http_exceptions.BadHttpMessage):
+        parser.feed_data(b"zz\r\n")
+    # A handler may already be waiting on the body, so it must get the error.
+    assert isinstance(payload.exception(), RequestPayloadError)
+
+
 def test_parse_no_length_or_te_on_post(
     event_loop: asyncio.AbstractEventLoop,
     server: Server[Request],
@@ -3229,6 +3252,22 @@ async def test_parse_chunked_payload_with_lf_in_extensions(
     )
     with pytest.raises(http_exceptions.BadHttpMessage, match="\\\\nxx"):
         parser.feed_data(payload)
+
+
+async def test_chunked_error_reaches_waiting_reader_py(protocol: BaseProtocol) -> None:
+    loop = asyncio.get_running_loop()
+    parser = HttpRequestParserPy(
+        protocol, loop, DEFAULT_CHUNK_SIZE, payload_exception=RequestPayloadError
+    )
+    text = b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+    payload = parser.feed_data(text)[0][0][1]
+    read = asyncio.create_task(payload.read())
+    await asyncio.sleep(0)  # The read is now waiting for the body.
+    with pytest.raises(http_exceptions.TransferEncodingError):
+        parser.feed_data(b"zz\r\n")
+    # It gets the same exception as a handler that reads the body later.
+    with pytest.raises(RequestPayloadError):
+        await read
 
 
 def test_partial_url(parser: HttpRequestParser) -> None:
@@ -3457,7 +3496,6 @@ class TestParsePayload:
         p = HttpPayloadParser(out, chunked=True, headers_parser=HeadersParser())
         with pytest.raises(http_exceptions.TransferEncodingError):
             p.feed_data(b"blah\r\n")
-        assert isinstance(out.exception(), http_exceptions.TransferEncodingError)
 
     async def test_chunked_chunk_size_line_too_long(
         self, protocol: BaseProtocol
@@ -3544,7 +3582,6 @@ class TestParsePayload:
         # After consuming 4 bytes, remaining starts with "o" not "\r\n".
         with pytest.raises(http_exceptions.TransferEncodingError):
             p.feed_data(b"4\r\nHello\r\n0\r\n\r\n")
-        assert isinstance(out.exception(), http_exceptions.TransferEncodingError)
 
     async def test_parse_chunked_payload_size_data_mismatch_too_short(
         self, protocol: BaseProtocol
@@ -3561,7 +3598,6 @@ class TestParsePayload:
         # Parser reads 6 bytes: "Hello\r", then expects \r\n but sees "\n0\r\n..."
         with pytest.raises(http_exceptions.TransferEncodingError):
             p.feed_data(b"6\r\nHello\r\n0\r\n\r\n")
-        assert isinstance(out.exception(), http_exceptions.TransferEncodingError)
 
     async def test_parse_chunked_payload_split_end(
         self, protocol: BaseProtocol

@@ -731,7 +731,13 @@ cdef class HttpParser:
 
                     pointer = " " * (len(repr(before))-1) + "^"
                     ex = parser_error_from_errno(self._cparser, data, pointer)
+                payload = self._payload
                 self._payload = None
+                if payload is not None:
+                    reraised_exc = ex
+                    if self._payload_exception is not None:
+                        reraised_exc = self._payload_exception(str(ex))
+                    set_exception(payload, reraised_exc, ex)
                 raise ex
 
         if self._messages:
