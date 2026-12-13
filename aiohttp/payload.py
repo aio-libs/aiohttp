@@ -338,7 +338,7 @@ class Payload(ABC):
 
 
 class BytesPayload(Payload):
-    _value: bytes | bytearray | memoryview[Any]
+    _value: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
     # _consumed = False (inherited) - Bytes are immutable and can be reused
     _autoclose = True  # No file handle, just bytes in memory
 
