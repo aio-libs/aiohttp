@@ -983,6 +983,51 @@ class TestMultipartReader:
             assert await part.read() == b"--B--x"
             assert await reader.next() is None
 
+    async def test_boundary_at_eof_during_read(self) -> None:
+        """EOF arriving while a boundary verdict is undecided ends the part."""
+
+        class EofDuringReadStream(StreamReader):
+            def __init__(self) -> None:
+                self.content = [
+                    b"--B\r\n",
+                    b'Content-Disposition: form-data; name="x"\r\n',
+                    b"\r\n",
+                    b"body",
+                    b"\r\n--B\r",
+                ]
+
+            async def read(self, size: int | None = None) -> bytes:
+                if self.content:
+                    return self.content.pop(0)
+                return b""
+
+            def at_eof(self) -> bool:
+                # EOF only becomes visible through the empty read.
+                return False
+
+            async def readline(self, *, max_line_length: int | None = None) -> bytes:
+                line = b""
+                while self.content and b"\n" not in line:
+                    line += self.content.pop(0)
+                line, *extra = line.split(b"\n", maxsplit=1)
+                if extra and extra[0]:
+                    self.content.insert(0, extra[0])
+                return line + b"\n"
+
+            def unread_data(self, data: bytes) -> None:
+                if self.content:
+                    self.content[0] = data + self.content[0]
+                else:
+                    self.content.append(data)
+
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: "multipart/form-data;boundary=B"}, EofDuringReadStream()
+        )
+        part = await reader.next()
+        assert isinstance(part, BodyPartReader)
+        assert await part.read() == b"body"
+        assert part.at_eof()
+
     async def test_read_boundary_across_chunks(self) -> None:
         class SplitBoundaryStream(StreamReader):
             def __init__(self) -> None:
