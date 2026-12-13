@@ -420,6 +420,7 @@ Vikas Kawadia
 Viktor Danyliuk
 Ville Skyttä
 Vincent Maillol
+Vinod Guruswamy
 Vitalik Verhovodov
 Vitaly Haritonsky
 Vitaly Magerya
