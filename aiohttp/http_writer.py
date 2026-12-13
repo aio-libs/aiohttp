@@ -242,11 +242,12 @@ class StreamWriter(AbstractStreamWriter):
         self, status_line: str, headers: "CIMultiDict[str]"
     ) -> None:
         """Write headers to the stream."""
+        if self._headers_written:
+            raise RuntimeError("Headers have already been sent")
         if self._on_headers_sent is not None:
             await self._on_headers_sent(headers)
         # status + headers
         buf = _serialize_headers(status_line, headers)
-        self._headers_written = False
         self._headers_buf = buf
 
     def send_headers(self) -> None:
