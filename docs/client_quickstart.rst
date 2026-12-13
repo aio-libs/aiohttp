@@ -445,7 +445,10 @@ Supported :class:`ClientTimeout` fields are:
    ``total``
 
       The maximal number of seconds for the whole operation including connection
-      establishment, request sending and response reading.
+      establishment, request sending and response reading. The timer starts
+      once a connection has been acquired, so time spent waiting for a free
+      connection from the pool does not count toward ``total``; use
+      ``connect`` to bound that wait.
 
    ``connect``
 
