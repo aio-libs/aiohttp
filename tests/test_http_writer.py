@@ -1710,6 +1710,110 @@ async def test_on_body_write_clipped_chunk(
     assert sizes == [2]
 
 
+async def test_write_eof_clips_excess_at_declared_length(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    """Excess bytes in the final chunk are discarded, not sent."""
+    sizes: list[int] = []
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.on_body_write = _collect_sizes(sizes)
+    msg.length = 5
+
+    await msg.write(b"hell")
+    await msg.write_eof(b"oSMUGGLED")
+
+    assert buf == b"hello"
+    assert sizes == [4, 1]
+    transport.close.assert_not_called()  # type: ignore[attr-defined]
+
+
+async def test_write_eof_clips_excess_with_buffered_headers(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.length = 5
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict({"Content-Length": "5"}))
+
+    await msg.write_eof(b"helloSMUGGLED")
+
+    assert buf == b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"
+
+
+async def test_write_eof_exact_length(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.length = 5
+
+    await msg.write_eof(b"hello")
+
+    assert buf == b"hello"
+    transport.close.assert_not_called()  # type: ignore[attr-defined]
+
+
+async def test_write_eof_compressed_clips_at_declared_length(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    """Compressed wire bytes are clipped to the declared length."""
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+    msg.length = 5
+
+    await msg.write_eof(b"hello world, hello world")
+
+    assert len(buf) == 5
+
+
+async def test_write_eof_discards_excess_after_exact_length(
+    buf: bytearray, protocol: BaseProtocol
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.length = 5
+
+    await msg.write(b"hello")
+    await msg.write_eof(b"SMUGGLED")
+
+    assert buf == b"hello"
+
+
+async def test_write_eof_compressed_fully_clipped_with_buffered_headers(
+    buf: bytearray, protocol: BaseProtocol
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+    msg.length = 0
+    await msg.write_headers("HTTP/1.1 200 OK", CIMultiDict({"Content-Length": "0"}))
+
+    await msg.write_eof(b"hello")
+
+    assert buf == b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+
+
+async def test_write_eof_compressed_fully_clipped_chunked(
+    buf: bytearray, protocol: BaseProtocol
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+    msg.enable_chunking()
+    msg.length = 0
+
+    await msg.write_eof(b"hello")
+
+    assert buf == b"0\r\n\r\n"
+
+
+async def test_write_eof_compressed_fully_clipped(
+    buf: bytearray, protocol: BaseProtocol
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+    msg.length = 0
+
+    await msg.write_eof(b"hello")
+
+    assert buf == b""
+
+
 async def test_on_body_write_compressed_chunk(
     buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
 ) -> None:

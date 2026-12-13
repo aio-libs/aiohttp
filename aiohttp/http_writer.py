@@ -4,7 +4,7 @@ import asyncio
 import re
 import sys
 from collections.abc import Awaitable, Callable, Iterable
-from typing import TYPE_CHECKING, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, NamedTuple, NoReturn, overload
 
 from multidict import CIMultiDict
 
@@ -170,6 +170,37 @@ class StreamWriter(AbstractStreamWriter):
         else:
             self._write(headers_buf)
 
+    @overload
+    def _clip_to_length(self, chunk: bytes) -> bytes: ...
+
+    @overload
+    def _clip_to_length(self, chunk: bytearray) -> bytearray: ...
+
+    @overload
+    def _clip_to_length(self, chunk: "memoryview[int]") -> "memoryview[int]": ...
+
+    @overload
+    def _clip_to_length(self, chunk: "memoryview[bytes]") -> "memoryview[bytes]": ...
+
+    def _clip_to_length(
+        self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
+    ) -> "bytes | bytearray | memoryview[int] | memoryview[bytes]":
+        """Clip chunk to the remaining declared length, if any.
+
+        Bytes clipped at the declared length are discarded, not sent, so
+        they cannot be parsed as the start of the next message on a
+        keep-alive connection.
+        """
+        if self.length is None:
+            return chunk
+        chunk_len = len(chunk)
+        if self.length >= chunk_len:
+            self.length -= chunk_len
+            return chunk
+        clipped = chunk[: self.length]
+        self.length = 0
+        return clipped
+
     async def write(
         self,
         chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]",
@@ -209,17 +240,13 @@ class StreamWriter(AbstractStreamWriter):
                     notify(body_size, self.output_size)
                 return
 
-        if self.length is not None:
-            chunk_len = len(chunk)
-            if self.length >= chunk_len:
-                self.length = self.length - chunk_len
-            else:
-                # Bytes clipped at the declared length are discarded, not sent.
-                body_size = self.length
-                chunk = chunk[: self.length]
-                self.length = 0
-                if not chunk:
-                    return
+        if self.length is not None and len(chunk) > self.length:
+            body_size = self.length
+            chunk = self._clip_to_length(chunk)
+            if not chunk:
+                return
+        else:
+            chunk = self._clip_to_length(chunk)
 
         # Handle buffered headers for small payload optimization
         if self._headers_buf and not self._headers_written:
@@ -329,8 +356,21 @@ class StreamWriter(AbstractStreamWriter):
             chunks.append(flush_chunk)
             assert chunks_len
 
+            if self.length is not None:
+                # Clip compressed wire bytes to the declared length, as
+                # write() does, so excess cannot desync the connection.
+                chunks = [
+                    clipped for c in chunks if (clipped := self._clip_to_length(c))
+                ]
+                chunks_len = sum(len(c) for c in chunks)
+
+            if not chunks_len:
+                if self._headers_buf and not self._headers_written:
+                    self._send_headers_with_payload(b"", True)
+                elif self.chunked:
+                    self._write(b"0\r\n\r\n")
             # Send buffered headers with compressed data if not yet sent
-            if self._headers_buf and not self._headers_written:
+            elif self._headers_buf and not self._headers_written:
                 self._headers_written = True
                 headers_buf = self._headers_buf
                 self._headers_buf = None
@@ -354,10 +394,12 @@ class StreamWriter(AbstractStreamWriter):
                 self._write(chunks[0])
         # No compression - send buffered headers if not yet sent
         elif self._headers_buf and not self._headers_written:
+            chunk = self._clip_to_length(chunk)
             # Use helper to send headers with payload
             self._send_headers_with_payload(chunk, True)
         # Handle remaining body
         elif self.chunked:
+            chunk = self._clip_to_length(chunk)
             if chunk:
                 # Write final chunk with EOF marker
                 self._writelines(
@@ -366,7 +408,9 @@ class StreamWriter(AbstractStreamWriter):
             else:
                 self._write(b"0\r\n\r\n")
         elif chunk:
-            self._write(chunk)
+            chunk = self._clip_to_length(chunk)
+            if chunk:
+                self._write(chunk)
         else:
             self._eof = True
             return
