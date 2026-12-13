@@ -1392,8 +1392,11 @@ async def test_multipart_formdata_headers_too_many(protocol: BaseProtocol) -> No
         payload=payload,
     )
 
-    with pytest.raises(BadHttpMessage, match="Too many headers received"):
+    with pytest.raises(web.HTTPBadRequest) as err:
         await req.post()
+
+    assert isinstance(err.value.__cause__, BadHttpMessage)
+    assert "Too many headers received" in str(err.value.__cause__)
 
 
 async def test_multipart_formdata_header_too_long(protocol: BaseProtocol) -> None:
@@ -1421,9 +1424,11 @@ async def test_multipart_formdata_header_too_long(protocol: BaseProtocol) -> Non
         payload=payload,
     )
 
-    match = "400, message:\n  Got more than 8190 bytes when reading"
-    with pytest.raises(LineTooLong, match=match):
+    with pytest.raises(web.HTTPBadRequest) as err:
         await req.post()
+
+    assert isinstance(err.value.__cause__, LineTooLong)
+    assert "Got more than 8190 bytes when reading" in str(err.value.__cause__)
 
 
 async def test_make_too_big_request_limit_None(protocol: BaseProtocol) -> None:
