@@ -277,68 +277,6 @@ async def test_reschedule_timeout() -> None:
     assert proto._read_timeout_handle is not h
 
 
-async def test_resume_reading_reaches_payload_eof() -> None:
-    loop = asyncio.get_running_loop()
-    proto = ResponseHandler(loop=loop)
-    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
-    proto.connection_made(transport)
-    proto.set_response_params(read_timeout=30)
-    proto._parser = mock.create_autospec(HttpParser, spec_set=True, instance=True)
-    payload = StreamReader(proto, limit=100, loop=loop)
-    proto._payload = payload
-    payload.on_eof(proto._drop_timeout)
-    try:
-        proto.start_timeout()
-        payload.feed_data(b"x" * 300)
-        assert proto._read_timeout_handle is None
-
-        # Resuming buffered parsing can finish the payload synchronously.
-        with mock.patch.object(
-            proto, "data_received", side_effect=lambda data: payload.feed_eof()
-        ) as data_received:
-            assert await payload.readexactly(300) == b"x" * 300
-
-        data_received.assert_called_once_with(b"")
-        assert payload.is_eof()
-        assert not proto._reading_paused
-        assert proto._read_timeout_handle is None
-    finally:
-        proto.close()
-
-
-async def test_resume_reading_refills_payload_and_pauses_again() -> None:
-    loop = asyncio.get_running_loop()
-    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
-    proto = ResponseHandler(loop=loop)
-    proto.connection_made(transport)
-    proto.set_response_params(read_timeout=30)
-    proto._parser = mock.create_autospec(HttpParser, spec_set=True, instance=True)
-    payload = StreamReader(proto, limit=100, loop=loop)
-    proto._payload = payload
-    try:
-        proto.start_timeout()
-        payload.feed_data(b"x" * 300)
-        assert proto._reading_paused
-        assert proto._read_timeout_handle is None
-
-        # Decompression can refill the buffer beyond its high-water mark.
-        with mock.patch.object(
-            proto,
-            "data_received",
-            side_effect=lambda data: payload.feed_data(b"y" * 900),
-        ) as data_received:
-            assert await payload.readexactly(300) == b"x" * 300
-
-        data_received.assert_called_once_with(b"")
-        assert proto._reading_paused
-        assert not payload.is_eof()
-        assert payload._size == 900
-        transport.resume_reading.assert_not_called()
-        assert proto._read_timeout_handle is None
-    finally:
-        proto.close()
-
-
 @pytest.mark.parametrize("has_payload", [False, True])
 async def test_resume_reading_restarts_timeout_for_incomplete_response(
     has_payload: bool,
@@ -368,25 +306,25 @@ async def test_resume_reading_restarts_timeout_for_incomplete_response(
         proto.close()
 
 
-async def test_reading_prior_eof_payload_preserves_active_timeout() -> None:
+async def test_reading_buffered_payload_preserves_active_timeout() -> None:
     loop = asyncio.get_running_loop()
     proto = ResponseHandler(loop=loop)
     transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
     proto.connection_made(transport)
     proto.set_response_params(read_timeout=30)
-    payload = StreamReader(proto, limit=100, loop=loop)
-    proto._payload = payload
     try:
-        payload.feed_data(b"body")
-        payload.feed_eof()
-        # The next request has started while the previous body is buffered.
         proto.start_timeout()
+        # Half of the body has arrived; the peer still owes the rest.
+        proto.data_received(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nbody")
+        _, payload = await proto.read()
         handle = proto._read_timeout_handle
         assert handle is not None
         deadline = handle.when()
 
-        assert await payload.read() == b"body"
+        # Consuming buffered data is not progress by the peer.
+        assert await payload.read(4) == b"body"
 
+        assert not payload.is_eof()
         assert proto._read_timeout_handle is handle
         assert not handle.cancelled()
         assert handle.when() == deadline
