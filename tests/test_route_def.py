@@ -1,4 +1,5 @@
 import pathlib
+from typing import NoReturn
 
 import pytest
 from yarl import URL
@@ -106,9 +107,22 @@ def test_delete(router) -> None:
     assert str(route.url_for()) == "/"
 
 
-def test_route(router) -> None:
-    async def handler(request):
-        pass
+def test_query(router: UrlDispatcher) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes([web.query("/", handler)])
+    assert len(router.routes()) == 1
+
+    route = list(router.routes())[0]
+    assert route.handler is handler
+    assert route.method == "QUERY"
+    assert str(route.url_for()) == "/"
+
+
+def test_route(router: UrlDispatcher) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
 
     router.add_routes([web.route("OTHER", "/", handler)])
     assert len(router.routes()) == 1
@@ -242,7 +256,23 @@ def test_delete_deco(router) -> None:
     assert str(route.url_for()) == "/path"
 
 
-def test_options_deco(router) -> None:
+def test_query_deco(router: UrlDispatcher) -> None:
+    routes = web.RouteTableDef()
+
+    @routes.query("/path")
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes(routes)
+
+    assert len(router.routes()) == 1
+
+    route = list(router.routes())[0]
+    assert route.method == "QUERY"
+    assert str(route.url_for()) == "/path"
+
+
+def test_options_deco(router: UrlDispatcher) -> None:
     routes = web.RouteTableDef()
 
     @routes.options("/path")
