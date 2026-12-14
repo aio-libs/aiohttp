@@ -1,0 +1,4 @@
+Allowed the Linux CI test jobs behind the firewall to reach the hosts needed
+to upload to Codecov (``ingest.codecov.io``, ``storage.googleapis.com`` and
+``keybase.io``), so their coverage is no longer silently dropped
+-- by :user:`Dreamsorcerer`.
