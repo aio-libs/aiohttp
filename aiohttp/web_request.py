@@ -122,6 +122,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
         hdrs.METH_PUT,
         hdrs.METH_TRACE,
         hdrs.METH_DELETE,
+        hdrs.METH_QUERY,
     }
 
     ATTRS = HeadersMixin.ATTRS | frozenset(
