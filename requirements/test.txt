@@ -154,7 +154,7 @@ typing-inspection==0.4.5
     # via pydantic
 tzdata==2026.6
     # via python-dateutil
-uvloop==0.23.0 ; platform_system != "Windows" and implementation_name == "cpython"
+uvloop==0.24.0 ; platform_system != "Windows" and implementation_name == "cpython"
     # via -r requirements/base.in
 yarl==1.25.1
     # via
