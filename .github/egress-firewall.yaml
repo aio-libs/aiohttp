@@ -1,10 +1,13 @@
 mode: enforce
 allow:
-  - cli.codecov.io  # codecov-action: Codecov CLI, its checksum and signature
-  - files.pythonhosted.org  # uv: package files from PyPI
-  - ingest.codecov.io  # codecov-action: coverage and test results upload API
-  - keybase.io  # codecov-action: public key to verify the Codecov CLI with
-  - pypi.org  # uv: PyPI package index
-  - raw.githubusercontent.com  # setup-uv: fallback for the uv version manifest
-  - releases.astral.sh  # setup-uv: uv, its version manifest and Python builds
-  - storage.googleapis.com  # codecov-action: storage that reports are sent to
+  # Codecov uploads (codecov-action)
+  - cli.codecov.io
+  - ingest.codecov.io
+  - keybase.io
+  - storage.googleapis.com
+  # Packages from PyPI (uv)
+  - files.pythonhosted.org
+  - pypi.org
+  # uv and Python downloads (setup-uv)
+  - raw.githubusercontent.com
+  - releases.astral.sh
