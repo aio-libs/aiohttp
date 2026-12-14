@@ -1,1 +1,1 @@
-Skipped body compression in :meth:`aiohttp.web.Response._do_start_compression` when the response has no body (``self._body is None``), preventing ``AssertionError`` crashes on bodyless responses such as ``204 No Content`` and ``304 Not Modified`` -- by :user:`ApacheWang`.
+Skipped body compression in :class:`aiohttp.web.Response` when the response has no body, preventing ``AssertionError`` crashes on ``204 No Content`` and ``304 Not Modified`` responses -- by :user:`ApacheWang`.

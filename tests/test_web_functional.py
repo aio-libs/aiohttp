@@ -3287,8 +3287,6 @@ async def test_compression_middleware_bodyless_response(
         return resp
 
     async def handler(request: web.Request) -> web.Response:
-        if status == 204:
-            raise web.HTTPNoContent()
         return web.Response(status=status)
 
     app = web.Application(middlewares=[compress_middleware])
