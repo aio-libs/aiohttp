@@ -307,7 +307,7 @@ tzdata==2026.6
     # via python-dateutil
 urllib3==2.8.0
     # via requests
-uvloop==0.23.0 ; platform_system != "Windows"
+uvloop==0.24.0 ; platform_system != "Windows"
     # via
     #   -r requirements/base.in
     #   -r requirements/lint.in
