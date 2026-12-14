@@ -2,6 +2,9 @@ mode: enforce
 allow:
   - cli.codecov.io
   - files.pythonhosted.org
+  - ingest.codecov.io
+  - keybase.io
   - pypi.org
   - raw.githubusercontent.com
   - releases.astral.sh
+  - storage.googleapis.com
