@@ -2,10 +2,10 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import os
 import pathlib
 import socket
-import sys
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import suppress
@@ -212,7 +212,6 @@ async def test_response_before_complete(aiohttp_client: AiohttpClient) -> None:
     resp.release()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="Needs Task.cancelling()")
 async def test_cancel_shutdown(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.Response:
         t = asyncio.create_task(request.protocol.shutdown())
@@ -363,6 +362,39 @@ async def test_multipart_client_max_size(aiohttp_client: AiohttpClient) -> None:
 
     async with client.post("/", data=writer) as resp:
         assert resp.status == 413
+
+
+async def test_malformed_body_error_middleware(aiohttp_client: AiohttpClient) -> None:
+    async def error_middleware(
+        request: web.Request, handler: Handler
+    ) -> web.StreamResponse:
+        try:
+            return await handler(request)
+        except web.HTTPException as exc:
+            return web.json_response({"error": exc.reason}, status=exc.status)
+
+    async def handler(request: web.Request) -> web.Response:
+        await request.post()  # Should raise HTTPBadRequest
+        assert False
+
+    app = web.Application(middlewares=[error_middleware])
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    many = b"".join(b"X-%d: a\r\n" % i for i in range(130))
+    body = b"--b\r\n" + many + b"\r\n1\r\n--b--\r\n"
+    headers = {"Content-Type": "multipart/form-data; boundary=b"}
+    async with client.post("/", data=body, headers=headers) as resp:
+        assert resp.status == 400
+        assert await resp.json() == {"error": "Bad Request"}
+
+    headers = {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Content-Encoding": "deflate",
+    }
+    async with client.post("/", data=b"not deflate", headers=headers) as resp:
+        assert resp.status == 400
+        assert await resp.json() == {"error": "Bad Request"}
 
 
 async def test_multipart_empty(aiohttp_client: AiohttpClient) -> None:
@@ -1190,7 +1222,9 @@ async def test_response_with_precompressed_body_brotli(
     resp.release()
 
 
-async def test_bad_request_payload(aiohttp_client: AiohttpClient) -> None:
+async def test_bad_request_payload(
+    aiohttp_server: AiohttpServer, aiohttp_client: AiohttpClient
+) -> None:
     async def handler(request: web.Request) -> web.Response:
         assert request.method == "POST"
 
@@ -1199,14 +1233,17 @@ async def test_bad_request_payload(aiohttp_client: AiohttpClient) -> None:
 
         return web.Response()
 
+    logger = mock.create_autospec(logging.Logger, spec_set=True, instance=True)
     app = web.Application()
     app.router.add_post("/", handler)
-    client = await aiohttp_client(app)
+    server = await aiohttp_server(app, logger=logger)
+    client = await aiohttp_client(server)  # type: ignore[var-annotated]
 
     resp = await client.post("/", data=b"test", headers={"content-encoding": "gzip"})
     assert 200 == resp.status
 
     resp.release()
+    logger.exception.assert_not_called()
 
 
 async def test_stream_response_multiple_chunks(aiohttp_client: AiohttpClient) -> None:
