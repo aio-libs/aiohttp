@@ -878,19 +878,17 @@ async def test_get_with_data(loop) -> None:
         await req.close()
 
 
-async def test_query_with_data(make_client_request: _RequestMaker) -> None:
-    loop = asyncio.get_running_loop()
-    req = make_client_request(
+async def test_query_with_data(loop: asyncio.AbstractEventLoop) -> None:
+    req = ClientRequest(
         METH_QUERY, URL("http://python.org/"), data={"life": "42"}, loop=loop
     )
     assert "/" == req.url.path
     assert isinstance(req.body, payload.Payload)
     assert b"life=42" == req.body._value
-    await req._close()
+    await req.close()
 
 
-async def test_bytes_data(conn: mock.Mock, make_client_request: _RequestMaker) -> None:
-    loop = asyncio.get_running_loop()
+async def test_bytes_data(loop: asyncio.AbstractEventLoop, conn: mock.Mock) -> None:
     for meth in ClientRequest.POST_METHODS:
         req = ClientRequest(
             meth, URL("http://python.org/"), data=b"binary data", loop=loop
