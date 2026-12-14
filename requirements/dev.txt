@@ -62,7 +62,7 @@ coverage==7.18.0
     #   pytest-cov
 cryptography==51.0.1
     # via trustme
-distlib==0.4.4
+distlib==0.4.5
     # via virtualenv
 docutils==0.21.2
     # via
