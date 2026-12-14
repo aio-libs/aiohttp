@@ -30,7 +30,7 @@ cffi==2.1.1
     #   pycares
 cfgv==3.5.0
     # via pre-commit
-cryptography==50.0.2
+cryptography==51.0.1
     # via trustme
 distlib==0.4.4
     # via virtualenv
