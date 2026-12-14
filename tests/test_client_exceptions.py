@@ -82,7 +82,7 @@ class TestClientResponseError:
         redirect.headers = HeadersDictProxy(
             CIMultiDict({"Set-Cookie": "redirect-marker"})
         )
-        redirect.__repr__ = mock.Mock(return_value=repr(redirect.headers))
+        redirect.configure_mock(__repr__=mock.Mock(return_value=repr(redirect.headers)))
         history = (redirect,) * redirect_count
         if redirect_count:
             assert "redirect-marker" in repr(history)
