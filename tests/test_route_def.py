@@ -1,4 +1,5 @@
 import pathlib
+from typing import NoReturn
 
 import pytest
 from yarl import URL
