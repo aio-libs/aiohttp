@@ -1936,7 +1936,7 @@ Application and Router
       Shortcut for adding a QUERY handler. Calls the :meth:`add_route` with \
       ``method`` equals to ``'QUERY'``.
 
-      .. versionadded:: 4.0
+      .. versionadded:: 3.15
 
    .. method:: add_view(path, handler, **kwargs)
 
@@ -2595,7 +2595,7 @@ The definition is created by functions like :func:`get` or
    Return :class:`RouteDef` for processing ``QUERY`` requests. See
    :meth:`UrlDispatcher.add_query` for information about parameters.
 
-   .. versionadded:: 4.0
+   .. versionadded:: 3.15
 
 .. function:: view(path, handler, *, name=None, expect_handler=None)
    :canonical: aiohttp.web_routedef.view
@@ -2716,7 +2716,7 @@ A routes table definition used for describing routes by decorators
 
       See :meth:`UrlDispatcher.add_query` for information about parameters.
 
-      .. versionadded:: 4.0
+      .. versionadded:: 3.15
 
    .. decoratormethod:: view(path, *, name=None, expect_handler=None)
 
