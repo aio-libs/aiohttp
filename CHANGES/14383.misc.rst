@@ -1,0 +1,3 @@
+Changed ``StreamResponse`` to discard any incorrect body passed by the user when
+the response code means that the response must be empty (e.g. 204)
+-- by :user:`insaf021`.

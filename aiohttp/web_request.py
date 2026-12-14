@@ -1,19 +1,18 @@
 import asyncio
 import datetime
-import io
 import re
 import string
-import sys
 import types
 from collections.abc import Iterator, Mapping, MutableMapping
 from re import Pattern
+from tempfile import SpooledTemporaryFile
 from types import MappingProxyType
 from typing import (
     IO,
     TYPE_CHECKING,
     Any,
     Final,
-    Optional,
+    Self,
     TypedDict,
     TypeVar,
     cast,
@@ -44,6 +43,7 @@ from .helpers import (
     sentinel,
     set_exception,
 )
+from .http_exceptions import BadHttpMessage
 from .http_parser import RawRequestMessage
 from .http_writer import HttpVersion
 from .multipart import BodyPartReader, MultipartReader
@@ -61,33 +61,6 @@ from .web_exceptions import (
     HTTPUnsupportedMediaType,
 )
 from .web_response import StreamResponse
-
-if sys.version_info >= (3, 11):
-    from tempfile import SpooledTemporaryFile
-    from typing import Self
-else:
-    import tempfile
-
-    Self = Any
-
-    class SpooledTemporaryFile(tempfile.SpooledTemporaryFile[bytes], io.IOBase):
-        """Make the spooled file satisfy the documented `FileField.file` type.
-
-        `tempfile.SpooledTemporaryFile` only became an `io.IOBase` subclass in
-        3.11 (python/cpython#70363), and never grew the three capability
-        predicates before then. Both underlying files (`io.BytesIO` before
-        rollover, a `w+b` temp file after) are readable, writable and seekable.
-        """
-
-        def readable(self) -> bool:
-            return True
-
-        def writable(self) -> bool:
-            return True
-
-        def seekable(self) -> bool:
-            return True
-
 
 __all__ = ("BaseRequest", "FileField", "Request")
 
@@ -112,6 +85,14 @@ class _CloneKwargs(TypedDict, total=False):
 # of many tiny parts exhaust the process's file descriptors; spooling bounds
 # that at ``client_max_size // _FILE_SPOOL_MAX_SIZE`` descriptors per request.
 _FILE_SPOOL_MAX_SIZE: Final[int] = 1024**2
+
+
+class _MultipartReader(MultipartReader):
+    async def next(self) -> MultipartReader | BodyPartReader | None:
+        try:
+            return await super().next()
+        except BadHttpMessage as exc:
+            raise HTTPBadRequest() from exc
 
 
 @frozen_dataclass_decorator
@@ -209,7 +190,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
             # override auto-calculating url, host, and scheme
             # all other properties should be good
             self._cache["url"] = url
-            self._cache["host"] = url.host
+            self._cache["host"] = url.host_port_subcomponent
             self._rel_url = url.relative()
         else:
             self._rel_url = url
@@ -330,7 +311,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
     # MutableMapping API
 
-    @overload  # type: ignore[override]
+    @overload
     def __getitem__(self, key: RequestKey[_T]) -> _T: ...
 
     @overload
@@ -339,7 +320,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
     def __getitem__(self, key: str | RequestKey[_T]) -> Any:
         return self._state[key]
 
-    @overload  # type: ignore[override]
+    @overload
     def __setitem__(self, key: RequestKey[_T], value: _T) -> None: ...
 
     @overload
@@ -450,6 +431,9 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
         Hostname is resolved in this order:
 
         - overridden value by .clone(host=new_host) call.
+        - host of the request-target, if the target is in absolute or
+          authority form (the Host header is ignored then, per
+          :rfc:`9112#section-3.2.2-8`); a non-default port is included.
         - HOST HTTP header
         - local socket address the request arrived on
           (transport ``sockname``)
@@ -773,7 +757,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
     async def multipart(self) -> MultipartReader:
         """Return async iterator to process BODY as multipart."""
-        return MultipartReader(
+        return _MultipartReader(
             self._headers,
             self._payload,
             client_max_size=self._client_max_size,
@@ -956,7 +940,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
 class Request(BaseRequest):
 
-    _match_info: Optional["UrlMappingMatchInfo"] = None
+    _match_info: "UrlMappingMatchInfo | None" = None
 
     def clone(
         self,
