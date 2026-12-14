@@ -1063,10 +1063,9 @@ async def test_heartbeat_no_pong_after_receive_many_messages(
     aiohttp_client: AiohttpClient,
 ) -> None:
     """Test that the connection is closed if no pong is received after receiving many messages."""
-    ping_received = False
+    ping_received: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
     async def handler(request: web.Request) -> NoReturn:
-        nonlocal ping_received
         ws = web.WebSocketResponse(autoping=False)
         await ws.prepare(request)
         for _ in range(5):
@@ -1075,7 +1074,7 @@ async def test_heartbeat_no_pong_after_receive_many_messages(
         for _ in range(5):
             await ws.send_str("test")
         msg = await ws.receive()
-        ping_received = msg.type is aiohttp.WSMsgType.PING
+        ping_received.set_result(msg.type is aiohttp.WSMsgType.PING)
         await ws.receive()
         assert False
 
@@ -1089,9 +1088,10 @@ async def test_heartbeat_no_pong_after_receive_many_messages(
         test_msg = await resp.receive()
         assert test_msg.data == "test"
     # Connection should be closed roughly after 1.5x heartbeat.
-
-    await asyncio.sleep(0.2)
-    assert ping_received
+    async with asyncio.timeout(5):
+        while not resp.closed:
+            await asyncio.sleep(0.01)
+        assert await ping_received
     assert resp.close_code is WSCloseCode.ABNORMAL_CLOSURE
 
 
