@@ -1329,6 +1329,35 @@ async def test_sock_read_timeout_not_rearmed_on_pooled_connection(
     assert next(iter(client.session.connector._conns.values()))[0][0] is proto
 
 
+async def test_gzip_repause_and_eof_keep_timer_stopped(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    decoded = b"x" * 2_000_000
+    encoded = gzip.compress(decoded)
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(body=encoded, headers={"Content-Encoding": "gzip"})
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    timeout = aiohttp.ClientTimeout(total=30, sock_read=30)
+    client = await aiohttp_client(app, timeout=timeout)
+
+    async with client.get("/") as response:
+        proto = response._protocol
+        assert proto is not None
+        # Leave enough decompressed output pending to pause again while reading.
+        first = await response.content.readexactly(750_000)
+        assert proto._reading_paused
+        assert not response.content.is_eof()
+        assert response.content._size > 0
+        assert proto._read_timeout_handle is None
+        # Reading the rest resumes the parser again, which reaches EOF this time.
+        assert first + await response.content.read() == decoded
+        assert response.content.is_eof()
+        assert proto._read_timeout_handle is None
+
+
 async def test_request_exception_cleanup_with_no_total_timeout(
     aiohttp_client: AiohttpClient,
 ) -> None:
