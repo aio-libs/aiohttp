@@ -277,7 +277,7 @@ async def test_reschedule_timeout() -> None:
     assert proto._read_timeout_handle is not h
 
 
-@pytest.mark.parametrize("has_payload", [False, True])
+@pytest.mark.parametrize("has_payload", (False, True))
 async def test_resume_reading_restarts_timeout_for_incomplete_response(
     has_payload: bool,
 ) -> None:
