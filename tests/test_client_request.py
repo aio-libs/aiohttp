@@ -27,6 +27,7 @@ from aiohttp.client_reqrep import (
     _merge_ssl_params,
 )
 from aiohttp.compression_utils import ZLibBackend
+from aiohttp.hdrs import METH_QUERY
 from aiohttp.http import HttpVersion10, HttpVersion11, StreamWriter
 
 
