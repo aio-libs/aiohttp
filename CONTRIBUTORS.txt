@@ -420,6 +420,7 @@ Vikas Kawadia
 Viktor Danyliuk
 Ville Skyttä
 Vincent Maillol
+Vinod Guruswamy
 Vitalik Verhovodov
 Vitaly Haritonsky
 Vitaly Magerya
@@ -441,6 +442,7 @@ Will McGugan
 Willem de Groot
 William Grzybowski
 William S.
+Willian Wang
 Wilson Ong
 wouter bolsterlee
 Xavier Halloran
