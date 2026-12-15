@@ -1260,7 +1260,8 @@ def test_cached_netrc_releases_closed_loop(monkeypatch: pytest.MonkeyPatch) -> N
     executor.shutdown()
     loop_ref = weakref.ref(loop)
     del loop
-    gc.collect()
+    for _ in range(3):  # PyPy can need more than one pass
+        gc.collect()
 
     assert loop_ref() is None
     assert not helpers._netrc_reads
