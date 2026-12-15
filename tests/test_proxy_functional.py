@@ -655,41 +655,76 @@ async def test_proxy_https_acquired_cleanup_force(
         await conn.close()
 
 
-@pytest.mark.xfail
 async def test_proxy_https_multi_conn_limit(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
+    aiohttp_server: AiohttpServer,
+    ssl_ctx: ssl.SSLContext,
+    client_ssl_ctx: ssl.SSLContext,
 ) -> None:
-    url = "https://secure.aiohttp.io/path"
     limit, multi_conn_num = 1, 5
+    in_flight = max_in_flight = 0
+
+    async def handler(request: web.Request) -> web.Response:
+        # The connector limit must make the requests arrive one by one.
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        await asyncio.sleep(0.05)
+        in_flight -= 1
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_route("GET", "/path", handler)
+    server = await aiohttp_server(app, ssl=ssl_ctx)
+    url = server.make_url("/path")
+
+    connects: list[bytes] = []
+    tunnels: set[asyncio.Task[None]] = set()
+
+    async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with suppress(ConnectionError):
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        writer.close()
+
+    async def tunnel(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        # Minimal HTTP proxy, which only supports tunnelling with CONNECT.
+        task = asyncio.current_task()
+        assert task is not None
+        tunnels.add(task)
+        head = await reader.readuntil(b"\r\n\r\n")
+        connects.append(head.split(b"\r\n", 1)[0])
+        up_reader, up_writer = await asyncio.open_connection(server.host, server.port)
+        writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        await asyncio.gather(pipe(reader, up_writer), pipe(up_reader, writer))
+
+    proxy_server = await asyncio.start_server(tunnel, "127.0.0.1", 0)
+    proxy_port = proxy_server.sockets[0].getsockname()[1]
+    proxy_url = URL.build(scheme="http", host="127.0.0.1", port=proxy_port)
 
     conn = aiohttp.TCPConnector(limit=limit)
     sess = aiohttp.ClientSession(connector=conn)
-    proxy = await proxy_test_server()
+
+    async def request() -> ClientResponse:
+        async with sess.get(url, proxy=proxy_url, ssl=client_ssl_ctx) as resp:
+            await resp.read()
+        return resp
 
     try:
-        current_pid = None
+        responses = await asyncio.gather(*(request() for _ in range(multi_conn_num)))
 
-        async def request(pid: int) -> ClientResponse:
-            # process requests only one by one
-            nonlocal current_pid
-
-            async with sess.get(url, proxy=proxy.url) as resp:
-                current_pid = pid
-                await asyncio.sleep(0.2)
-                assert current_pid == pid
-
-            return resp
-
-        requests = [request(pid) for pid in range(multi_conn_num)]
-        responses = await asyncio.gather(*requests, return_exceptions=True)
-
-        # Filter out exceptions to count actual responses
-        actual_responses = [r for r in responses if isinstance(r, ClientResponse)]
-        assert len(actual_responses) == multi_conn_num
-        assert {resp.status for resp in actual_responses} == {200}
+        assert [resp.status for resp in responses] == [200] * multi_conn_num
+        assert max_in_flight == limit
+        # The only allowed connection is reused through a single tunnel.
+        assert connects == [f"CONNECT {server.host}:{server.port} HTTP/1.1".encode()]
     finally:
         await sess.close()
         await conn.close()
+        proxy_server.close()
+        await proxy_server.wait_closed()
+        await asyncio.gather(*tunnels)
 
 
 def _patch_ssl_transport(monkeypatch: pytest.MonkeyPatch) -> None:
