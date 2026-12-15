@@ -12,7 +12,9 @@ from .log import raw_logger
 ENABLED = not sys.flags.ignore_environment and bool(os.environ.get("AIOHTTP_RAW_LOG"))
 
 
-def log(prefix: str, data: bytes | bytearray | memoryview) -> None:
+def log(
+    prefix: str, data: bytes | bytearray | memoryview[int] | memoryview[bytes]
+) -> None:
     """Log one chunk of raw traffic, one line per newline-terminated line.
 
     ``prefix`` is ``"C"`` for bytes sent by the client and ``"S"`` for bytes
