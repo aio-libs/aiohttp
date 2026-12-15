@@ -6,6 +6,7 @@ import json
 import netrc
 import ssl
 import threading
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from http.cookies import BaseCookie, SimpleCookie
@@ -1734,6 +1735,14 @@ async def test_netrc_load_survives_cancelled_request(
             assert await resp.text() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
 
 
+def age_netrc_cache(ttls: float) -> None:
+    """Make the cached netrc result look ``ttls`` TTLs old."""
+    assert helpers._netrc_cache is not None
+    key, _, netrc_obj = helpers._netrc_cache
+    read_at = time.monotonic() - ttls * helpers.NETRC_TTL
+    helpers._netrc_cache = (key, read_at, netrc_obj)
+
+
 async def test_netrc_edit_applies_after_ttl(
     auth_server: TestServer,
     netrc_default_contents: Path,
@@ -1744,7 +1753,7 @@ async def test_netrc_edit_applies_after_ttl(
     Between one and two TTLs, a request gets the previous result and starts
     a re-read without waiting for it.
     """
-    monkeypatch.setattr(helpers, "NETRC_TTL", 0.5)
+    monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
     old = "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
     new = "auth:Basic bmV3X3VzZXI6bmV3X3Bhc3M="
 
@@ -1757,7 +1766,7 @@ async def test_netrc_edit_applies_after_ttl(
         assert await fetch() == old
         netrc_default_contents.write_text("default login new_user password new_pass\n")
         assert await fetch() == old  # within the TTL
-        await asyncio.sleep(0.6)
+        age_netrc_cache(1.5)
         assert await fetch() == old  # stale; the re-read runs in the background
         for read in list(helpers._netrc_reads[asyncio.get_running_loop()].values()):
             await read
@@ -1770,7 +1779,7 @@ async def test_netrc_read_waits_after_two_ttls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test that a result older than two TTLs is not used."""
-    monkeypatch.setattr(helpers, "NETRC_TTL", 0.2)
+    monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
 
     async with ClientSession(trust_env=True) as session:
 
@@ -1780,7 +1789,7 @@ async def test_netrc_read_waits_after_two_ttls(
 
         assert await fetch() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
         netrc_default_contents.write_text("default login new_user password new_pass\n")
-        await asyncio.sleep(0.5)
+        age_netrc_cache(2.5)
         assert await fetch() == "auth:Basic bmV3X3VzZXI6bmV3X3Bhc3M="
 
 

@@ -225,17 +225,34 @@ NETRC_TTL = 1.0
 """Seconds a parsed netrc file is reused before it is read again."""
 
 _NetrcKey = tuple[str | None, str | None, str | None]
-_NetrcReads = dict[_NetrcKey, "asyncio.Future[netrc.netrc | None]"]
-_netrc_cache: dict[_NetrcKey, tuple[float, netrc.netrc | None]] = {}
+# Weak values: a future references its loop, so a strong one would keep the loop alive.
+# The executor holds the future until the read ends.
+_NetrcReads = weakref.WeakValueDictionary[
+    _NetrcKey, "asyncio.Future[netrc.netrc | None]"
+]
+# The last result, with the environment and the time it was read.
+_netrc_cache: tuple[_NetrcKey, float, netrc.netrc | None] | None = None
 # In-flight reads, per event loop: a future can only be awaited on its own loop.
 _netrc_reads: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _NetrcReads]" = (
     weakref.WeakKeyDictionary()
 )
 
 
-def _read_netrc(key: _NetrcKey) -> netrc.netrc | None:
+def _netrc_key() -> _NetrcKey:
+    """Return the environment variables that select the netrc file."""
+    return (
+        os.environ.get("NETRC"),
+        os.environ.get("HOME"),
+        os.environ.get("USERPROFILE"),
+    )
+
+
+def _read_netrc() -> netrc.netrc | None:
+    global _netrc_cache
+    # The environment can change while the read waits for a worker thread.
+    key = _netrc_key()
     netrc_obj = netrc_from_env()
-    _netrc_cache[key] = (time.monotonic(), netrc_obj)
+    _netrc_cache = (key, time.monotonic(), netrc_obj)
     return netrc_obj
 
 
@@ -259,24 +276,22 @@ async def cached_netrc_from_env() -> netrc.netrc | None:
     not used: callers wait for the new read. So a busy client does not wait
     for the file, and an edit takes effect within twice NETRC_TTL.
     """
-    key = (
-        os.environ.get("NETRC"),
-        os.environ.get("HOME"),
-        os.environ.get("USERPROFILE"),
-    )
-    cached = _netrc_cache.get(key)
-    age = float("inf") if cached is None else time.monotonic() - cached[0]
+    key = _netrc_key()
+    cached = _netrc_cache
+    if cached is not None and cached[0] != key:
+        cached = None
+    age = float("inf") if cached is None else time.monotonic() - cached[1]
     if cached is not None and age < NETRC_TTL:
-        return cached[1]
+        return cached[2]
     loop = asyncio.get_running_loop()
-    reads = _netrc_reads.setdefault(loop, {})
+    reads = _netrc_reads.setdefault(loop, weakref.WeakValueDictionary())
     read = reads.get(key)
     if read is None:
-        read = loop.run_in_executor(None, _read_netrc, key)
+        read = loop.run_in_executor(None, _read_netrc)
         reads[key] = read
         read.add_done_callback(functools.partial(_netrc_read_done, reads, key))
     if cached is not None and age < 2 * NETRC_TTL:
-        return cached[1]
+        return cached[2]
     # Shield the shared read from cancellation of the awaiting request.
     return await asyncio.shield(read)
 
