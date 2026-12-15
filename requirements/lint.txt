@@ -30,11 +30,11 @@ cffi==2.1.1
     #   pycares
 cfgv==3.5.0
     # via pre-commit
-cryptography==50.0.2
+cryptography==51.0.1
     # via trustme
 distlib==0.4.4
     # via virtualenv
-filelock==4.3.2
+filelock==4.5.0
     # via
     #   python-discovery
     #   virtualenv
@@ -74,7 +74,7 @@ mypy-extensions==1.2.0
     #   mypy
 nodeenv==1.12.0
     # via pre-commit
-packaging==26.3
+packaging==26.4
     # via
     #   pytest
     #   virtualenv
@@ -121,7 +121,7 @@ pytest-mock==3.17.0
     # via -r requirements/lint.in
 python-dateutil==4.0.0
     # via freezegun
-python-discovery==1.9.8
+python-discovery==1.9.11
     # via virtualenv
 python-on-whales==0.81.0
     # via -r requirements/lint.in
@@ -147,11 +147,11 @@ typing-inspection==0.4.5
     # via pydantic
 tzdata==2026.6
     # via python-dateutil
-uvloop==0.23.0 ; platform_system != "Windows"
+uvloop==0.24.0 ; platform_system != "Windows"
     # via -r requirements/lint.in
 valkey==6.2.0
     # via -r requirements/lint.in
-virtualenv==21.15.14
+virtualenv==21.17.3
     # via pre-commit
 yarl==1.25.1
     # via aiohttp

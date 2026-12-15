@@ -26,7 +26,7 @@ cffi==2.1.1 ; sys_platform != "android" and sys_platform != "ios"
     # via
     #   -r requirements/test-mobile.in
     #   pycares
-coverage==7.17.5
+coverage==7.18.0
     # via pytest-cov
 execnet==2.1.2
     # via pytest-xdist
@@ -48,7 +48,7 @@ multidict==7.2.1
     #   -r requirements/runtime-deps.in
     #   aiohttp
     #   yarl
-packaging==26.3
+packaging==26.4
     # via pytest
 pkgconfig==1.6.0
     # via -r requirements/test-common-base.in

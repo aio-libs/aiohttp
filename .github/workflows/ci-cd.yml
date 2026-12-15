@@ -354,6 +354,7 @@ jobs:
             steps.python-install.outputs.python-version
           }}
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
       uses: codecov/codecov-action@v7
@@ -361,6 +362,7 @@ jobs:
         files: ./junit.xml
         report_type: test_results
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
 
   test-mobile:
     name: Test (${{ matrix.config.platform }}, ${{ matrix.pyver }}, ${{ matrix.config.os }})
@@ -489,6 +491,7 @@ jobs:
         files: ./coverage.xml
         flags: Autobahn
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
       uses: codecov/codecov-action@v7
@@ -496,6 +499,7 @@ jobs:
         files: ./junit.xml
         report_type: test_results
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
 
   benchmark:
     name: Benchmark

@@ -32,11 +32,11 @@ cffi==2.1.1
     # via
     #   cryptography
     #   pycares
-coverage==7.17.5
+coverage==7.18.0
     # via
     #   -r requirements/test-common.in
     #   pytest-cov
-cryptography==50.0.2
+cryptography==51.0.1
     # via trustme
 execnet==2.1.2
     # via pytest-xdist
@@ -76,7 +76,7 @@ mypy-extensions==1.2.0
     # via
     #   librt
     #   mypy
-packaging==26.3
+packaging==26.4
     # via pytest
 pathspec==1.1.1
     # via mypy
