@@ -1,3 +1,0 @@
-Fixed ``test_proxy_https_multi_conn_limit``, which had been marked ``xfail``,
-by running it against a real HTTPS server behind a ``CONNECT`` tunnel instead
-of a mocked proxy that never spoke TLS -- by :user:`Dreamsorcerer`.
