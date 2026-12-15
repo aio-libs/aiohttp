@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Callable, Iterable
 from http.cookies import BaseCookie, SimpleCookie
 from typing import Protocol, Unpack
 from unittest import mock
+from urllib.parse import parse_qsl, urlencode
 
 import pytest
 from multidict import CIMultiDict, CIMultiDictProxy, istr
@@ -634,6 +635,34 @@ async def test_query_str_param_is_not_encoded(
     for meth in ALL_METHODS:
         req = make_client_request(meth, URL("http://python.org"), params="test=f+oo")
         assert str(req.url) == "http://python.org/?test=f+oo"
+
+
+async def test_query_str_param_percent_escapes_are_not_double_encoded(
+    make_client_request: _RequestMaker,
+) -> None:
+    for meth in ALL_METHODS:
+        req = make_client_request(meth, URL("http://python.org"), params="q=a%20b")
+        raw = req.url.raw_query_string
+        assert parse_qsl(raw, keep_blank_values=True) == [("q", "a b")]
+        assert raw != "q=a%2520b"
+
+
+async def test_query_str_param_from_urlencode_is_not_double_encoded(
+    make_client_request: _RequestMaker,
+) -> None:
+    encoded = urlencode({"q": "a&b"})
+    for meth in ALL_METHODS:
+        req = make_client_request(meth, URL("http://python.org"), params=encoded)
+        raw = req.url.raw_query_string
+        assert parse_qsl(raw, keep_blank_values=True) == [("q", "a&b")]
+        assert raw != "q=a%2526b"
+
+
+async def test_query_mapping_param_values_are_still_encoded(
+    make_client_request: _RequestMaker,
+) -> None:
+    req = make_client_request("GET", URL("http://python.org"), params={"q": "a%20b"})
+    assert req.url.raw_query_string == "q=a%2520b"
 
 
 async def test_params_update_path_and_url(make_client_request: _RequestMaker) -> None:
