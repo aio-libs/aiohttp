@@ -9,6 +9,7 @@ import socket
 import ssl
 import sys
 import uuid
+import weakref
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from concurrent import futures
@@ -940,6 +941,151 @@ async def test_tcp_connector_multiple_hosts_errors(loop) -> None:
     assert connected
 
     established_connection.close()
+
+    await conn.close()
+
+
+@pytest.mark.usefixtures("enable_cleanup_closed")
+@pytest.mark.parametrize("cleanup", (True, False))
+async def test_tcp_connector_fingerprint_mismatch_cleanup_closed(cleanup: bool) -> None:
+    loop = asyncio.get_running_loop()
+    conn = aiohttp.TCPConnector(enable_cleanup_closed=cleanup)
+    req = ClientRequest(
+        "GET",
+        URL("https://mocked.host"),
+        ssl=aiohttp.Fingerprint(hashlib.sha256(b"foo").digest()),
+        loop=loop,
+    )
+    peer = ("192.168.1.1", 443)
+    host: ResolveResult = {
+        "hostname": "mocked.host",
+        "host": peer[0],
+        "port": peer[1],
+        "family": socket.AF_INET,
+        "proto": 0,
+        "flags": socket.AI_NUMERICHOST,
+    }
+    sock = mock.create_autospec(socket.socket, spec_set=True, instance=True)
+    sock.getpeername.return_value = peer
+    ssl_object = mock.create_autospec(ssl.SSLObject, spec_set=True, instance=True)
+    ssl_object.getpeercert.return_value = b"not foo"
+    extra_info = {
+        "sslcontext": True,
+        "ssl_object": ssl_object,
+        "peername": peer,
+        "socket": sock,
+    }
+    tr = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    tr.get_extra_info.side_effect = extra_info.__getitem__
+
+    with (
+        mock.patch.object(
+            conn, "_resolve_host", autospec=True, spec_set=True, return_value=[host]
+        ),
+        mock.patch.object(
+            connector_module,
+            "create_connection",
+            autospec=True,
+            spec_set=True,
+            return_value=(tr, create_mocked_conn(loop)),
+        ),
+        mock.patch(
+            "aiohttp.connector.aiohappyeyeballs.start_connection",
+            autospec=True,
+            spec_set=True,
+            return_value=sock,
+        ),
+    ):
+        with pytest.raises(aiohttp.ServerFingerprintMismatch):
+            await conn.connect(req, [], ClientTimeout())
+
+    tr.close.assert_called_once_with()
+    assert conn._cleanup_closed_transports == ([tr] if cleanup else [])
+
+    await conn.close()
+
+
+@pytest.mark.skipif(
+    platform.python_implementation() == "PyPy",
+    reason="PyPy does not use reference counting",
+)
+@pytest.mark.parametrize(
+    ("retry", "raised"),
+    (
+        pytest.param("fails", aiohttp.ClientConnectorError, id="fails"),
+        pytest.param("is cancelled", asyncio.CancelledError, id="is cancelled"),
+        pytest.param("succeeds", None, id="succeeds"),
+    ),
+)
+async def test_tcp_connector_failed_attempt_error_freed_without_gc(
+    retry: str,
+    raised: type[BaseException] | None,
+) -> None:
+    """Check the error of a failed attempt is not left in a reference cycle."""
+    loop = asyncio.get_running_loop()
+    conn = aiohttp.TCPConnector()
+    req = ClientRequest("GET", URL("http://mocked.host"), loop=loop)
+    attempts = 0
+    errors: list[weakref.ref[OSError]] = []
+
+    class ConnectError(OSError):
+        def __init__(self) -> None:
+            super().__init__()
+            errors.append(weakref.ref(self))
+
+    hosts: list[ResolveResult] = [
+        {
+            "hostname": "mocked.host",
+            "host": ip,
+            "port": 80,
+            "family": socket.AF_INET,
+            "proto": 0,
+            "flags": socket.AI_NUMERICHOST,
+        }
+        for ip in ("192.168.1.1", "192.168.1.2")
+    ]
+
+    async def start_connection(
+        addr_infos: Sequence[AddrInfoType], **kwargs: object
+    ) -> socket.socket:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1 or retry == "fails":
+            raise ConnectError
+        if retry == "is cancelled":
+            raise asyncio.CancelledError
+        sock = mock.create_autospec(socket.socket, spec_set=True, instance=True)
+        return sock  # type: ignore[no-any-return]
+
+    with (
+        mock.patch.object(
+            conn, "_resolve_host", autospec=True, spec_set=True, return_value=hosts
+        ),
+        mock.patch.object(
+            connector_module,
+            "create_connection",
+            autospec=True,
+            spec_set=True,
+            return_value=(create_mocked_conn(loop), create_mocked_conn(loop)),
+        ),
+        mock.patch(
+            "aiohttp.connector.aiohappyeyeballs.start_connection", start_connection
+        ),
+    ):
+        # Only reference counting may free the errors.
+        gc.disable()
+        try:
+            if raised is None:
+                (await conn.connect(req, [], ClientTimeout())).close()
+            else:
+                with pytest.raises(raised):
+                    await conn.connect(req, [], ClientTimeout())
+            freed = [ref() is None for ref in errors]
+        finally:
+            gc.enable()
+
+    assert attempts == 2
+    assert freed and all(freed)
 
     await conn.close()
 
