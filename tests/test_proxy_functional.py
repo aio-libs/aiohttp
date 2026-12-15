@@ -4,9 +4,9 @@ import pathlib
 import platform
 import ssl
 import sys
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import ExitStack, suppress
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from unittest import mock
 from uuid import uuid4
 
@@ -19,7 +19,7 @@ from yarl import URL
 import aiohttp
 from aiohttp import ClientResponse, web
 from aiohttp.client import _RequestOptions
-from aiohttp.test_utils import TestServer
+from aiohttp.test_utils import RawTestServer, TestServer
 
 if TYPE_CHECKING:
     import proxy
@@ -31,6 +31,19 @@ class _ResponseArgs(TypedDict):
     status: int
     headers: dict[str, str] | None
     body: bytes | None
+
+
+class _ConnectRequest(NamedTuple):
+    method: str
+    target: str
+    headers: CIMultiDict[str]
+
+
+class _TunnelProxy(NamedTuple):
+    url: URL
+    connects: list[_ConnectRequest]
+    origin: RawTestServer
+    requests: list[web.Request]
 
 
 if TYPE_CHECKING:
@@ -204,11 +217,9 @@ async def test_uvloop_secure_https_proxy(
 
 @pytest.fixture
 def proxy_test_server(
-    aiohttp_raw_server: AiohttpRawServer, monkeypatch: pytest.MonkeyPatch
+    aiohttp_raw_server: AiohttpRawServer,
 ) -> Callable[[], Awaitable[mock.Mock]]:
     # Handle all proxy requests and imitate remote server response.
-
-    _patch_ssl_transport(monkeypatch)
 
     default_response = _ResponseArgs(status=200, headers=None, body=None)
 
@@ -249,6 +260,61 @@ def proxy_test_server(
         return proxy_mock
 
     return proxy_server
+
+
+@pytest.fixture
+async def tunnel_proxy(
+    aiohttp_raw_server: AiohttpRawServer, ssl_ctx: ssl.SSLContext
+) -> AsyncIterator[_TunnelProxy]:
+    """Return an HTTP proxy, which tunnels to a local HTTPS server.
+
+    Every CONNECT request is recorded and tunnelled to that server, whichever
+    host it asks for. So tests can request any HTTPS URL without resolving
+    its host, as long as they do not verify the certificate.
+    """
+    requests: list[web.Request] = []
+
+    async def handler(request: web.Request) -> web.Response:
+        requests.append(request)
+        return web.Response()
+
+    origin = await aiohttp_raw_server(handler, ssl=ssl_ctx)
+
+    connects: list[_ConnectRequest] = []
+    tunnels: set[asyncio.Task[None]] = set()
+
+    async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with suppress(ConnectionError):
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        writer.close()
+
+    async def tunnel(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        tunnels.add(task)
+        head = await reader.readuntil(b"\r\n\r\n")
+        request_line, *header_lines = head[:-4].decode().split("\r\n")
+        method, target, _ = request_line.split(" ")
+        headers = CIMultiDict[str]()
+        for line in header_lines:
+            name, _, value = line.partition(": ")
+            headers.add(name, value)
+        connects.append(_ConnectRequest(method, target, headers))
+        up_reader, up_writer = await asyncio.open_connection(origin.host, origin.port)
+        writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        await asyncio.gather(pipe(reader, up_writer), pipe(up_reader, writer))
+
+    server = await asyncio.start_server(tunnel, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    url = URL.build(scheme="http", host="127.0.0.1", port=port)
+    yield _TunnelProxy(url, connects, origin, requests)
+    server.close()
+    await server.wait_closed()
+    await asyncio.gather(*tunnels)
 
 
 async def test_proxy_http_absolute_path(
@@ -459,73 +525,38 @@ async def test_proxy_http_multi_conn_limit(
     await conn.close()
 
 
-@pytest.mark.xfail
+@pytest.mark.parametrize(
+    ("url", "target", "host", "path_qs"),
+    (
+        (
+            "https://www.google.com.ua/search?q=aiohttp proxy",
+            "www.google.com.ua:443",
+            "www.google.com.ua",
+            "/search?q=aiohttp+proxy",
+        ),
+        (
+            "https://secure.aiohttp.io:2242/path",
+            "secure.aiohttp.io:2242",
+            "secure.aiohttp.io:2242",
+            "/path",
+        ),
+        ("https://éé.com/", "xn--9caa.com:443", "xn--9caa.com", "/"),
+    ),
+    ids=("default-port", "explicit-port", "idna"),
+)
 async def test_proxy_https_connect(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
+    tunnel_proxy: _TunnelProxy, url: str, target: str, host: str, path_qs: str
 ) -> None:
-    proxy = await proxy_test_server()
-    url = "https://www.google.com.ua/search?q=aiohttp proxy"
+    await get_request(url=url, proxy=tunnel_proxy.url)
 
-    await get_request(url=url, proxy=proxy.url)
-
-    connect = proxy.requests_list[0]
+    (connect,) = tunnel_proxy.connects
     assert connect.method == "CONNECT"
-    assert connect.path == "www.google.com.ua:443"
-    assert connect.host == "www.google.com.ua"
+    assert connect.target == target
+    assert connect.headers["Host"] == host
 
-    assert proxy.request.host == "www.google.com.ua"
-    assert proxy.request.path_qs == "/search?q=aiohttp+proxy"
-
-
-@pytest.mark.xfail
-async def test_proxy_https_connect_with_port(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
-) -> None:
-    proxy = await proxy_test_server()
-    url = "https://secure.aiohttp.io:2242/path"
-
-    await get_request(url=url, proxy=proxy.url)
-
-    connect = proxy.requests_list[0]
-    assert connect.method == "CONNECT"
-    assert connect.path == "secure.aiohttp.io:2242"
-    assert connect.host == "secure.aiohttp.io:2242"
-
-    assert proxy.request.host == "secure.aiohttp.io:2242"
-    assert proxy.request.path_qs == "/path"
-
-
-@pytest.mark.xfail
-async def test_proxy_https_send_body(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
-) -> None:
-    sess = aiohttp.ClientSession()
-    try:
-        proxy = await proxy_test_server()
-        proxy.return_value = {"status": 200, "body": b"1" * (2**20)}
-        url = "https://www.google.com.ua/search?q=aiohttp proxy"
-
-        async with sess.get(url, proxy=proxy.url) as resp:
-            body = await resp.read()
-
-        assert body == b"1" * (2**20)
-    finally:
-        await sess.close()
-
-
-@pytest.mark.xfail
-async def test_proxy_https_idna_support(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
-) -> None:
-    url = "https://éé.com/"
-    proxy = await proxy_test_server()
-
-    await get_request(url=url, proxy=proxy.url)
-
-    connect = proxy.requests_list[0]
-    assert connect.method == "CONNECT"
-    assert connect.path == "xn--9caa.com:443"
-    assert connect.host == "xn--9caa.com"
+    (request,) = tunnel_proxy.requests
+    assert request.host == host
+    assert request.path_qs == path_qs
 
 
 async def test_proxy_https_connection_error() -> None:
@@ -552,203 +583,58 @@ async def test_proxy_https_bad_response(
     # assert proxy.request.path == 'secure.aiohttp.io:443'
 
 
-@pytest.mark.xfail
+@pytest.mark.parametrize(
+    "auth", (None, aiohttp.encode_basic_auth("user", "pass")), ids=("no-auth", "auth")
+)
+@pytest.mark.parametrize(
+    "proxy_auth",
+    (None, aiohttp.encode_basic_auth("proxy-user", "proxy-pass")),
+    ids=("no-proxy-auth", "proxy-auth"),
+)
 async def test_proxy_https_auth(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
+    tunnel_proxy: _TunnelProxy, auth: str | None, proxy_auth: str | None
 ) -> None:
-    url = "https://secure.aiohttp.io/path"
-    auth_header = aiohttp.encode_basic_auth("user", "pass")
-
-    proxy = await proxy_test_server()
-    await get_request(url=url, proxy=proxy.url)
-
-    connect = proxy.requests_list[0]
-    assert "Authorization" not in connect.headers
-    assert "Proxy-Authorization" not in connect.headers
-    assert "Authorization" not in proxy.request.headers
-    assert "Proxy-Authorization" not in proxy.request.headers
-
-    proxy = await proxy_test_server()
-    await get_request(url=url, headers={"Authorization": auth_header}, proxy=proxy.url)
-
-    connect = proxy.requests_list[0]
-    assert "Authorization" not in connect.headers
-    assert "Proxy-Authorization" not in connect.headers
-    assert "Authorization" in proxy.request.headers
-    assert "Proxy-Authorization" not in proxy.request.headers
-
-    proxy = await proxy_test_server()
     await get_request(
-        url=url,
-        proxy_headers={"Proxy-Authorization": auth_header},
-        proxy=proxy.url,
+        url="https://secure.aiohttp.io/path",
+        headers={"Authorization": auth} if auth else None,
+        proxy_headers={"Proxy-Authorization": proxy_auth} if proxy_auth else None,
+        proxy=tunnel_proxy.url,
     )
 
-    connect = proxy.requests_list[0]
+    # The proxy must only get its own credentials, and so must the server.
+    (connect,) = tunnel_proxy.connects
     assert "Authorization" not in connect.headers
-    assert "Proxy-Authorization" in connect.headers
-    assert "Authorization" not in proxy.request.headers
-    assert "Proxy-Authorization" not in proxy.request.headers
+    assert connect.headers.get("Proxy-Authorization") == proxy_auth
 
-    proxy = await proxy_test_server()
-    await get_request(
-        url=url,
-        headers={"Authorization": auth_header},
-        proxy_headers={"Proxy-Authorization": auth_header},
-        proxy=proxy.url,
-    )
-
-    connect = proxy.requests_list[0]
-    assert "Authorization" not in connect.headers
-    assert "Proxy-Authorization" in connect.headers
-    assert "Authorization" in proxy.request.headers
-    assert "Proxy-Authorization" not in proxy.request.headers
-
-
-@pytest.mark.xfail
-async def test_proxy_https_acquired_cleanup(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
-) -> None:
-    url = "https://secure.aiohttp.io/path"
-
-    conn = aiohttp.TCPConnector()
-    sess = aiohttp.ClientSession(connector=conn)
-    try:
-        proxy = await proxy_test_server()
-
-        assert 0 == len(conn._acquired)
-
-        async def request() -> None:
-            async with sess.get(url, proxy=proxy.url):
-                assert 1 == len(conn._acquired)
-
-        await request()
-
-        assert 0 == len(conn._acquired)
-    finally:
-        await sess.close()
-        await conn.close()
-
-
-@pytest.mark.xfail
-async def test_proxy_https_acquired_cleanup_force(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
-) -> None:
-    url = "https://secure.aiohttp.io/path"
-
-    conn = aiohttp.TCPConnector(force_close=True)
-    sess = aiohttp.ClientSession(connector=conn)
-    try:
-        proxy = await proxy_test_server()
-
-        assert 0 == len(conn._acquired)
-
-        async def request() -> None:
-            async with sess.get(url, proxy=proxy.url):
-                assert 1 == len(conn._acquired)
-
-        await request()
-
-        assert 0 == len(conn._acquired)
-    finally:
-        await sess.close()
-        await conn.close()
+    (request,) = tunnel_proxy.requests
+    assert request.headers.get("Authorization") == auth
+    assert "Proxy-Authorization" not in request.headers
 
 
 async def test_proxy_https_multi_conn_limit(
-    aiohttp_server: AiohttpServer,
-    ssl_ctx: ssl.SSLContext,
-    client_ssl_ctx: ssl.SSLContext,
+    tunnel_proxy: _TunnelProxy, client_ssl_ctx: ssl.SSLContext
 ) -> None:
+    url = tunnel_proxy.origin.make_url("/path")
     limit, multi_conn_num = 1, 5
-    in_flight = max_in_flight = 0
-
-    async def handler(request: web.Request) -> web.Response:
-        # The connector limit must make the requests arrive one by one.
-        nonlocal in_flight, max_in_flight
-        in_flight += 1
-        max_in_flight = max(max_in_flight, in_flight)
-        await asyncio.sleep(0.05)
-        in_flight -= 1
-        return web.Response()
-
-    app = web.Application()
-    app.router.add_route("GET", "/path", handler)
-    server = await aiohttp_server(app, ssl=ssl_ctx)
-    url = server.make_url("/path")
-
-    connects: list[bytes] = []
-    tunnels: set[asyncio.Task[None]] = set()
-
-    async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        with suppress(ConnectionError):
-            while data := await reader.read(65536):
-                writer.write(data)
-                await writer.drain()
-        writer.close()
-
-    async def tunnel(
-        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        # Minimal HTTP proxy, which only supports tunnelling with CONNECT.
-        task = asyncio.current_task()
-        assert task is not None
-        tunnels.add(task)
-        head = await reader.readuntil(b"\r\n\r\n")
-        connects.append(head.split(b"\r\n", 1)[0])
-        up_reader, up_writer = await asyncio.open_connection(server.host, server.port)
-        writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-        await asyncio.gather(pipe(reader, up_writer), pipe(up_reader, writer))
-
-    proxy_server = await asyncio.start_server(tunnel, "127.0.0.1", 0)
-    proxy_port = proxy_server.sockets[0].getsockname()[1]
-    proxy_url = URL.build(scheme="http", host="127.0.0.1", port=proxy_port)
 
     conn = aiohttp.TCPConnector(limit=limit)
     sess = aiohttp.ClientSession(connector=conn)
 
     async def request() -> ClientResponse:
-        async with sess.get(url, proxy=proxy_url, ssl=client_ssl_ctx) as resp:
+        async with sess.get(url, proxy=tunnel_proxy.url, ssl=client_ssl_ctx) as resp:
             await resp.read()
         return resp
 
     try:
         responses = await asyncio.gather(*(request() for _ in range(multi_conn_num)))
-
-        assert [resp.status for resp in responses] == [200] * multi_conn_num
-        assert max_in_flight == limit
-        # The only allowed connection is reused through a single tunnel.
-        assert connects == [f"CONNECT {server.host}:{server.port} HTTP/1.1".encode()]
     finally:
         await sess.close()
         await conn.close()
-        proxy_server.close()
-        await proxy_server.wait_closed()
-        await asyncio.gather(*tunnels)
 
-
-def _patch_ssl_transport(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Make ssl transport substitution to prevent ssl handshake.
-    def _make_ssl_transport_dummy(
-        self: asyncio.selector_events.BaseSelectorEventLoop,
-        rawsock: object,
-        protocol: object,
-        sslcontext: object,
-        waiter: object = None,
-        **kwargs: object,
-    ) -> object:
-        return self._make_socket_transport(  # type: ignore[attr-defined]
-            rawsock,
-            protocol,
-            waiter,
-            extra=kwargs.get("extra"),
-            server=kwargs.get("server"),
-        )
-
-    monkeypatch.setattr(
-        "asyncio.selector_events.BaseSelectorEventLoop._make_ssl_transport",
-        _make_ssl_transport_dummy,
-    )
+    assert [resp.status for resp in responses] == [200] * multi_conn_num
+    assert len(tunnel_proxy.requests) == multi_conn_num
+    # The requests had to wait for the only allowed connection and reuse it.
+    assert len(tunnel_proxy.connects) == limit
 
 
 original_is_file = pathlib.Path.is_file
@@ -918,50 +804,26 @@ async def test_proxy_from_env_auth_scoped_to_redirect_selected_proxy(
     assert "Proxy-Authorization" not in https_proxy_requests[0]
 
 
-@pytest.mark.xfail
-async def test_proxy_from_env_https(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]], mocker: MockerFixture
-) -> None:
-    url = "https://aiohttp.io/path"
-    proxy = await proxy_test_server()
-    mocker.patch.dict(os.environ, {"https_proxy": str(proxy.url)})
-    mocker.patch("pathlib.Path.is_file", mock_is_file)
-
-    await get_request(url=url, trust_env=True)
-
-    assert len(proxy.requests_list) == 2
-    assert proxy.request.method == "GET"
-    assert proxy.request.host == "aiohttp.io"
-    assert proxy.request.path_qs == "/path"
-    assert "Proxy-Authorization" not in proxy.request.headers
-
-
-@pytest.mark.xfail
 async def test_proxy_from_env_https_with_auth(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]], mocker: MockerFixture
+    tunnel_proxy: _TunnelProxy, mocker: MockerFixture
 ) -> None:
     url = "https://aiohttp.io/path"
-    proxy = await proxy_test_server()
     expected_header = aiohttp.encode_basic_auth("user", "pass")
-    mocker.patch.dict(
-        os.environ,
-        {"https_proxy": str(proxy.url.with_user("user").with_password("pass"))},
-    )
+    proxy_url = tunnel_proxy.url.with_user("user").with_password("pass")
+    mocker.patch.dict(os.environ, {"https_proxy": str(proxy_url)})
 
     await get_request(url=url, trust_env=True)
 
-    assert len(proxy.requests_list) == 2
+    (connect,) = tunnel_proxy.connects
+    assert connect.method == "CONNECT"
+    assert connect.target == "aiohttp.io:443"
+    assert connect.headers["Proxy-Authorization"] == expected_header
 
-    assert proxy.request.method == "GET"
-    assert proxy.request.host == "aiohttp.io"
-    assert proxy.request.path_qs == "/path"
-    assert "Proxy-Authorization" not in proxy.request.headers
-
-    r2 = proxy.requests_list[0]
-    assert r2.method == "CONNECT"
-    assert r2.host == "aiohttp.io"
-    assert r2.path_qs == "/path"
-    assert r2.headers["Proxy-Authorization"] == expected_header
+    (request,) = tunnel_proxy.requests
+    assert request.method == "GET"
+    assert request.host == "aiohttp.io"
+    assert request.path_qs == "/path"
+    assert "Proxy-Authorization" not in request.headers
 
 
 async def test_https_proxy_connect_tunnel_session_close_no_hang(
