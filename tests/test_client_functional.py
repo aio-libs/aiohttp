@@ -4809,24 +4809,23 @@ async def test_socket_timeout(aiohttp_client: Any) -> None:
 
 
 async def test_read_timeout_closes_connection(aiohttp_client: AiohttpClient) -> None:
-    request_count = 0
+    slow = True
 
-    async def handler(request):
-        nonlocal request_count
-        request_count += 1
-        if request_count < 3:
+    async def handler(request: web.Request) -> web.Response:
+        if slow:
             await asyncio.sleep(0.5)
-        return web.Response(body=f"request:{request_count}")
+        return web.Response(body=b"done")
 
     app = web.Application()
     app.add_routes([web.get("/", handler)])
 
     timeout = aiohttp.ClientTimeout(total=0.1)
-    client: TestClient = await aiohttp_client(app, timeout=timeout)
+    client = await aiohttp_client(app, timeout=timeout)
     with pytest.raises(asyncio.TimeoutError):
         await client.get("/")
 
     # Make sure its really closed
+    assert client.session.connector is not None
     assert not client.session.connector._conns
 
     with pytest.raises(asyncio.TimeoutError):
@@ -4834,8 +4833,13 @@ async def test_read_timeout_closes_connection(aiohttp_client: AiohttpClient) -> 
 
     # Make sure its really closed
     assert not client.session.connector._conns
-    result = await client.get("/")
-    assert await result.read() == b"request:3"
+    # A client-side timeout doesn't guarantee the handler ever ran (the
+    # timeout can fire before the request is dispatched on a slow CI run),
+    # so switch behaviour with the flag instead of counting invocations, and
+    # override the tight session timeout so the round trip can't flake either.
+    slow = False
+    async with client.get("/", timeout=aiohttp.ClientTimeout(total=10)) as result:
+        assert await result.read() == b"done"
 
     # Make sure its not closed
     assert client.session.connector._conns
