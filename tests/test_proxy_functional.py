@@ -467,64 +467,6 @@ async def test_proxy_http_acquired_cleanup(
     await conn.close()
 
 
-@pytest.mark.skip("we need to reconsider how we test this")
-async def test_proxy_http_acquired_cleanup_force(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
-) -> None:
-    url = "http://aiohttp.io/path"
-
-    conn = aiohttp.TCPConnector(force_close=True)
-    sess = aiohttp.ClientSession(connector=conn)
-    proxy = await proxy_test_server()
-
-    assert 0 == len(conn._acquired)
-
-    async def request() -> None:
-        async with sess.get(url, proxy=proxy.url):
-            assert 1 == len(conn._acquired)
-
-    await request()
-
-    assert 0 == len(conn._acquired)
-
-    await sess.close()
-    await conn.close()
-
-
-@pytest.mark.skip("we need to reconsider how we test this")
-async def test_proxy_http_multi_conn_limit(
-    proxy_test_server: Callable[[], Awaitable[mock.Mock]],
-) -> None:
-    url = "http://aiohttp.io/path"
-    limit, multi_conn_num = 1, 5
-
-    conn = aiohttp.TCPConnector(limit=limit)
-    sess = aiohttp.ClientSession(connector=conn)
-    proxy = await proxy_test_server()
-
-    current_pid = None
-
-    async def request(pid: int) -> ClientResponse:
-        # process requests only one by one
-        nonlocal current_pid
-
-        async with sess.get(url, proxy=proxy.url) as resp:
-            current_pid = pid
-            await asyncio.sleep(0.2)
-            assert current_pid == pid
-
-        return resp
-
-    requests = [request(pid) for pid in range(multi_conn_num)]
-    responses = await asyncio.gather(*requests)
-
-    assert len(responses) == multi_conn_num
-    assert {resp.status for resp in responses} == {200}
-
-    await sess.close()
-    await conn.close()
-
-
 @pytest.mark.parametrize(
     ("url", "target", "host", "path_qs"),
     (
