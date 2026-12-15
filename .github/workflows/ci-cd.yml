@@ -318,6 +318,9 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Skip the unused debug info to build faster. `CPPFLAGS` is appended
+        # to the default compiler flags, whereas `CFLAGS` would replace them.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -476,6 +479,9 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Skip the unused debug info to build faster. `CPPFLAGS` is appended
+        # to the default compiler flags, whereas `CFLAGS` would replace them.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
