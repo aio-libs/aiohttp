@@ -32,7 +32,7 @@ cfgv==3.5.0
     # via pre-commit
 cryptography==51.0.1
     # via trustme
-distlib==0.4.4
+distlib==0.4.5
     # via virtualenv
 filelock==4.5.0
     # via
