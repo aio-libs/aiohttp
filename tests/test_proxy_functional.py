@@ -18,7 +18,7 @@ from pytest_mock import MockerFixture
 from yarl import URL
 
 import aiohttp
-from aiohttp import ClientResponse, web
+from aiohttp import ClientResponse, helpers, web
 from aiohttp.client import _RequestOptions
 from aiohttp.test_utils import TestServer
 
@@ -788,11 +788,12 @@ async def test_proxy_from_env_http_with_auth_from_netrc(
     assert proxy.request.headers["Proxy-Authorization"] == expected_header
 
 
-async def test_proxy_from_env_netrc_read_once_per_session(
+async def test_proxy_from_env_netrc_read_once_within_ttl(
     proxy_test_server: Callable[[], Awaitable[mock.Mock]],
     tmp_path: pathlib.Path,
     mocker: MockerFixture,
 ) -> None:
+    mocker.patch.object(helpers, "NETRC_TTL", 3600)
     proxy = await proxy_test_server()
     expected_header = aiohttp.encode_basic_auth("user", "pass")
     netrc_file = tmp_path / "test_netrc"

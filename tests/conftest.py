@@ -32,6 +32,7 @@ try:
 except ImportError:  # For downstreams only  # pragma: no cover
     HAS_BLOCKBUSTER = False
 
+from aiohttp import helpers
 from aiohttp.client import ClientSession, ClientTimeout
 from aiohttp.client_proto import ResponseHandler
 from aiohttp.client_reqrep import ClientRequest, ClientRequestArgs, ClientResponse
@@ -347,6 +348,16 @@ def netrc_default_contents(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> P
     monkeypatch.setenv("NETRC", str(netrc_file))
 
     return netrc_file
+
+
+@pytest.fixture(autouse=True)
+def clear_netrc_cache() -> Iterator[None]:
+    """Keep the process-wide netrc cache from leaking between tests."""
+    helpers._netrc_cache.clear()
+    helpers._netrc_reads.clear()
+    yield
+    helpers._netrc_cache.clear()
+    helpers._netrc_reads.clear()
 
 
 @pytest.fixture

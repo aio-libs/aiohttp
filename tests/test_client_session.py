@@ -9,6 +9,7 @@ import threading
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from http.cookies import BaseCookie, SimpleCookie
+from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Literal, NoReturn, TypedDict, cast
 from unittest import mock
@@ -1685,10 +1686,11 @@ async def test_netrc_auth_host_not_in_netrc(auth_server: TestServer) -> None:
 
 
 @pytest.mark.usefixtures("netrc_default_contents")
-async def test_netrc_loaded_once_per_session(
-    auth_server: TestServer, mocker: MockerFixture
+async def test_netrc_read_once_within_ttl(
+    auth_server: TestServer, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Test that the netrc file is parsed once and reused by every request."""
+    monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
     parse = mocker.spy(netrc, "netrc")
 
     async with ClientSession(trust_env=True) as session:
@@ -1718,7 +1720,7 @@ async def test_netrc_load_survives_cancelled_request(
         release.wait()
         return real_load()
 
-    mocker.patch.object(client, "netrc_from_env", slow_load)
+    mocker.patch.object(helpers, "netrc_from_env", slow_load)
 
     async with ClientSession(trust_env=True) as session:
         first = asyncio.create_task(session.get(auth_server.make_url("/")))
@@ -1730,6 +1732,56 @@ async def test_netrc_load_survives_cancelled_request(
 
         async with session.get(auth_server.make_url("/")) as resp:
             assert await resp.text() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
+
+
+async def test_netrc_edit_applies_after_ttl(
+    auth_server: TestServer,
+    netrc_default_contents: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that a long-lived session picks up a netrc edit after the TTL.
+
+    Between one and two TTLs, a request gets the previous result and starts
+    a re-read without waiting for it.
+    """
+    monkeypatch.setattr(helpers, "NETRC_TTL", 0.5)
+    old = "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
+    new = "auth:Basic bmV3X3VzZXI6bmV3X3Bhc3M="
+
+    async with ClientSession(trust_env=True) as session:
+
+        async def fetch() -> str:
+            async with session.get(auth_server.make_url("/")) as resp:
+                return await resp.text()
+
+        assert await fetch() == old
+        netrc_default_contents.write_text("default login new_user password new_pass\n")
+        assert await fetch() == old  # within the TTL
+        await asyncio.sleep(0.6)
+        assert await fetch() == old  # stale; the re-read runs in the background
+        for read in list(helpers._netrc_reads[asyncio.get_running_loop()].values()):
+            await read
+        assert await fetch() == new
+
+
+async def test_netrc_read_waits_after_two_ttls(
+    auth_server: TestServer,
+    netrc_default_contents: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that a result older than two TTLs is not used."""
+    monkeypatch.setattr(helpers, "NETRC_TTL", 0.2)
+
+    async with ClientSession(trust_env=True) as session:
+
+        async def fetch() -> str:
+            async with session.get(auth_server.make_url("/")) as resp:
+                return await resp.text()
+
+        assert await fetch() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
+        netrc_default_contents.write_text("default login new_user password new_pass\n")
+        await asyncio.sleep(0.5)
+        assert await fetch() == "auth:Basic bmV3X3VzZXI6bmV3X3Bhc3M="
 
 
 @pytest.mark.parametrize(

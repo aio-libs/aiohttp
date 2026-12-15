@@ -197,9 +197,10 @@ The client session supports the context manager protocol for self closing.
       If :envvar:`NETRC` environment variable is set, read from file specified
       there rather than from :file:`~/.netrc`.
 
-      The session reads the netrc file once, on the first request that needs
-      it, and reuses the parsed result for later requests. Changes to the file
-      or to :envvar:`NETRC` after that take effect in a new session.
+      The parsed netrc file is reused for up to one second. For the next
+      second, requests still use it while the file is read again in a worker
+      thread. After two seconds, requests wait for a new read. So changes to
+      the file or to :envvar:`NETRC` take effect within two seconds.
 
       .. seealso::
 
@@ -217,7 +218,8 @@ The client session supports the context manager protocol for self closing.
 
       .. versionchanged:: 3.15
 
-         The netrc file is read once per session instead of on every request.
+         The parsed netrc file is reused for up to one second instead of
+         being read on every request.
 
    :param bool requote_redirect_url: Apply *URL requoting* for redirection URLs if
                                      automatic redirection is enabled (``True`` by
