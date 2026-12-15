@@ -242,10 +242,10 @@ def _read_netrc(key: _NetrcKey) -> netrc.netrc | None:
 def _netrc_read_done(
     reads: _NetrcReads, key: _NetrcKey, read: "asyncio.Future[netrc.netrc | None]"
 ) -> None:
-    if reads.get(key) is read:
-        del reads[key]
-    if not read.cancelled():
-        # Mark a failed background re-read as retrieved; the next call retries.
+    # Only one read per key runs on a loop, so this entry is always `read`.
+    reads.pop(key, None)
+    # Mark a failed background re-read as retrieved; the next call retries.
+    with contextlib.suppress(asyncio.CancelledError):
         read.exception()
 
 
