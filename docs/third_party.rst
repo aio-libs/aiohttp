@@ -309,3 +309,9 @@ ask to raise the status.
 
 - `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+
+- `aiohttp-uk-gold <https://github.com/TaroSchenker/aiohttp-uk-gold>`_
+  Typed asynchronous ``aiohttp`` client for `London Gold Exchange's stateless
+  MCP v1.1.0 endpoint <https://londongoldexchange.co.uk/developers>`_, providing
+  UK Hallmarking Act 1973 fineness lookups and caller-supplied GBP scrap gold
+  valuation with deterministic offline fallback.
