@@ -16,7 +16,7 @@ from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from multidict import CIMultiDict, CIMultiDictProxy, MultiDict, MultiDictProxy
-from yarl import URL, Query
+from yarl import URL, Query, query_to_pairs
 
 from . import hdrs, multipart, payload
 from ._cookie_helpers import (
@@ -1232,6 +1232,19 @@ class ClientRequestArgs(TypedDict, total=False):
     server_hostname: str | None
 
 
+def _extend_url_params(url: URL, params: Query) -> URL:
+    """Merge *params* onto *url* the way :class:`ClientRequest` does.
+
+    A ``str`` is an already-encoded query string and is parsed, not quoted
+    again. Mappings and sequences of pairs are encoded as before.
+    """
+    if not params:
+        return url
+    if isinstance(params, str):
+        params = query_to_pairs(params)
+    return url.extend_query(params)
+
+
 class ClientRequest(ClientRequestBase):
     _EMPTY_BODY = payload.PAYLOAD_REGISTRY.get(b"", disposition=None)
     _body = _EMPTY_BODY
@@ -1286,8 +1299,7 @@ class ClientRequest(ClientRequestBase):
         # would indicate an argument has been named wrong or similar in the subclass.
         assert not kwargs, "Unexpected arguments to ClientRequest"
 
-        if params:
-            url = url.extend_query(params)
+        url = _extend_url_params(url, params)
         super().__init__(method, url, headers=headers, loop=loop, ssl=ssl)
 
         if proxy is not None:

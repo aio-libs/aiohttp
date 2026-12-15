@@ -80,6 +80,7 @@ from .client_reqrep import (
     RequestInfo,
     ResponseParams,
     UploadTracker,
+    _extend_url_params,
 )
 from .client_ws import (
     DEFAULT_WS_CLIENT_TIMEOUT,
@@ -661,7 +662,7 @@ class ClientSession:
                     trace_config.trace_config_ctx(trace_request_ctx=trace_request_ctx),
                 )
                 await trace.send_request_start(
-                    method, url.update_query(params), headers
+                    method, _extend_url_params(url, params), headers
                 )
                 traces.append(trace)
 
@@ -827,7 +828,7 @@ class ClientSession:
                     if resp.status in (301, 302, 303, 307, 308) and allow_redirects:
                         for trace in traces:
                             await trace.send_request_redirect(
-                                method, url.update_query(params), headers, resp
+                                method, _extend_url_params(url, params), headers, resp
                             )
 
                         redirects += 1
@@ -950,7 +951,7 @@ class ClientSession:
 
             for trace in traces:
                 await trace.send_request_end(
-                    method, url.update_query(params), headers, resp
+                    method, _extend_url_params(url, params), headers, resp
                 )
             if upload_tracker is not None:
                 upload_tracker._finalize()
@@ -976,7 +977,7 @@ class ClientSession:
             for trace in traces:
                 # url and headers are bound whenever traces is non-empty.
                 await trace.send_request_exception(
-                    method, url.update_query(params), headers, e  # type: ignore[possibly-undefined, arg-type]
+                    method, _extend_url_params(url, params), headers, e  # type: ignore[possibly-undefined, arg-type]
                 )
             raise
 
