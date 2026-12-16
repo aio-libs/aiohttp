@@ -394,6 +394,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
             self._max_msg_size,
             compress=bool(self._compress),
             decode_text=self._decode_text,
+            expect_mask=True,
         )
         cb = None if self._heartbeat is None else self._on_data_received
         request.protocol.set_parser(self._parser, data_received_cb=cb)

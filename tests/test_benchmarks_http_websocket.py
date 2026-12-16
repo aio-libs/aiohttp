@@ -44,7 +44,11 @@ def _make_reader(
     if queue is None:
         queue = _make_queue(event_loop)
     return WebSocketReader(
-        queue, max_msg_size=DEFAULT_CHUNK_SIZE, compress=True, decode_text=True
+        queue,
+        max_msg_size=DEFAULT_CHUNK_SIZE,
+        compress=True,
+        decode_text=True,
+        expect_mask=True,
     )
 
 
