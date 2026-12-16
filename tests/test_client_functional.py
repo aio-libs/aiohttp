@@ -1178,9 +1178,17 @@ async def test_timeout_on_reading_headers(
         await asyncio.sleep(0.1)
         assert False
 
+    async def ping(request: web.Request) -> web.Response:
+        return web.Response()
+
     app = web.Application()
     app.router.add_route("GET", "/", handler)
+    app.router.add_route("GET", "/ping", ping)
     client = await aiohttp_client(app)
+
+    # Connect first, so the timeout can't expire before the request is sent.
+    async with client.get("/ping") as resp:
+        assert resp.status == 200
 
     with pytest.raises(asyncio.TimeoutError):
         await client.get("/", timeout=aiohttp.ClientTimeout(total=0.01))
@@ -1195,11 +1203,19 @@ async def test_timeout_on_conn_reading_headers(
         await asyncio.sleep(0.1)
         assert False
 
+    async def ping(request: web.Request) -> web.Response:
+        return web.Response()
+
     app = web.Application()
     app.router.add_route("GET", "/", handler)
+    app.router.add_route("GET", "/ping", ping)
 
     conn = aiohttp.TCPConnector()
     client = await aiohttp_client(app, connector=conn)
+
+    # Connect first, so the timeout can't expire before the request is sent.
+    async with client.get("/ping") as resp:
+        assert resp.status == 200
 
     with pytest.raises(asyncio.TimeoutError):
         await client.get("/", timeout=aiohttp.ClientTimeout(total=0.01))
