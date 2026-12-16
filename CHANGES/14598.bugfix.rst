@@ -1,0 +1,5 @@
+Fixed a :exc:`KeyError` during access logger initialization when the log format
+contained the unsupported directives ``%{FOO}e`` or ``%O``. These directives
+are now logged as literal text.
+
+-- by :user:`SHURIKA6`.
