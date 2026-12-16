@@ -317,6 +317,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -475,6 +477,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
