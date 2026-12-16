@@ -86,6 +86,7 @@ pluggy==1.7.0
     # via
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 propcache==0.5.4
     # via
     #   -r requirements/runtime-deps.in
@@ -119,7 +120,7 @@ pytest-aiohttp==1.1.1
     # via -r requirements/test-common-base.in
 pytest-asyncio==1.5.0
     # via pytest-aiohttp
-pytest-codspeed==5.0.4
+pytest-codspeed==5.1.0
     # via -r requirements/test-common.in
 pytest-cov==7.1.0
     # via -r requirements/test-common-base.in
@@ -127,7 +128,7 @@ pytest-mock==3.17.0
     # via -r requirements/test-common-base.in
 pytest-timeout==2.4.0
     # via -r requirements/test-common-base.in
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via -r requirements/test-common.in
 python-dateutil==4.0.0
     # via freezegun

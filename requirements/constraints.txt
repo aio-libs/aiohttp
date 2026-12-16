@@ -68,7 +68,7 @@ cryptography==51.0.1
     # via trustme
 cython==3.3.2
     # via -r requirements/cython.in
-distlib==0.4.4
+distlib==0.4.5
     # via virtualenv
 docutils==0.21.2
     # via
@@ -76,7 +76,7 @@ docutils==0.21.2
     #   sphinx
 execnet==2.1.2
     # via pytest-xdist
-filelock==4.5.0
+filelock==4.5.1
     # via
     #   python-discovery
     #   virtualenv
@@ -160,12 +160,13 @@ pip-tools==7.7.0
     # via -r requirements/dev.in
 pkgconfig==1.6.0
     # via -r requirements/test-common-base.in
-platformdirs==4.14.9
+platformdirs==4.14.10
     # via virtualenv
 pluggy==1.7.0
     # via
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 pre-commit==4.7.0
     # via -r requirements/lint.in
 propcache==0.5.4
@@ -213,7 +214,7 @@ pytest-aiohttp==1.1.1
     #   -r requirements/test-common-base.in
 pytest-asyncio==1.5.0
     # via pytest-aiohttp
-pytest-codspeed==5.0.4
+pytest-codspeed==5.1.0
     # via
     #   -r requirements/lint.in
     #   -r requirements/test-common.in
@@ -225,7 +226,7 @@ pytest-mock==3.17.0
     #   -r requirements/test-common-base.in
 pytest-timeout==2.4.0
     # via -r requirements/test-common-base.in
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via -r requirements/test-common.in
 python-dateutil==4.0.0
     # via freezegun
@@ -313,7 +314,7 @@ uvloop==0.24.0 ; platform_system != "Windows"
     #   -r requirements/lint.in
 valkey==6.2.0
     # via -r requirements/lint.in
-virtualenv==21.17.3
+virtualenv==21.17.4
     # via pre-commit
 wheel==0.48.0
     # via pip-tools
