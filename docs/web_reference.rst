@@ -721,10 +721,12 @@ and :ref:`aiohttp-web-signals` handlers::
       Enable compression.
 
       When *force* is unset compression encoding is selected based on
-      the request's *Accept-Encoding* header.
+      the request's *Accept-Encoding* header, and *Accept-Encoding* is
+      added to the response's *Vary* header so that shared caches key the
+      stored response on it.
 
       *Accept-Encoding* is not checked if *force* is set to a
-      :class:`ContentCoding`.
+      :class:`ContentCoding`, and no *Vary* field is added.
 
       *strategy* accepts a :mod:`zlib` compression strategy.
       See :func:`zlib.compressobj` for possible values, or refer to the
