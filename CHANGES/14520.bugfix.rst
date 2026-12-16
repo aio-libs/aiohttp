@@ -1,0 +1,5 @@
+Fixed a concurrent :py:meth:`~aiohttp.ClientWebSocketResponse.close` call
+stealing the closing message from a pending
+:py:meth:`~aiohttp.ClientWebSocketResponse.receive`, which made ``receive()``
+return ``WSMsgType.CLOSED`` and reported close code ``1000`` instead of the
+code sent by the server -- by :user:`Mystery01092000`.

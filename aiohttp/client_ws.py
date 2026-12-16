@@ -322,21 +322,23 @@ class ClientWebSocketResponse(Generic[_DecodeText]):
         await self.send_bytes(dumps(data), compress=compress)
 
     async def close(self, *, code: int = WSCloseCode.OK, message: bytes = b"") -> bool:
-        # we need to break `receive()` cycle first,
-        # `close()` may be called from different task
-        if self._waiting and not self._closing:
-            assert self._loop is not None
-            self._close_wait = self._loop.create_future()
-            self._set_closing()
-            self._reader.feed_data(WS_CLOSING_MESSAGE)
-            await self._close_wait
-
         if self._closed:
             return False
 
+        # Mark as closed before any await so a concurrent close() returns
+        # early instead of consuming the WS_CLOSING_MESSAGE fed to receive().
         self._set_closed()
         try:
             try:
+                # we need to break `receive()` cycle first,
+                # `close()` may be called from different task
+                if self._waiting and not self._closing:
+                    assert self._loop is not None
+                    self._close_wait = self._loop.create_future()
+                    self._set_closing()
+                    self._reader.feed_data(WS_CLOSING_MESSAGE)
+                    await self._close_wait
+
                 await self._writer.close(code, message)
             except asyncio.CancelledError:
                 self._close_code = WSCloseCode.ABNORMAL_CLOSURE
