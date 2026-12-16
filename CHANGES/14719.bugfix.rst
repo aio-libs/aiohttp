@@ -1,0 +1,3 @@
+Fixed ``StreamWriter.write_eof()`` emitting bytes past the declared
+``Content-Length`` instead of clipping them as ``write()`` already
+did -- by :user:`deliquidate`.
