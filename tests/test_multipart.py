@@ -763,6 +763,32 @@ class TestPartReader:
             result = await obj.form()
         assert not result
 
+    async def test_read_form_client_max_fields(self) -> None:
+        h = HeadersDictProxy(
+            CIMultiDict({CONTENT_TYPE: "application/x-www-form-urlencoded"})
+        )
+        with Stream(b"a=1&b=2&c=3\r\n--:--") as stream:
+            obj = aiohttp.BodyPartReader(BOUNDARY, h, stream, client_max_fields=3)
+            result = await obj.form()
+        assert [("a", "1"), ("b", "2"), ("c", "3")] == result
+
+        with Stream(b"a=1&b=2&c=3&d=4\r\n--:--") as stream:
+            obj = aiohttp.BodyPartReader(BOUNDARY, h, stream, client_max_fields=3)
+            with pytest.raises(
+                ValueError, match="Maximum number of form fields 3 exceeded"
+            ):
+                await obj.form()
+
+    async def test_read_form_client_max_fields_disabled(self) -> None:
+        h = HeadersDictProxy(
+            CIMultiDict({CONTENT_TYPE: "application/x-www-form-urlencoded"})
+        )
+        body = b"&".join(b"f%d=v" % i for i in range(2000))
+        with Stream(body + b"\r\n--:--") as stream:
+            obj = aiohttp.BodyPartReader(BOUNDARY, h, stream, client_max_fields=0)
+            result = await obj.form()
+        assert len(result) == 2000
+
     async def test_readline(self) -> None:
         with Stream(b"Hello\n,\r\nworld!\r\n--:--") as stream:
             d = HeadersDictProxy(CIMultiDict())
@@ -1029,6 +1055,33 @@ class TestMultipartReader:
             )
             await reader.release()
             assert reader.at_eof()
+
+    async def test_client_max_fields_reaches_nested_parts(self) -> None:
+        with Stream(
+            b"--:\r\n"
+            b"Content-Type: multipart/related;boundary=--:--\r\n"
+            b"\r\n"
+            b"----:--\r\n"
+            b"Content-Type: application/x-www-form-urlencoded\r\n"
+            b"\r\n"
+            b"a=1&b=2\r\n"
+            b"----:----\r\n"
+            b"\r\n"
+            b"--:--"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/mixed;boundary=":"'},
+                stream,
+                client_max_fields=1,
+            )
+            nested = await reader.next()
+            assert isinstance(nested, aiohttp.MultipartReader)
+            part = await nested.next()
+            assert isinstance(part, aiohttp.BodyPartReader)
+            with pytest.raises(
+                ValueError, match="Maximum number of form fields 1 exceeded"
+            ):
+                await part.form()
 
     async def test_release_release(self) -> None:
         with Stream(b"--:\r\n\r\necho\r\n--:--") as stream:
