@@ -34,7 +34,7 @@ cryptography==51.0.1
     # via trustme
 distlib==0.4.5
     # via virtualenv
-filelock==4.5.1
+filelock==4.5.3
     # via
     #   python-discovery
     #   virtualenv
