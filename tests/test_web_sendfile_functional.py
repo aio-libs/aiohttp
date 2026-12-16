@@ -222,9 +222,10 @@ class _MappedPath(_PathBase):
     # no compressed variant exists for the virtual name.
     _target: pathlib.Path = pathlib.Path()
 
-    def __new__(cls, virtual_name: str, target: pathlib.Path) -> "_MappedPath":
+    def __new__(cls, virtual_name: str, target: pathlib.Path | None = None) -> "_MappedPath":
         self = super().__new__(cls, virtual_name)
-        self._target = target
+        if target is not None:
+            self._target = target
         return self
 
     def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
