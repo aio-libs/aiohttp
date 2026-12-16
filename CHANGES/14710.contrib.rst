@@ -1,0 +1,4 @@
+Fixed flaky coverage of ``test_expect100_continue_with_none_payload`` on
+Python 3.11 by asserting before the response body is read; coverage does not
+record the lines a coroutine runs right after awaiting a cancelled task there
+(:issue:`python/cpython#106749`) -- by :user:`Dreamsorcerer`.
