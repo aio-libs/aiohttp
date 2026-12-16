@@ -8,7 +8,7 @@ from collections import deque
 
 from ..base_protocol import BaseProtocol
 from ..compression_utils import TooManyMembersError, ZLibDecompressor
-from ..helpers import DEBUG, _EXC_SENTINEL, set_exception
+from ..helpers import _EXC_SENTINEL, DEBUG, set_exception
 from ..log import ws_logger
 from ..streams import EofStream
 from .helpers import UNPACK_CLOSE_CODE, UNPACK_LEN3, websocket_mask
