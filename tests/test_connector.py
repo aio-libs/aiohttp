@@ -2292,6 +2292,53 @@ async def test_exception_during_connection_reuse_closes_ssl_transport(
     await conn.close()
 
 
+@pytest.mark.usefixtures("enable_cleanup_closed")
+async def test_exception_during_https_proxy_trace_closes_ssl_transport(
+    make_client_request: _RequestMaker,
+) -> None:
+    loop = asyncio.get_running_loop()
+    session = mock.Mock()
+    trace_config_ctx = mock.Mock()
+    on_signal = mock.AsyncMock(side_effect=RuntimeError("proxy trace boom"))
+    trace_config = aiohttp.TraceConfig(
+        trace_config_ctx_factory=mock.Mock(return_value=trace_config_ctx)
+    )
+    trace_config.on_connection_create_end.append(on_signal)
+    trace_config.freeze()
+    traces = [Trace(session, trace_config, trace_config.trace_config_ctx())]
+
+    proto = create_mocked_conn(loop)
+    proto.is_connected.return_value = True
+    transport = proto.transport
+    ssl_ctx = ssl.create_default_context()
+    transport.get_extra_info.side_effect = (
+        lambda name, default=None: ssl_ctx if name == "sslcontext" else default
+    )
+    proto.close.side_effect = lambda: setattr(proto, "transport", None)
+
+    req = make_client_request(
+        "GET", URL("http://host:80"), proxy=URL("https://proxy:443"), loop=loop
+    )
+    key = req.connection_key
+    assert not key.is_ssl
+    conn = aiohttp.BaseConnector(enable_cleanup_closed=True)
+
+    with (
+        pytest.raises(RuntimeError, match="proxy trace boom"),
+        mock.patch.object(
+            conn, "_create_connection", autospec=True, spec_set=True, return_value=proto
+        ),
+    ):
+        await conn.connect(req, traces, ClientTimeout())
+
+    assert not conn._acquired
+    assert key not in conn._acquired_per_host
+    proto.close.assert_called_once()
+    assert proto.transport is None
+    assert transport in conn._cleanup_closed_transports
+    await conn.close()
+
+
 async def test_cancellation_during_waiting_for_free_connection(
     make_client_request: _RequestMaker,
 ) -> None:

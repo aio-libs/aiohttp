@@ -685,8 +685,12 @@ class BaseConnector:
             except BaseException:
                 if proto is not None:
                     transport = proto.transport
+                    is_ssl = key.is_ssl or (
+                        transport is not None
+                        and transport.get_extra_info("sslcontext") is not None
+                    )
                     proto.close()
-                    if not self._cleanup_closed_disabled and key.is_ssl:
+                    if not self._cleanup_closed_disabled and is_ssl:
                         if self._closed:
                             if transport is not None:
                                 transport.abort()
@@ -784,8 +788,12 @@ class BaseConnector:
                             await trace.send_connection_reuseconn()
                         except BaseException:
                             transport = proto.transport
+                            is_ssl = key.is_ssl or (
+                                transport is not None
+                                and transport.get_extra_info("sslcontext") is not None
+                            )
                             proto.close()
-                            if not self._cleanup_closed_disabled and key.is_ssl:
+                            if not self._cleanup_closed_disabled and is_ssl:
                                 if self._closed:
                                     if transport is not None:
                                         transport.abort()
