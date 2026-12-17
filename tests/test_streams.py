@@ -329,6 +329,17 @@ class TestStreamReader:
         data = await stream.read()
         assert b"chunk3\n" == data
 
+    async def test_readline_limit_reports_start_of_line_from_pieces(self) -> None:
+        stream = self._make_one()
+        line = b"".join(b"%03d" % i for i in range(100))
+        for i in range(0, len(line), 3):
+            stream.feed_data(line[i : i + 3])
+        stream.feed_eof()
+
+        with pytest.raises(LineTooLong) as exc_info:
+            await stream.readline(max_line_length=200)
+        assert exc_info.value.args == (line[:100] + b"...", 200)
+
     async def test_readline_nolimit_nowait(self) -> None:
         # All needed data for the first 'readline' call will be
         # in the buffer.
