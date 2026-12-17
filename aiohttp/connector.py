@@ -686,9 +686,12 @@ class BaseConnector:
                 if proto is not None:
                     transport = proto.transport
                     proto.close()
-                    # only for SSL transports
                     if not self._cleanup_closed_disabled and key.is_ssl:
-                        self._cleanup_closed_transports.append(transport)
+                        if self._closed:
+                            if transport is not None:
+                                transport.abort()
+                        else:
+                            self._cleanup_closed_transports.append(transport)
                 self._release_acquired(key, placeholder)
                 raise
             else:
@@ -782,9 +785,12 @@ class BaseConnector:
                         except BaseException:
                             transport = proto.transport
                             proto.close()
-                            # only for SSL transports
                             if not self._cleanup_closed_disabled and key.is_ssl:
-                                self._cleanup_closed_transports.append(transport)
+                                if self._closed:
+                                    if transport is not None:
+                                        transport.abort()
+                                else:
+                                    self._cleanup_closed_transports.append(transport)
                             self._release_acquired(key, proto)
                             raise
                 return Connection(self, key, proto, self._loop)

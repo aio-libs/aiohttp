@@ -2183,6 +2183,8 @@ async def test_exception_during_connection_create_end_closes_ssl_transport(
 
     proto = create_mocked_conn(loop)
     proto.is_connected.return_value = True
+    transport = proto.transport
+    proto.close.side_effect = lambda: setattr(proto, "transport", None)
 
     req = make_client_request("GET", URL("https://host:443"), loop=loop)
     key = req.connection_key
@@ -2199,8 +2201,49 @@ async def test_exception_during_connection_create_end_closes_ssl_transport(
     assert not conn._acquired
     assert key not in conn._acquired_per_host
     proto.close.assert_called_once()
-    assert proto.transport in conn._cleanup_closed_transports
+    assert proto.transport is None
+    assert transport in conn._cleanup_closed_transports
     await conn.close()
+
+
+@pytest.mark.usefixtures("enable_cleanup_closed")
+async def test_exception_during_connection_create_end_after_close_aborts_ssl_transport(
+    make_client_request: _RequestMaker,
+) -> None:
+    loop = asyncio.get_running_loop()
+    session = mock.Mock()
+    trace_config_ctx = mock.Mock()
+    conn = aiohttp.BaseConnector(enable_cleanup_closed=True)
+
+    async def close_and_fail(*args: object, **kwargs: object) -> None:
+        await conn.close()
+        raise RuntimeError("create_end after close")
+
+    trace_config = aiohttp.TraceConfig(
+        trace_config_ctx_factory=mock.Mock(return_value=trace_config_ctx)
+    )
+    trace_config.on_connection_create_end.append(close_and_fail)
+    trace_config.freeze()
+    traces = [Trace(session, trace_config, trace_config.trace_config_ctx())]
+
+    proto = create_mocked_conn(loop)
+    proto.is_connected.return_value = True
+    transport = proto.transport
+    proto.close.side_effect = lambda: setattr(proto, "transport", None)
+
+    req = make_client_request("GET", URL("https://host:443"), loop=loop)
+
+    with (
+        pytest.raises(RuntimeError, match="create_end after close"),
+        mock.patch.object(
+            conn, "_create_connection", autospec=True, spec_set=True, return_value=proto
+        ),
+    ):
+        await conn.connect(req, traces, ClientTimeout())
+
+    proto.close.assert_called_once()
+    transport.abort.assert_called_once()
+    assert not conn._cleanup_closed_transports
 
 
 @pytest.mark.usefixtures("enable_cleanup_closed")
@@ -2220,6 +2263,8 @@ async def test_exception_during_connection_reuse_closes_ssl_transport(
 
     proto = create_mocked_conn(loop)
     proto.is_connected.return_value = True
+    transport = proto.transport
+    proto.close.side_effect = lambda: setattr(proto, "transport", None)
 
     req = make_client_request("GET", URL("https://host:443"), loop=loop)
     key = req.connection_key
@@ -2242,7 +2287,8 @@ async def test_exception_during_connection_reuse_closes_ssl_transport(
     assert key not in conn._acquired_per_host
     assert key not in conn._conns
     proto.close.assert_called_once()
-    assert proto.transport in conn._cleanup_closed_transports
+    assert proto.transport is None
+    assert transport in conn._cleanup_closed_transports
     await conn.close()
 
 
