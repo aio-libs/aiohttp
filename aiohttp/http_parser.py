@@ -932,6 +932,80 @@ class HttpResponseParser(HttpParser[RawResponseMessage]):
         return te.rsplit(",", maxsplit=1)[-1].strip(" \t").lower() == "chunked"
 
 
+# https://www.rfc-editor.org/rfc/rfc9110#section-5.6.2
+_TCHAR_BYTES: Final[frozenset[int]] = frozenset(
+    b"!#$%&'*+-.^_`|~0123456789" b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+)
+# https://www.rfc-editor.org/rfc/rfc9110#section-5.6.4
+_QDTEXT_BYTES: Final[frozenset[int]] = frozenset(
+    [0x09, 0x20, 0x21]
+    + list(range(0x23, 0x5C))
+    + list(range(0x5D, 0x7F))
+    + list(range(0x80, 0x100))
+)
+_QUOTED_PAIR_BYTES: Final[frozenset[int]] = frozenset(
+    [0x09] + list(range(0x20, 0x7F)) + list(range(0x80, 0x100))
+)
+
+
+def _validate_chunk_extensions(ext: bytes) -> None:
+    """Validate chunk extensions the way the C (llhttp) parser does.
+
+    https://www.rfc-editor.org/rfc/rfc9112#section-7.1.1
+
+        chunk-ext = *( ";" chunk-ext-name [ "=" chunk-ext-val ] )
+        chunk-ext-name = token
+        chunk-ext-val = token / quoted-string
+
+    llhttp also tolerates an empty name or value when another extension
+    follows, but not a trailing ";" with nothing after it, and it does
+    not allow whitespace around ";" or "=". Matching it here keeps the
+    two parsers from disagreeing on the same bytes.
+    """
+    pos = 0
+    end = len(ext)
+    while pos < end:
+        # ext[pos] is ";" here: the caller sliced from the first ";"
+        # and each iteration leaves pos on the next ";" or at the end.
+        pos += 1
+        name_start = pos
+        while pos < end and ext[pos] in _TCHAR_BYTES:
+            pos += 1
+        has_value = pos < end and ext[pos] == 0x3D  # "="
+        if has_value:
+            pos += 1
+            while pos < end and ext[pos] in _TCHAR_BYTES:
+                pos += 1
+            # llhttp allows a quoted-string after the token characters
+            # of a value (e.g. `a=b"c"`), but not the other way round.
+            if pos < end and ext[pos] == 0x22:  # '"'
+                pos += 1
+                closed = False
+                while pos < end:
+                    byte = ext[pos]
+                    if byte == 0x5C:  # "\"
+                        if pos + 1 >= end or ext[pos + 1] not in _QUOTED_PAIR_BYTES:
+                            raise TransferEncodingError(
+                                f"Invalid chunk-extension: {ext!r}"
+                            )
+                        pos += 2
+                    elif byte == 0x22:  # '"'
+                        pos += 1
+                        closed = True
+                        break
+                    elif byte in _QDTEXT_BYTES:
+                        pos += 1
+                    else:
+                        raise TransferEncodingError(f"Invalid chunk-extension: {ext!r}")
+                if not closed:
+                    raise TransferEncodingError(f"Invalid chunk-extension: {ext!r}")
+        if pos < end and ext[pos] != 0x3B:  # ";"
+            raise TransferEncodingError(f"Invalid chunk-extension: {ext!r}")
+        if pos == end and pos == name_start and not has_value:
+            # A trailing ";" with no name or value after it.
+            raise TransferEncodingError(f"Invalid chunk-extension: {ext!r}")
+
+
 class HttpPayloadParser:
     def __init__(
         self,
@@ -1096,6 +1170,11 @@ class HttpPayloadParser:
                                 raise TransferEncodingError(
                                     f"Unexpected LF in chunk-extension: {ext!r}"
                                 )
+                            if SEP == b"\n" and ext.endswith(b"\r"):
+                                # Lax response parsing splits on LF, so
+                                # the CR of the CRLF is part of the slice.
+                                ext = ext[:-1]
+                            _validate_chunk_extensions(ext)
                         else:
                             size_b = chunk[start:pos]
 
