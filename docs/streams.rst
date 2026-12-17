@@ -94,7 +94,8 @@ Reading Attributes and Methods
 
    :param int max_size: maximum number of bytes to buffer while searching for
       *separator*; exceeding it raises ``LineTooLong``. ``None``, the default,
-      uses the stream's high-water limit.
+      uses twice the buffer size the stream was created with
+      (``read_bufsize``), whatever size of chunks has been read from it.
 
    :return bytes: the given data
 
