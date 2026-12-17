@@ -2927,6 +2927,8 @@ def test_parse_chunked_payload_chunk_extension_valid(
         b'5;ext="a',
         b'5;ext="a\x01b"',
         b'5;ext="a\x7fb"',
+        b'5;ext="a\\\x01b"',
+        b'5;ext="a\\',
         b"5;ext==1",
         b'5;ext=a"b',
         b"5;ext=1;bad\x7f=2",
@@ -2942,6 +2944,19 @@ def test_parse_chunked_payload_chunk_extension_invalid(
     )
     with pytest.raises(http_exceptions.BadHttpMessage):
         parser.feed_data(text)
+
+
+async def test_parse_chunked_response_chunk_extension_lax(
+    response: HttpResponseParser,
+) -> None:
+    # Lax response parsing splits on LF, so the CR of the CRLF after a
+    # chunk extension must not be treated as part of the extension.
+    text = (
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"5;ext=1\r\nhello\r\n0\r\n\r\n"
+    )
+    messages, upgrade, tail = response.feed_data(text)
+    assert await messages[0][1].read() == b"hello"
 
 
 def test_http_request_chunked_payload_and_next_message(
