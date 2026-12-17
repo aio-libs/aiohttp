@@ -1708,6 +1708,21 @@ Response object
       :return: *BODY* as *JSON* data parsed by *loads* parameter or
                ``None`` if *BODY* is empty or contains white-spaces only.
 
+   .. method:: json_bytes(*, loads, content_type='application/json')
+      :async:
+
+      Read response's body as *JSON* and pass it to *loads* as
+      :class:`bytes`, without decoding it to :class:`str` first
+      (e.g. ``orjson.loads``). Use :meth:`json` for bodies that are
+      not ``UTF-8``.
+
+      :param collections.abc.Callable loads: any :term:`callable` that accepts
+                             :class:`bytes` and returns parsed *JSON*.
+
+      :param str content_type: the same check as in :meth:`json`.
+
+      :return: *BODY* as *JSON* data parsed by *loads* parameter.
+
    .. attribute:: request_info
 
        A :class:`typing.NamedTuple` with request URL and headers from :class:`~aiohttp.ClientRequest`

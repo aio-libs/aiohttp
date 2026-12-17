@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import json
 import sys
 from http.cookies import SimpleCookie
 from json import JSONDecodeError
@@ -857,6 +858,70 @@ async def test_json_no_content(session: ClientSession) -> None:
 
     with pytest.raises(JSONDecodeError):
         await response.json(content_type=None)
+
+
+async def test_json_bytes(session: ClientSession) -> None:
+    url = URL("http://def-cl-resp.org")
+    response = ClientResponse(
+        "get",
+        url,
+        writer=WriterMock(),
+        continue100=None,
+        timer=TimerNoop(),
+        traces=[],
+        loop=asyncio.get_running_loop(),
+        session=session,
+        request_headers=CIMultiDict[str](),
+        original_url=url,
+        stream_writer=mock.create_autospec(
+            AbstractStreamWriter, spec_set=True, instance=True
+        ),
+    )
+    h = {"Content-Type": "application/json"}
+    response._headers = HeadersDictProxy(CIMultiDict(h))
+    body = '{"тест": "пройден"}'.encode()
+    response._body = body
+    received: list[bytes] = []
+
+    def loads(content: bytes) -> object:
+        received.append(content)
+        return json.loads(content)
+
+    res = await response.json_bytes(loads=loads)
+    assert res == {"тест": "пройден"}
+    assert received == [body]
+
+
+async def test_json_bytes_invalid_content_type(session: ClientSession) -> None:
+    url = URL("http://def-cl-resp.org")
+    response = ClientResponse(
+        "get",
+        url,
+        writer=WriterMock(),
+        continue100=None,
+        timer=TimerNoop(),
+        traces=[],
+        loop=asyncio.get_running_loop(),
+        session=session,
+        request_headers=CIMultiDict[str](),
+        original_url=url,
+        stream_writer=mock.create_autospec(
+            AbstractStreamWriter, spec_set=True, instance=True
+        ),
+    )
+    h = {"Content-Type": "data/octet-stream"}
+    response._headers = HeadersDictProxy(CIMultiDict(h))
+    response._body = b'{"some": "data"}'
+    response.status = 500
+
+    with pytest.raises(aiohttp.ContentTypeError) as info:
+        await response.json_bytes(loads=json.loads)
+
+    assert info.value.request_info == response.request_info
+    assert info.value.status == 500
+
+    res = await response.json_bytes(loads=json.loads, content_type=None)
+    assert res == {"some": "data"}
 
 
 async def test_json_override_encoding(session: ClientSession) -> None:
