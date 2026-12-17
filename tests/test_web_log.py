@@ -24,8 +24,25 @@ def test_access_logger_format() -> None:
     log_format = '%T "%{ETag}o" %X {X} %%P'
     mock_logger = mock.Mock()
     access_logger = AccessLogger(mock_logger, log_format)
-    expected = '%s "%s" %%X {X} %%%s'
+    expected = '%s "%s" %%X {X} %%P'
     assert expected == access_logger._log_format
+
+
+def test_access_logger_format_literal_percent() -> None:
+    """A literal ``%%`` compiles to a valid percent-escape and logs correctly.
+
+    Regression test for https://github.com/aio-libs/aiohttp/issues/14390
+    """
+    mock_logger = mock.Mock()
+    access_logger = AccessLogger(mock_logger, "%a %s 100%%")
+    assert "%s %s 100%%" == access_logger._log_format
+
+    request = mock.Mock(remote="127.0.0.1", headers={})
+    response = mock.Mock(status=200, headers={})
+    access_logger.log(request, response, 0.1)
+    # The escaped "%%" renders as a single "%" and no error is raised.
+    mock_logger.info.assert_called_once()
+    mock_logger.exception.assert_not_called()
 
 
 @pytest.mark.skipif(

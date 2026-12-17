@@ -107,6 +107,12 @@ class AccessLogger(AbstractAccessLogger):
         # can repeat the same key more than once
         methods = list()
 
+        # Protect literal "%%" (an escaped percent sign) before atom processing
+        # so the second "%" is not mistaken for the start of an atom and is not
+        # re-escaped into an invalid "%%%" format by the cleanup pass below.
+        sentinel = "\x00"
+        log_format = log_format.replace("%%", sentinel)
+
         for atom in self.FORMAT_RE.findall(log_format):
             if atom[1] == "":
                 format_key1 = self.LOG_FORMAT_MAP[atom[0]]
@@ -121,6 +127,8 @@ class AccessLogger(AbstractAccessLogger):
 
         log_format = self.FORMAT_RE.sub(r"%s", log_format)
         log_format = self.CLEANUP_RE.sub(r"%\1", log_format)
+        # Restore protected "%%" as a percent-format escape for a literal "%".
+        log_format = log_format.replace(sentinel, "%%")
         return log_format, methods
 
     @staticmethod
