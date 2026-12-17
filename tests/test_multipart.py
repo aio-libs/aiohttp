@@ -947,6 +947,22 @@ class TestMultipartReader:
             with pytest.raises(ValueError):
                 await reader.next()
 
+    @pytest.mark.parametrize(
+        ("line", "quoted"),
+        ((b"--:x", b"--:x"), (b"--:" + b"x" * 200, b"--:" + b"x" * 97 + b"...")),
+        ids=("short", "long"),
+    )
+    async def test_invalid_boundary_message(self, line: bytes, quoted: bytes) -> None:
+        with Stream(b"--:\r\n\r\necho\r\n" + line + b"\r\n") as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+            )
+            assert await reader.next() is not None
+            with pytest.raises(ValueError) as exc_info:
+                await reader.next()
+        assert str(exc_info.value) == f"Invalid boundary {quoted!r}, expected b'--:'"
+
     async def test_read_boundary_across_chunks(self) -> None:
         class SplitBoundaryStream(StreamReader):
             def __init__(self) -> None:
