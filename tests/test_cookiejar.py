@@ -75,6 +75,12 @@ _TRIM = (
 )
 
 
+def _internal_log_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
+    # Filter by logger: GC can finalize objects leaked by other tests
+    # (e.g. an unclosed ClientSession) and log to asyncio meanwhile.
+    return [msg for name, _, msg in caplog.record_tuples if name == "aiohttp.internal"]
+
+
 def _make_morsel(
     name: str,
     value: str = "value",
@@ -1600,7 +1606,7 @@ def test_cookie_jar_limits_cookies_per_domain(
     with caplog.at_level(logging.DEBUG, logger="aiohttp.internal"):
         jar.update_cookies(cookies, url)
 
-    assert caplog.messages == [
+    assert _internal_log_messages(caplog) == [
         f"Evicted {_TRIM + 1} cookie(s) for example.com over the 180-cookie"
         " domain limit"
     ]
@@ -1885,7 +1891,9 @@ def test_cookie_jar_limits_total_cookies(caplog: pytest.LogCaptureFixture) -> No
             {"cookie66_0": _make_morsel("cookie66_0", domain="domain66.example")}
         )
 
-    assert caplog.messages == ["Evicted 300 cookie(s) over the 3300-cookie total limit"]
+    assert _internal_log_messages(caplog) == [
+        "Evicted 300 cookie(s) over the 3300-cookie total limit"
+    ]
     # The jar is purged back to the total, oldest first, before adding.
     assert len(jar) == cookiejar_module._COOKIE_QUOTA_TOTAL + 1
     names = {cookie.key for cookie in jar}
@@ -2345,7 +2353,7 @@ def test_filter_cookies_logs_cookies_over_the_limits(
         jar.update_cookies({"big": "x"}, url)
         assert set(jar.filter_cookies(url)) == {"small", "big"}
 
-    assert caplog.messages == [
+    assert _internal_log_messages(caplog) == [
         "Omitted 1 cookie(s) for example.com over the 150-cookie"
         " or 8190-octet Cookie header limit"
     ]
