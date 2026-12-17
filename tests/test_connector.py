@@ -2311,8 +2311,8 @@ async def test_exception_during_https_proxy_trace_closes_ssl_transport(
     proto.is_connected.return_value = True
     transport = proto.transport
     ssl_ctx = ssl.create_default_context()
-    transport.get_extra_info.side_effect = (
-        lambda name, default=None: ssl_ctx if name == "sslcontext" else default
+    transport.get_extra_info.side_effect = lambda name, default=None: (
+        ssl_ctx if name == "sslcontext" else default
     )
     proto.close.side_effect = lambda: setattr(proto, "transport", None)
 
