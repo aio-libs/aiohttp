@@ -2887,6 +2887,63 @@ def test_http_request_chunked_payload(parser: HttpRequestParser) -> None:
     assert payload.is_eof()
 
 
+@pytest.mark.parametrize(
+    "chunk_line",
+    (
+        b"5;ext=1",
+        b"5;ext",
+        b'5;ext="a b"',
+        b'5;ext="a\\"b"',
+        b"5;ext=1;foo=bar",
+        b"5;ext=1;foo",
+    ),
+)
+def test_parse_chunked_payload_chunk_extension_valid(
+    parser: HttpRequestParser, chunk_line: bytes
+) -> None:
+    text = (
+        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + chunk_line
+        + b"\r\nhello\r\n0\r\n\r\n"
+    )
+    msg, payload = parser.feed_data(text)[0][0]
+    assert b"hello" == b"".join(d for d in payload._buffer)
+    assert payload.is_eof()
+
+
+@pytest.mark.parametrize(
+    "chunk_line",
+    (
+        b"5; ext=1",
+        b"5;ext =1",
+        b"5;ext= 1",
+        b"5;ext=1 ",
+        b"5;",
+        b"5;ext=1;",
+        b"5;e\x01xt=1",
+        b"5;ext=\xff",
+        b"5;ext=a/b",
+        b"5;ext=a:b",
+        b'5;ext="a',
+        b'5;ext="a\x01b"',
+        b'5;ext="a\x7fb"',
+        b"5;ext==1",
+        b'5;ext=a"b',
+        b"5;ext=1;bad\x7f=2",
+    ),
+)
+def test_parse_chunked_payload_chunk_extension_invalid(
+    parser: HttpRequestParser, chunk_line: bytes
+) -> None:
+    text = (
+        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + chunk_line
+        + b"\r\nhello\r\n0\r\n\r\n"
+    )
+    with pytest.raises(http_exceptions.BadHttpMessage):
+        parser.feed_data(text)
+
+
 def test_http_request_chunked_payload_and_next_message(
     parser: HttpRequestParser,
 ) -> None:
