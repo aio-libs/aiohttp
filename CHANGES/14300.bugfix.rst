@@ -1,0 +1,1 @@
+Fixed connection leaks in :py:class:`~aiohttp.BaseConnector` when a trace callback raises or is cancelled during connection creation or reuse -- by :user:`Xiasts`.

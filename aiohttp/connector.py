@@ -670,6 +670,7 @@ class BaseConnector:
             if self._limit_per_host:
                 self._acquired_per_host[key].add(placeholder)
 
+            proto: ResponseHandler | None = None
             try:
                 # Traces are done inside the try block to ensure that the
                 # that the placeholder is still cleaned up if an exception
@@ -682,6 +683,12 @@ class BaseConnector:
                     for trace in traces:
                         await trace.send_connection_create_end()
             except BaseException:
+                if proto is not None:
+                    transport = proto.transport
+                    proto.close()
+                    # only for SSL transports
+                    if not self._cleanup_closed_disabled and key.is_ssl:
+                        self._cleanup_closed_transports.append(transport)
                 self._release_acquired(key, placeholder)
                 raise
             else:
@@ -773,6 +780,11 @@ class BaseConnector:
                         try:
                             await trace.send_connection_reuseconn()
                         except BaseException:
+                            transport = proto.transport
+                            proto.close()
+                            # only for SSL transports
+                            if not self._cleanup_closed_disabled and key.is_ssl:
+                                self._cleanup_closed_transports.append(transport)
                             self._release_acquired(key, proto)
                             raise
                 return Connection(self, key, proto, self._loop)
