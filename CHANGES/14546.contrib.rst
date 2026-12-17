@@ -1,0 +1,2 @@
+Fixed a race in the client WebSocket heartbeat test that could cause
+intermittent CI failures on Python 3.11 -- by :user:`Dreamsorcerer`.
