@@ -2166,6 +2166,7 @@ async def test_exception_during_connection_reuse_tracing(
     assert not conn._cleanup_closed_transports
 
 
+@pytest.mark.usefixtures("enable_cleanup_closed")
 async def test_exception_during_connection_create_end_closes_ssl_transport(
     make_client_request: _RequestMaker,
 ) -> None:
@@ -2202,6 +2203,7 @@ async def test_exception_during_connection_create_end_closes_ssl_transport(
     await conn.close()
 
 
+@pytest.mark.usefixtures("enable_cleanup_closed")
 async def test_exception_during_connection_reuse_closes_ssl_transport(
     make_client_request: _RequestMaker,
 ) -> None:
