@@ -74,7 +74,7 @@ docutils==0.21.2
     #   sphinx
 execnet==2.1.2
     # via pytest-xdist
-filelock==4.5.1
+filelock==4.5.3
     # via
     #   python-discovery
     #   virtualenv
@@ -225,7 +225,7 @@ pytest-xdist==3.9.0
     # via -r requirements/test-common.in
 python-dateutil==4.0.0
     # via freezegun
-python-discovery==1.9.11
+python-discovery==1.9.12
     # via virtualenv
 python-on-whales==0.81.0 ; implementation_name == "cpython"
     # via
@@ -304,7 +304,7 @@ uvloop==0.24.0 ; platform_system != "Windows" and implementation_name == "cpytho
     #   -r requirements/lint.in
 valkey==6.2.0
     # via -r requirements/lint.in
-virtualenv==21.17.4
+virtualenv==21.17.5
     # via pre-commit
 wheel==0.48.0
     # via pip-tools

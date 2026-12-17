@@ -34,7 +34,7 @@ cryptography==51.0.1
     # via trustme
 distlib==0.4.5
     # via virtualenv
-filelock==4.5.1
+filelock==4.5.3
     # via
     #   python-discovery
     #   virtualenv
@@ -121,7 +121,7 @@ pytest-mock==3.17.0
     # via -r requirements/lint.in
 python-dateutil==4.0.0
     # via freezegun
-python-discovery==1.9.11
+python-discovery==1.9.12
     # via virtualenv
 python-on-whales==0.81.0
     # via -r requirements/lint.in
@@ -151,7 +151,7 @@ uvloop==0.24.0 ; platform_system != "Windows"
     # via -r requirements/lint.in
 valkey==6.2.0
     # via -r requirements/lint.in
-virtualenv==21.17.4
+virtualenv==21.17.5
     # via pre-commit
 yarl==1.25.1
     # via aiohttp
