@@ -2311,23 +2311,11 @@ def test_http_request_upgrade_empty_body_allowed(parser: HttpRequestParser) -> N
     assert tail == b"some raw data"
 
 
-@pytest.fixture
-def xfail_c_parser_url(request: pytest.FixtureRequest) -> None:
-    if isinstance(request.getfixturevalue("parser"), HttpRequestParserPy):
-        return
-    request.node.add_marker(
-        pytest.mark.xfail(
-            reason="Regression test for Py parser. May match C behaviour later.",
-            raises=http_exceptions.InvalidURLError,
-        )
-    )
-
-
-@pytest.mark.usefixtures("xfail_c_parser_url")
 def test_http_request_parser_utf8_request_line(parser: HttpRequestParser) -> None:
+    # Non-ASCII bytes in a request target must arrive percent-encoded;
+    # header values may still carry UTF-8 (obs-text).
     messages, upgrade, tail = parser.feed_data(
-        # note the truncated unicode sequence
-        b"GET /P\xc3\xbcnktchen\xa0\xef\xb7 HTTP/1.1\r\nHost: a\r\n" +
+        b"GET /P%C3%BCnktchen HTTP/1.1\r\nHost: a\r\n" +
         # for easier grep: ASCII 0xA0 more commonly known as non-breaking space
         # note the leading and trailing spaces
         "sTeP:  \N{LATIN SMALL LETTER SHARP S}nek\t\N{NO-BREAK SPACE}  "
@@ -2336,7 +2324,7 @@ def test_http_request_parser_utf8_request_line(parser: HttpRequestParser) -> Non
     msg = messages[0][0]
 
     assert msg.method == "GET"
-    assert msg.path == "/Pünktchen\udca0\udcef\udcb7"
+    assert msg.path == "/P%C3%BCnktchen"
     assert msg.version == (1, 1)
     assert msg.headers == CIMultiDict([("Host", "a"), ("STEP", "ßnek\t\xa0")])
     assert msg.raw_headers == ((b"Host", b"a"), (b"sTeP", "ßnek\t\xa0".encode()))
@@ -2344,9 +2332,8 @@ def test_http_request_parser_utf8_request_line(parser: HttpRequestParser) -> Non
     assert msg.compression is None
     assert not msg.upgrade
     assert not msg.chunked
-    # python HTTP parser depends on Cython and CPython URL to match
-    # .. but yarl.URL("/abs") is not equal to URL.build(path="/abs"), see #6409
-    assert msg.url == URL.build(path="/Pünktchen\udca0\udcef\udcb7", encoded=True)
+    assert msg.url == URL.build(path="/P%C3%BCnktchen", encoded=True)
+    assert msg.url.path == "/Pünktchen"
 
 
 def test_http_request_parser_utf8(parser: HttpRequestParser) -> None:
@@ -2464,6 +2451,106 @@ def test_http_request_parser_ctl_in_request_target(
     # https://www.rfc-editor.org/rfc/rfc9112#section-3.2-4
     with pytest.raises(http_exceptions.BadHttpMessage):
         parser.feed_data(b"GET " + target + b" HTTP/1.1\r\nHost: a\r\n\r\n")
+
+
+@pytest.mark.parametrize(
+    "target",
+    (
+        b"/a\xffb",
+        b"/caf\xc3\xa9",
+        b"/a?b=\xff",
+        b"/a#\xff",
+        b"/\xe2\x82\xac",
+        b"/a\x80b",
+        b"http://example.com/a\xffb",
+        b"http://\xc3\xa9xample.com/",
+    ),
+    ids=(
+        "obs-text",
+        "utf8",
+        "query",
+        "fragment",
+        "euro-sign",
+        "bare-0x80",
+        "absolute-form",
+        "absolute-form-host",
+    ),
+)
+def test_http_request_parser_nonascii_in_request_target(
+    parser: HttpRequestParser, target: bytes
+) -> None:
+    # A request target is a URI, so non-ASCII bytes must be
+    # percent-encoded; both parsers reject them raw.
+    with pytest.raises(http_exceptions.InvalidURLError):
+        parser.feed_data(b"GET " + target + b" HTTP/1.1\r\nHost: a\r\n\r\n")
+
+
+@pytest.mark.parametrize(
+    "target",
+    (
+        b"http://example.c}m/",
+        b"http://example.com|/",
+        b"http://example.com^/",
+        b'http://example.com"/',
+        b"http://example.com</",
+        b"http://example.com`/",
+        b"http://user:pa}ss@example.com/",
+        b"http://a@@b/",
+        b"http://example.com#frag",
+        b"http://example.com#",
+    ),
+)
+def test_http_request_parser_invalid_authority_in_absolute_form(
+    parser: HttpRequestParser, target: bytes
+) -> None:
+    with pytest.raises(http_exceptions.InvalidURLError):
+        parser.feed_data(b"GET " + target + b" HTTP/1.1\r\nHost: a\r\n\r\n")
+
+
+@pytest.mark.parametrize(
+    "target",
+    (
+        b"example.c}m:443",
+        b"example.c|m:443",
+        b"example.c<m:443",
+        b'example.c"m:443',
+        b"example.c\\m:443",
+        b"example.c^m:443",
+        b"example.c`m:443",
+        b"a@@b:443",
+        b"example.com#frag:443",
+        b"\xc3\xa9xample.com:443",
+    ),
+)
+def test_http_request_parser_invalid_authority_in_connect(
+    parser: HttpRequestParser, target: bytes
+) -> None:
+    with pytest.raises(http_exceptions.InvalidURLError):
+        parser.feed_data(b"CONNECT " + target + b" HTTP/1.1\r\nHost: a\r\n\r\n")
+
+
+@pytest.mark.parametrize(
+    ("method", "target"),
+    (
+        (b"GET", b"http://example.com/a}b"),
+        (b"GET", b"http://example.com/?q=}"),
+        (b"GET", b"http://example.com/#f"),
+        (b"GET", b"http://example.com?x=1#f"),
+        (b"GET", b"http://a@b@c/"),
+        (b"GET", b"/a<b"),
+        (b"GET", b"/%ff"),
+        (b"CONNECT", b"example.com:443"),
+        (b"CONNECT", b"[::1]:443"),
+        (b"CONNECT", b"user@example.com:443"),
+    ),
+)
+def test_http_request_parser_valid_request_targets(
+    parser: HttpRequestParser, method: bytes, target: bytes
+) -> None:
+    messages, upgrade, tail = parser.feed_data(
+        method + b" " + target + b" HTTP/1.1\r\nHost: a\r\n\r\n"
+    )
+    assert len(messages) == 1
 
 
 @pytest.mark.parametrize("size", [40965, 8191])
@@ -3310,16 +3397,12 @@ def test_parse_uri_percent_encoded(
 
 
 def test_parse_uri_utf8(parser: HttpRequestParser) -> None:
-    if not isinstance(parser, HttpRequestParserPy):
-        pytest.xfail("Not valid HTTP. Maybe update py-parser to reject later.")
+    # Raw non-ASCII bytes are not valid in a request target; both
+    # parsers reject them (the percent-encoded form is accepted, see
+    # test_parse_uri_utf8_percent_encoded).
     text = ("GET /путь?ключ=знач#фраг HTTP/1.1\r\nHost: a\r\n\r\n").encode()
-    messages, upgrade, tail = parser.feed_data(text)
-    msg = messages[0][0]
-
-    assert msg.path == "/путь?ключ=знач#фраг"
-    assert msg.url.path == "/путь"
-    assert msg.url.query == {"ключ": "знач"}
-    assert msg.url.fragment == "фраг"
+    with pytest.raises(http_exceptions.InvalidURLError):
+        parser.feed_data(text)
 
 
 def test_parse_uri_utf8_percent_encoded(parser: HttpRequestParser) -> None:
