@@ -1,0 +1,4 @@
+Fixed flaky coverage of Windows-only lines in the Cython coverage CI job by
+installing its dependencies with ``uv`` and its cache, as the ``test`` job
+does, so a slow runner no longer pushes it past its timeout before it uploads
+-- by :user:`Dreamsorcerer`.
