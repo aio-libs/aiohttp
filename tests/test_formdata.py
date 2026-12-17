@@ -32,6 +32,17 @@ def test_formdata_multipart(buf: bytearray) -> None:
     assert form.is_multipart
 
 
+@pytest.mark.parametrize(("value", "filename"), [(b"data", None), ("data", "file.txt")])
+def test_rejected_field_preserves_form_encoding(
+    value: bytes | str, filename: str | None
+) -> None:
+    form = FormData({"key": "value"})
+    with pytest.raises(TypeError, match="content_type must be an instance of str"):
+        form.add_field("file", value, filename=filename, content_type=42)  # type: ignore[arg-type]
+
+    assert form().content_type == "application/x-www-form-urlencoded"
+
+
 def test_form_data_is_multipart_param(buf: bytearray) -> None:
     form = FormData(default_to_multipart=True)
     assert form.is_multipart
