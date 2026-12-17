@@ -197,10 +197,8 @@ The client session supports the context manager protocol for self closing.
       If :envvar:`NETRC` environment variable is set, read from file specified
       there rather than from :file:`~/.netrc`.
 
-      The parsed netrc file is reused for up to one second. For the next
-      second, requests still use it while the file is read again in a worker
-      thread. After two seconds, requests wait for a new read. So changes to
-      the file or to :envvar:`NETRC` take effect within two seconds.
+      The parsed netrc file is reused for up to one second, so changes to it
+      take effect within one second.
 
       .. seealso::
 

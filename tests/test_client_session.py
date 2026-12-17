@@ -3,10 +3,7 @@ import contextlib
 import gc
 import io
 import json
-import netrc
 import ssl
-import threading
-import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from http.cookies import BaseCookie, SimpleCookie
@@ -1686,99 +1683,12 @@ async def test_netrc_auth_host_not_in_netrc(auth_server: TestServer) -> None:
         assert text == "no_auth"
 
 
-@pytest.mark.usefixtures("netrc_default_contents")
-async def test_netrc_read_once_within_ttl(
-    auth_server: TestServer, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test that the netrc file is parsed once and reused by every request."""
-    monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
-    parse = mocker.spy(netrc, "netrc")
-
-    async with ClientSession(trust_env=True) as session:
-
-        async def fetch() -> str:
-            async with session.get(auth_server.make_url("/")) as resp:
-                return await resp.text()
-
-        texts = await asyncio.gather(*(fetch() for _ in range(5)))
-        texts.append(await fetch())
-
-    assert texts == ["auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"] * 6
-    assert parse.call_count == 1
-
-
-@pytest.mark.usefixtures("netrc_default_contents")
-async def test_netrc_load_survives_cancelled_request(
-    auth_server: TestServer, mocker: MockerFixture
-) -> None:
-    """Test that cancelling the request that started the netrc load does not break later requests."""
-    started = threading.Event()
-    release = threading.Event()
-    real_load = helpers.netrc_from_env
-
-    def slow_load() -> Any:
-        started.set()
-        release.wait()
-        return real_load()
-
-    mocker.patch.object(helpers, "netrc_from_env", slow_load)
-
-    async with ClientSession(trust_env=True) as session:
-        first = asyncio.create_task(session.get(auth_server.make_url("/")))
-        await asyncio.to_thread(started.wait)
-        first.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await first
-        release.set()
-
-        async with session.get(auth_server.make_url("/")) as resp:
-            assert await resp.text() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
-
-
-def age_netrc_cache(ttls: float) -> None:
-    """Make the cached netrc result look ``ttls`` TTLs old."""
-    assert helpers._netrc_cache is not None
-    key, _, netrc_obj = helpers._netrc_cache
-    read_at = time.monotonic() - ttls * helpers.NETRC_TTL
-    helpers._netrc_cache = (key, read_at, netrc_obj)
-
-
 async def test_netrc_edit_applies_after_ttl(
     auth_server: TestServer,
     netrc_default_contents: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test that a long-lived session picks up a netrc edit after the TTL.
-
-    Between one and two TTLs, a request gets the previous result and starts
-    a re-read without waiting for it.
-    """
-    monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
-    old = "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
-    new = "auth:Basic bmV3X3VzZXI6bmV3X3Bhc3M="
-
-    async with ClientSession(trust_env=True) as session:
-
-        async def fetch() -> str:
-            async with session.get(auth_server.make_url("/")) as resp:
-                return await resp.text()
-
-        assert await fetch() == old
-        netrc_default_contents.write_text("default login new_user password new_pass\n")
-        assert await fetch() == old  # within the TTL
-        age_netrc_cache(1.5)
-        assert await fetch() == old  # stale; the re-read runs in the background
-        for read in list(helpers._netrc_reads[asyncio.get_running_loop()].values()):
-            await read
-        assert await fetch() == new
-
-
-async def test_netrc_read_waits_after_two_ttls(
-    auth_server: TestServer,
-    netrc_default_contents: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Test that a result older than two TTLs is not used."""
+    """Test that requests reuse the parsed netrc file until the TTL ends."""
     monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
 
     async with ClientSession(trust_env=True) as session:
@@ -1789,7 +1699,8 @@ async def test_netrc_read_waits_after_two_ttls(
 
         assert await fetch() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
         netrc_default_contents.write_text("default login new_user password new_pass\n")
-        age_netrc_cache(2.5)
+        assert await fetch() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
+        monkeypatch.setattr(helpers, "NETRC_TTL", 0)
         assert await fetch() == "auth:Basic bmV3X3VzZXI6bmV3X3Bhc3M="
 
 

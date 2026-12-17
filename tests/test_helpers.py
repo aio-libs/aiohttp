@@ -4,10 +4,8 @@ import gc
 import ipaddress
 import itertools
 import sys
-import threading
 import weakref
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from math import ceil, modf
 from pathlib import Path
 from types import MappingProxyType
@@ -1203,65 +1201,17 @@ def test_should_remove_content_length_is_subset_of_must_be_empty_body() -> None:
     assert must_be_empty_body("CONNECT", 300) is False
 
 
-async def test_cached_netrc_env_change_while_queued(
+async def test_cached_netrc_follows_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test that a read stores its result for the environment it has read."""
+    """Test that a change of NETRC applies before the TTL ends."""
     monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
-    first, second = tmp_path / "first", tmp_path / "second"
-    first.write_text("default login first password first_pass\n")
-    second.write_text("default login second password second_pass\n")
-    release = threading.Event()
-
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        asyncio.get_running_loop().set_default_executor(executor)
-        executor.submit(release.wait)
-        monkeypatch.setenv("NETRC", str(first))
-        queued = asyncio.create_task(helpers.cached_netrc_from_env())
-        await asyncio.sleep(0)
-        monkeypatch.setenv("NETRC", str(second))
-        release.set()
-        await queued
-
-        monkeypatch.setenv("NETRC", str(first))
+    for name in ("first", "second"):
+        path = tmp_path / name
+        path.write_text(f"default login {name} password pass\n")
+        monkeypatch.setenv("NETRC", str(path))
         netrc_obj = await helpers.cached_netrc_from_env()
-
-    assert netrc_obj is not None
-    auth = netrc_obj.authenticators("example.com")
-    assert auth is not None
-    assert auth[0] == "first"
-
-
-def test_cached_netrc_releases_closed_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Test that a loop closed during a netrc read can be collected."""
-    started = threading.Event()
-    release = threading.Event()
-
-    def slow_load() -> None:
-        started.set()
-        release.wait()
-
-    monkeypatch.setattr(helpers, "netrc_from_env", slow_load)
-    executor = ThreadPoolExecutor(max_workers=1)
-
-    async def cancel_during_read() -> None:
-        asyncio.get_running_loop().set_default_executor(executor)
-        task = asyncio.create_task(helpers.cached_netrc_from_env())
-        await asyncio.sleep(0)
-        started.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    loop = asyncio.new_event_loop()
-    loop.run_until_complete(cancel_during_read())
-    loop.close()
-    release.set()
-    executor.shutdown()
-    loop_ref = weakref.ref(loop)
-    del loop
-    for _ in range(3):  # PyPy can need more than one pass
-        gc.collect()
-
-    assert loop_ref() is None
-    assert not helpers._netrc_reads
+        assert netrc_obj is not None
+        auth = netrc_obj.authenticators("example.com")
+        assert auth is not None
+        assert auth[0] == name

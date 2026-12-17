@@ -351,13 +351,9 @@ def netrc_default_contents(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> P
 
 
 @pytest.fixture(autouse=True)
-def clear_netrc_cache() -> Iterator[None]:
+def clear_netrc_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the process-wide netrc cache from leaking between tests."""
-    helpers._netrc_cache = None
-    helpers._netrc_reads.clear()
-    yield
-    helpers._netrc_cache = None
-    helpers._netrc_reads.clear()
+    monkeypatch.setattr(helpers, "_netrc_cache", None)
 
 
 @pytest.fixture

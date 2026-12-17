@@ -224,27 +224,12 @@ def netrc_from_env() -> netrc.netrc | None:
 NETRC_TTL = 1.0
 """Seconds a parsed netrc file is reused before it is read again."""
 
-_NetrcKey = tuple[str | None, str | None, str | None]
-# Weak values: a future references its loop, so a strong one would keep the loop alive.
-# The executor holds the future until the read ends.
-_NetrcReads = weakref.WeakValueDictionary[
-    _NetrcKey, "asyncio.Future[netrc.netrc | None]"
-]
-# The last result, with the environment and the time it was read.
-_netrc_cache: tuple[_NetrcKey, float, netrc.netrc | None] | None = None
-# In-flight reads, per event loop: a future can only be awaited on its own loop.
-_netrc_reads: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _NetrcReads]" = (
-    weakref.WeakKeyDictionary()
-)
+# The environment that selected the netrc file, the time of the read and its result.
+_netrc_cache: tuple[tuple[str | None, ...], float, netrc.netrc | None] | None = None
 
 
-def _netrc_key() -> _NetrcKey:
-    """Return the environment variables that select the netrc file."""
-    return (
-        os.environ.get("NETRC"),
-        os.environ.get("HOME"),
-        os.environ.get("USERPROFILE"),
-    )
+def _netrc_key() -> tuple[str | None, ...]:
+    return tuple(map(os.environ.get, ("NETRC", "HOME", "USERPROFILE")))
 
 
 def _read_netrc() -> netrc.netrc | None:
@@ -256,44 +241,16 @@ def _read_netrc() -> netrc.netrc | None:
     return netrc_obj
 
 
-def _netrc_read_done(
-    reads: _NetrcReads, key: _NetrcKey, read: "asyncio.Future[netrc.netrc | None]"
-) -> None:
-    # Only one read per key runs on a loop, so this entry is always `read`.
-    reads.pop(key, None)
-    # Mark a failed background re-read as retrieved; the next call retries.
-    with contextlib.suppress(asyncio.CancelledError):
-        read.exception()
-
-
 async def cached_netrc_from_env() -> netrc.netrc | None:
-    """Return the parsed netrc file, read at most once per NETRC_TTL per event loop.
+    """Return the parsed netrc file, reusing a result younger than NETRC_TTL.
 
-    The file is read in an executor to avoid blocking I/O on the event loop.
-    Concurrent callers on one event loop share one read. A result older than
-    NETRC_TTL is read again in the background, and callers get the previous
-    result until the read finishes. A result older than twice NETRC_TTL is
-    not used: callers wait for the new read. So a busy client does not wait
-    for the file, and an edit takes effect within twice NETRC_TTL.
+    The file is read in a worker thread to avoid blocking I/O on the event loop.
     """
-    key = _netrc_key()
-    cached = _netrc_cache
-    if cached is not None and cached[0] != key:
-        cached = None
-    age = float("inf") if cached is None else time.monotonic() - cached[1]
-    if cached is not None and age < NETRC_TTL:
-        return cached[2]
-    loop = asyncio.get_running_loop()
-    reads = _netrc_reads.setdefault(loop, weakref.WeakValueDictionary())
-    read = reads.get(key)
-    if read is None:
-        read = loop.run_in_executor(None, _read_netrc)
-        reads[key] = read
-        read.add_done_callback(functools.partial(_netrc_read_done, reads, key))
-    if cached is not None and age < 2 * NETRC_TTL:
-        return cached[2]
-    # Shield the shared read from cancellation of the awaiting request.
-    return await asyncio.shield(read)
+    if _netrc_cache is not None:
+        key, read_at, netrc_obj = _netrc_cache
+        if time.monotonic() - read_at < NETRC_TTL and key == _netrc_key():
+            return netrc_obj
+    return await asyncio.to_thread(_read_netrc)
 
 
 @frozen_dataclass_decorator
