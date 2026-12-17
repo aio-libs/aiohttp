@@ -52,6 +52,7 @@ if TYPE_CHECKING:
 
 
 _T = TypeVar("_T")
+_U = TypeVar("_U")
 
 
 class ContentCoding(enum.StrEnum):
@@ -562,6 +563,18 @@ class StreamResponse(
 
     def __iter__(self) -> Iterator[str | ResponseKey[Any]]:
         return iter(self._state)
+
+    @overload  # type: ignore[override]
+    def get(self, key: ResponseKey[_T], default: None = ...) -> _T | None: ...
+
+    @overload
+    def get(self, key: ResponseKey[_T], default: _U) -> _T | _U: ...
+
+    @overload
+    def get(self, key: str, default: Any = ...) -> Any: ...
+
+    def get(self, key: str | ResponseKey[_T], default: Any = None) -> Any:
+        return self._state.get(key, default)
 
     def __hash__(self) -> int:
         return hash(id(self))
