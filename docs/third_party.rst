@@ -309,3 +309,7 @@ ask to raise the status.
 
 - `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+
+- `aiohttp-allswap <https://github.com/zhangglnuo-art/aiohttp-allswap>`_
+  Asynchronous Python SDK for the ``AllSwap`` cryptocurrency swap platform
+  (`API Documentation <https://allswap.io/docs>`_).
