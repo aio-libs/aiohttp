@@ -816,7 +816,7 @@ async def test_ping(loop, aiohttp_client) -> None:
     await closed
 
 
-async def aiohttp_client_ping(loop, aiohttp_client):
+async def test_client_ping(loop, aiohttp_client):
 
     closed = loop.create_future()
 
@@ -947,7 +947,7 @@ async def test_server_close_handshake(loop, aiohttp_client) -> None:
     await closed
 
 
-async def aiohttp_client_close_handshake(loop, aiohttp_client):
+async def test_client_close_handshake(loop, aiohttp_client):
 
     closed = loop.create_future()
 

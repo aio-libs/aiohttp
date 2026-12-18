@@ -1,0 +1,4 @@
+Fixed flaky coverage of the ``autoclose`` check in
+``WebSocketResponse.receive()`` by restoring the ``test_`` prefix of three
+tests that had not been collected since a fixture rename
+-- by :user:`Dreamsorcerer`.
