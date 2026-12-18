@@ -1,0 +1,3 @@
+Added ``aiohttp-mcp-client``, an async Streamable HTTP Model Context Protocol
+(MCP) client built on ``aiohttp``, to the third-party libraries page -- by
+:user:`TaroSchenker`.
