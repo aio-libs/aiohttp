@@ -1,19 +1,18 @@
 import asyncio
 import datetime
-import io
 import re
 import string
-import sys
 import types
 from collections.abc import Iterator, Mapping, MutableMapping
 from re import Pattern
+from tempfile import SpooledTemporaryFile
 from types import MappingProxyType
 from typing import (
     IO,
     TYPE_CHECKING,
     Any,
     Final,
-    Optional,
+    Self,
     TypedDict,
     TypeVar,
     cast,
@@ -44,6 +43,7 @@ from .helpers import (
     sentinel,
     set_exception,
 )
+from .http_exceptions import BadHttpMessage
 from .http_parser import RawRequestMessage
 from .http_writer import HttpVersion
 from .multipart import BodyPartReader, MultipartReader
@@ -61,33 +61,6 @@ from .web_exceptions import (
     HTTPUnsupportedMediaType,
 )
 from .web_response import StreamResponse
-
-if sys.version_info >= (3, 11):
-    from tempfile import SpooledTemporaryFile
-    from typing import Self
-else:
-    import tempfile
-
-    Self = Any
-
-    class SpooledTemporaryFile(tempfile.SpooledTemporaryFile[bytes], io.IOBase):
-        """Make the spooled file satisfy the documented `FileField.file` type.
-
-        `tempfile.SpooledTemporaryFile` only became an `io.IOBase` subclass in
-        3.11 (python/cpython#70363), and never grew the three capability
-        predicates before then. Both underlying files (`io.BytesIO` before
-        rollover, a `w+b` temp file after) are readable, writable and seekable.
-        """
-
-        def readable(self) -> bool:
-            return True
-
-        def writable(self) -> bool:
-            return True
-
-        def seekable(self) -> bool:
-            return True
-
 
 __all__ = ("BaseRequest", "FileField", "Request")
 
@@ -114,6 +87,14 @@ class _CloneKwargs(TypedDict, total=False):
 _FILE_SPOOL_MAX_SIZE: Final[int] = 1024**2
 
 
+class _MultipartReader(MultipartReader):
+    async def next(self) -> MultipartReader | BodyPartReader | None:
+        try:
+            return await super().next()
+        except BadHttpMessage as exc:
+            raise HTTPBadRequest() from exc
+
+
 @frozen_dataclass_decorator
 class FileField:
     name: str
@@ -136,7 +117,7 @@ _QDTEXT: Final[str] = r"[{}]".format(
 
 # This does not have a ReDOS/performance concern as long as it used with re.match().
 _FORWARDED_PAIR: Final[str] = (
-    rf'[ \t]*({_TOKEN})=({_TOKEN}|".*")(:\d{{1,4}})?[ \t]*(?:\Z|;)'
+    rf'[ \t]*({_TOKEN})=({_TOKEN}|".*?")(:\d{{1,4}})?[ \t]*(?:\Z|;)'
 )
 _FORWARDED_PAIR_RE: Final[Pattern[str]] = re.compile(_FORWARDED_PAIR)
 
@@ -158,6 +139,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
         hdrs.METH_PUT,
         hdrs.METH_TRACE,
         hdrs.METH_DELETE,
+        hdrs.METH_QUERY,
     }
 
     _post: MultiDictProxy[str | bytes | FileField] | None = None
@@ -775,7 +757,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
     async def multipart(self) -> MultipartReader:
         """Return async iterator to process BODY as multipart."""
-        return MultipartReader(
+        return _MultipartReader(
             self._headers,
             self._payload,
             client_max_size=self._client_max_size,
@@ -958,7 +940,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
 class Request(BaseRequest):
 
-    _match_info: Optional["UrlMappingMatchInfo"] = None
+    _match_info: "UrlMappingMatchInfo | None" = None
 
     def clone(
         self,

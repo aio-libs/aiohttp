@@ -1,0 +1,4 @@
+Fixed the Python parser not closing the connection when ``close`` in a
+``Connection`` header was followed by whitespace and further content
+(e.g. ``Connection: close foo``), matching the C parser after the upgrade
+to llhttp 9.5.0 -- by :user:`Dreamsorcerer`.

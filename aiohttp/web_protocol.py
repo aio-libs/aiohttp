@@ -9,7 +9,7 @@ from contextlib import suppress
 from html import escape as html_escape
 from http import HTTPStatus
 from logging import Logger
-from typing import TYPE_CHECKING, Any, Generic, Optional, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, Generic, TypedDict, TypeVar, cast
 
 import yarl
 from multidict import CIMultiDict
@@ -66,10 +66,27 @@ _RequestFactory = Callable[
 ]
 
 _RequestHandler = Callable[[_Request], Awaitable[StreamResponse]]
-_AnyAbstractAccessLogger = Union[
-    type[AbstractAsyncAccessLogger],
-    type[AbstractAccessLogger],
-]
+_AnyAbstractAccessLogger = type[AbstractAsyncAccessLogger] | type[AbstractAccessLogger]
+
+
+class _HandlerKwargs(TypedDict, total=False):
+    keepalive_timeout: float
+    tcp_keepalive: bool
+    logger: Logger
+    access_log: Logger | None
+    access_log_format: str
+    max_line_size: int
+    max_headers: int
+    max_field_size: int
+    lingering_time: float
+    read_bufsize: int
+    auto_decompress: bool
+    timeout_ceil_threshold: float
+
+
+class _RequestHandlerKwargs(_HandlerKwargs, total=False):
+    access_log_class: _AnyAbstractAccessLogger
+
 
 ERROR = RawRequestMessage(
     "UNKNOWN",
@@ -85,8 +102,12 @@ ERROR = RawRequestMessage(
 )
 
 
-class RequestPayloadError(Exception):
+class RequestPayloadError(HTTPBadRequest):
     """Payload parsing error."""
+
+    def __init__(self, *args: object) -> None:
+        # Error message is discarded for server.
+        super().__init__()
 
 
 class PayloadAccessError(Exception):
@@ -307,7 +328,7 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
         )
 
     @under_cached_property
-    def ssl_context(self) -> Optional["ssl.SSLContext"]:
+    def ssl_context(self) -> "ssl.SSLContext | None":
         """Return SSLContext if available."""
         return (
             None
@@ -361,13 +382,9 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
             try:
                 async with ceil_timeout(timeout):
                     await self._handler_waiter
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (asyncio.CancelledError, TimeoutError):
                 self._handler_waiter = None
-                if (
-                    sys.version_info >= (3, 11)
-                    and (task := asyncio.current_task())
-                    and task.cancelling()
-                ):
+                if (task := asyncio.current_task()) and task.cancelling():
                     raise
         # Then cancel handler and wait
         try:
@@ -377,12 +394,8 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
 
                 if self._task_handler is not None and not self._task_handler.done():
                     await asyncio.shield(self._task_handler)
-        except (asyncio.CancelledError, asyncio.TimeoutError):
-            if (
-                sys.version_info >= (3, 11)
-                and (task := asyncio.current_task())
-                and task.cancelling()
-            ):
+        except (asyncio.CancelledError, TimeoutError):
+            if (task := asyncio.current_task()) and task.cancelling():
                 raise
 
         # force-close non-idle handler
@@ -699,7 +712,7 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
             resp, reset = await self.finish_response(request, resp, start_time)
         except asyncio.CancelledError:
             raise
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             self.log_debug("Request handler timed out.", exc_info=exc)
             resp = self.handle_error(request, 504)
             resp, reset = await self.finish_response(request, resp, start_time)
@@ -740,6 +753,10 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                     await self._waiter
                 finally:
                     self._waiter = None
+
+                if self._force_close:
+                    # https://github.com/python/mypy/issues/9457
+                    break  # type: ignore[unreachable]
 
             message, payload = self._messages.popleft()
 
@@ -825,13 +842,11 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                                     # read and ignore
                                     await payload.readany()
                                 now = loop.time()
-                        except (asyncio.CancelledError, asyncio.TimeoutError):
-                            if (
-                                sys.version_info >= (3, 11)
-                                and (t := asyncio.current_task())
-                                and t.cancelling()
-                            ):
+                        except (asyncio.CancelledError, TimeoutError):
+                            if (t := asyncio.current_task()) and t.cancelling():
                                 raise
+                        except RequestPayloadError:
+                            pass  # Malformed body, so the connection is closed below.
 
                     # if payload still uncompleted
                     if not payload.is_eof() and not self._force_close:
