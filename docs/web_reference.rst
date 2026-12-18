@@ -953,7 +953,10 @@ and :ref:`aiohttp-web-signals` handlers::
    The actual :attr:`body` sending happens in overridden
    :meth:`~StreamResponse.write_eof`.
 
-   :param bytes body: response's BODY
+   :param body: The response body, such as :class:`bytes` or a binary file
+                object. Files are read from the current position. For streams
+                such as :class:`gzip.GzipFile`, aiohttp cannot infer
+                *Content-Length* from the underlying file size.
 
    :param int status: HTTP status code, 200 OK by default.
 

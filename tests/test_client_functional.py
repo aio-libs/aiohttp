@@ -597,6 +597,38 @@ async def test_post_data_textio_encoding(aiohttp_client: AiohttpClient) -> None:
         assert 200 == resp.status
 
 
+@pytest.mark.parametrize("buffered", [False, True])
+@pytest.mark.parametrize("chunked", [None, True])
+@pytest.mark.parametrize("offset", [None, 0, 1], ids=["start", "at_size", "past_size"])
+async def test_post_gzip_file(
+    aiohttp_client: AiohttpClient,
+    tmp_path: pathlib.Path,
+    buffered: bool,
+    chunked: bool | None,
+    offset: int | None,
+) -> None:
+    """The compressed file size must never limit the decompressed upload."""
+    data = bytes(range(256)) * 2048
+    path = tmp_path / "body.gz"
+    path.write_bytes(gzip.compress(data))
+    position = 0 if offset is None else path.stat().st_size + offset
+
+    async def handler(request: web.Request) -> web.Response:
+        assert request.content_length is None
+        assert await request.read() == data[position:]
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    compressed = gzip.open(path, "rb")
+    with io.BufferedReader(compressed) if buffered else compressed as stream:
+        stream.seek(position)
+        async with client.post("/", data=stream, chunked=chunked) as response:
+            assert response.status == 200
+
+
 async def test_post_data_zipfile_filelike(aiohttp_client: AiohttpClient) -> None:
     data = b"This is a zip file payload text file."
 
