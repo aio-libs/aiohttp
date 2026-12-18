@@ -5,7 +5,6 @@ import gc
 import json
 import sys
 from http.cookies import SimpleCookie
-from json import JSONDecodeError
 from unittest import mock
 
 import pytest
@@ -856,7 +855,7 @@ async def test_json_no_content(session: ClientSession) -> None:
     response._headers = HeadersDictProxy(CIMultiDict(h))
     response._body = b""
 
-    with pytest.raises(JSONDecodeError):
+    with pytest.raises(json.JSONDecodeError):
         await response.json(content_type=None)
 
 
