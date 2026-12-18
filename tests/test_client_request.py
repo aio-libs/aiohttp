@@ -665,6 +665,28 @@ async def test_query_mapping_param_values_are_still_encoded(
     assert req.url.raw_query_string == "q=a%2520b"
 
 
+@pytest.mark.parametrize("params", ["q=%FF", "q=%E9"])
+async def test_query_str_param_non_utf8_escapes_are_preserved(
+    make_client_request: _RequestMaker, params: str
+) -> None:
+    for meth in ALL_METHODS:
+        req = make_client_request(meth, URL("http://python.org"), params=params)
+        assert req.url.raw_query_string == params
+
+        req = make_client_request(
+            meth, URL("http://python.org/?a=1#frag"), params=params
+        )
+        # ClientRequest drops the fragment, as it does without params.
+        assert str(req.url) == f"http://python.org/?a=1&{params}"
+
+
+async def test_query_str_param_keeps_percent_encoded_space(
+    make_client_request: _RequestMaker,
+) -> None:
+    req = make_client_request("GET", URL("http://python.org"), params="q=a%20b")
+    assert req.url.raw_query_string == "q=a%20b"
+
+
 async def test_params_update_path_and_url(make_client_request: _RequestMaker) -> None:
     req = make_client_request(
         "get", URL("http://python.org"), params=(("test", "foo"), ("test", "baz"))

@@ -996,6 +996,42 @@ async def test_str_params_trace_url_matches_wire_query(
     assert parse_qsl(wire, keep_blank_values=True) == [("q", "abc"), ("q", "test")]
 
 
+@pytest.mark.parametrize("params", ["q=%FF", "q=%E9"])
+async def test_str_params_non_utf8_escapes_are_preserved(
+    aiohttp_client: AiohttpClient, params: str
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.rel_url.raw_query_string)
+
+    seen: list[str] = []
+
+    async def on_request_start(
+        session: aiohttp.ClientSession,
+        ctx: SimpleNamespace,
+        params: aiohttp.TraceRequestStartParams,
+    ) -> None:
+        seen.append(params.url.raw_query_string)
+
+    trace = aiohttp.TraceConfig()
+    trace.on_request_start.append(on_request_start)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app, trace_configs=[trace])
+
+    async with client.get("/", params=params) as resp:
+        assert resp.status == 200
+        wire = await resp.text()
+    assert wire == params
+    assert seen[-1] == wire
+
+    async with client.get("/?a=1", params=params) as resp:
+        assert resp.status == 200
+        wire = await resp.text()
+    assert wire == f"a=1&{params}"
+    assert seen[-1] == wire
+
+
 async def test_params_and_query_string(aiohttp_client: AiohttpClient) -> None:
     """Test combining params with an existing query_string."""
 
