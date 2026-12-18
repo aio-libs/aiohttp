@@ -435,7 +435,11 @@ async def test_domain_filter_ip_cookie_receive(
     jar = CookieJar()
 
     jar.update_cookies(cookies_to_receive, URL("http://1.2.3.4/"))
-    assert len(jar) == 0
+    # Only the cookie without a Domain attribute is stored, as a
+    # host-only cookie for the IP address; the rest name other domains.
+    assert [cookie.key for cookie in jar] == ["unconstrained-cookie"]
+    filtered = jar.filter_cookies(URL("http://1.2.3.4/"))
+    assert "unconstrained-cookie" in filtered
 
 
 @pytest.mark.parametrize(
@@ -1576,12 +1580,39 @@ def test_dummy_cookie_jar_does_not_parse_headers() -> None:
     parse.assert_not_called()
 
 
-def test_safe_cookie_jar_rejects_ip_before_parsing() -> None:
-    with mock.patch.object(cookiejar_module, "parse_set_cookie_headers") as parse:
-        CookieJar().update_cookies_from_headers(
-            ["other=value"], URL("http://127.0.0.1/")
-        )
-    parse.assert_not_called()
+def test_cookie_jar_accepts_ip_cookies() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(["other=value; Path=/"], URL("http://127.0.0.1/"))
+    assert len(jar) == 1
+    assert "other" in jar.filter_cookies(URL("http://127.0.0.1/"))
+    assert "other" not in jar.filter_cookies(URL("http://127.0.0.2/"))
+
+
+def test_cookie_jar_ip_domain_must_match_exactly() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(
+        ["exact=value; Domain=127.0.0.1; Path=/"], URL("http://127.0.0.1/")
+    )
+    jar.update_cookies_from_headers(
+        ["suffix=value; Domain=0.0.1; Path=/"], URL("http://127.0.0.1/")
+    )
+    filtered = jar.filter_cookies(URL("http://127.0.0.1/"))
+    assert "exact" in filtered
+    assert "suffix" not in filtered
+    assert len(jar) == 1
+    # The Domain=<IP> cookie is host-only: it must not reach a DNS name
+    # that ends with the IP address.
+    assert ("127.0.0.1", "", "exact") in jar.host_only_cookies
+    assert "exact" not in jar.filter_cookies(URL("http://x.127.0.0.1/"))
+
+
+def test_cookie_jar_dns_host_cannot_set_ip_domain() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(
+        ["planted=value; Domain=127.0.0.1; Path=/"], URL("http://x.127.0.0.1/")
+    )
+    assert len(jar) == 0
+    assert "planted" not in jar.filter_cookies(URL("http://127.0.0.1/"))
 
 
 def test_cookie_jar_limits_cookies_per_domain(
