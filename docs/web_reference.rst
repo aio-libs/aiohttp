@@ -862,6 +862,13 @@ and :ref:`aiohttp-web-signals` handlers::
       as an :class:`int` or a :class:`float` object, and the
       value ``None`` to unset the header.
 
+      Naive :class:`datetime.datetime` objects are interpreted as UTC.
+
+      .. deprecated:: 3.15
+
+         Naive :class:`datetime.datetime` objects, pass a timezone-aware
+         one instead.
+
    .. attribute:: etag
 
       *ETag* header for outgoing response.
@@ -1152,6 +1159,27 @@ and :ref:`aiohttp-web-signals` handlers::
 
       May be ``None`` if server and client protocols are
       not overlapping.
+
+   .. attribute:: max_msg_size
+
+      Read-only property, the maximum size of a received message.
+
+      .. versionadded:: 3.15
+
+   .. method:: set_max_msg_size(max_msg_size)
+
+      Change the maximum size of a received message, for example to accept
+      only small messages until the peer has authenticated. Can be called
+      before or after :meth:`prepare`; a message that is still being
+      received is checked against the new limit too. To disable the size
+      limit use ``0``.
+
+      :param int max_msg_size: maximum size of a received message, from
+                               ``0`` up to ``2**32 - 1``.
+
+      :raises ValueError: if *max_msg_size* is out of range.
+
+      .. versionadded:: 3.15
 
    .. method:: get_extra_info(name, default=None)
 
@@ -1949,6 +1977,13 @@ Application and Router
       Shortcut for adding a DELETE handler. Calls the :meth:`add_route` with \
       ``method`` equals to ``'DELETE'``.
 
+   .. method:: add_query(path, handler, **kwargs)
+
+      Shortcut for adding a QUERY handler. Calls the :meth:`add_route` with \
+      ``method`` equals to ``'QUERY'``.
+
+      .. versionadded:: 3.15
+
    .. method:: add_view(path, handler, **kwargs)
 
       Shortcut for adding a class-based view handler. Calls the \
@@ -2600,6 +2635,14 @@ The definition is created by functions like :func:`get` or
 
    .. versionadded:: 2.3
 
+.. function:: query(path, handler, *, name=None, expect_handler=None)
+   :canonical: aiohttp.web_routedef.query
+
+   Return :class:`RouteDef` for processing ``QUERY`` requests. See
+   :meth:`UrlDispatcher.add_query` for information about parameters.
+
+   .. versionadded:: 3.15
+
 .. function:: view(path, handler, *, name=None, expect_handler=None)
    :canonical: aiohttp.web_routedef.view
 
@@ -2712,6 +2755,14 @@ A routes table definition used for describing routes by decorators
       Add a new :class:`RouteDef` item for registering ``DELETE`` web-handler.
 
       See :meth:`UrlDispatcher.add_delete` for information about parameters.
+
+   .. decoratormethod:: query(path, *, name=None, expect_handler=None)
+
+      Add a new :class:`RouteDef` item for registering ``QUERY`` web-handler.
+
+      See :meth:`UrlDispatcher.add_query` for information about parameters.
+
+      .. versionadded:: 3.15
 
    .. decoratormethod:: view(path, *, name=None, expect_handler=None)
 
@@ -3311,7 +3362,7 @@ Constants
 .. class:: ContentCoding
    :canonical: aiohttp.web_response.ContentCoding
 
-   An :class:`enum.Enum` class of available Content Codings.
+   An :class:`enum.StrEnum` class of available Content Codings.
 
    .. attribute:: deflate
 

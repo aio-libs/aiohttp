@@ -24,7 +24,7 @@ from collections.abc import (
 from pathlib import Path
 from re import Pattern
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, NoReturn, Optional, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Final, NoReturn, TypedDict, cast
 
 from yarl import URL
 
@@ -75,7 +75,7 @@ PATH_SEP: Final[str] = re.escape("/")
 IS_WINDOWS: Final[bool] = platform.system() == "Windows"
 
 _ExpectHandler = Callable[[Request], Awaitable[StreamResponse | None]]
-_Resolve = tuple[Optional["UrlMappingMatchInfo"], set[str]]
+_Resolve = tuple["UrlMappingMatchInfo | None", set[str]]
 
 html_escape = functools.partial(html.escape, quote=True)
 
@@ -1223,6 +1223,10 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
     def add_delete(self, path: str, handler: Handler, **kwargs: Any) -> AbstractRoute:
         """Shortcut for add_route with method DELETE."""
         return self.add_route(hdrs.METH_DELETE, path, handler, **kwargs)
+
+    def add_query(self, path: str, handler: Handler, **kwargs: Any) -> AbstractRoute:
+        """Shortcut for add_route with method QUERY."""
+        return self.add_route(hdrs.METH_QUERY, path, handler, **kwargs)
 
     def add_view(
         self, path: str, handler: type[AbstractView], **kwargs: Any
