@@ -1,0 +1,1 @@
+Fixed the ``timeout`` annotation of ``ClientSession._request`` to accept ``None``, matching ``_RequestOptions`` -- by :user:`ayyappan1221`.
