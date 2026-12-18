@@ -484,6 +484,18 @@ and :ref:`aiohttp-web-signals` handlers.
          The method **does** store read data internally, subsequent
          :meth:`~aiohttp.web.BaseRequest.json` call will return the same value.
 
+   .. method:: json_bytes(*, loads, content_type='application/json')
+      :async:
+
+      Read request body as *json* and pass it to *loads* as
+      :class:`bytes`, without decoding it to :class:`str` first
+      (e.g. ``orjson.loads``). Use :meth:`json` for bodies that are
+      not ``UTF-8``.
+
+      :param collections.abc.Callable loads: any :term:`callable` that accepts
+                              :class:`bytes` and returns parsed JSON.
+      :param str content_type: the same check as in :meth:`json`.
+
 
    .. method:: multipart()
       :async:
