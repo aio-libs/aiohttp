@@ -1130,7 +1130,7 @@ def test_serialize_headers_str_subclass_and_unicode() -> None:
     headers = CIMultiDict({"X-Sub": CustomStr("subclass-value"), "X-Utf8": "café"})
     res = _serialize_headers("HTTP/1.1 200 OK", headers)
     assert b"X-Sub: subclass-value\r\n" in res
-    assert "X-Utf8: café\r\n".encode("utf-8") in res
+    assert "X-Utf8: café\r\n".encode() in res
 
 
 async def test_write_compressed_data_with_headers_coalescing(

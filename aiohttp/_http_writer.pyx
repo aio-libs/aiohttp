@@ -6,6 +6,7 @@ from libc.string cimport memcpy
 
 from multidict import istr
 
+
 cdef extern from "Python.h":
     Py_ssize_t PY_SSIZE_T_MAX
     int PyUnicode_IS_ASCII(object o)
