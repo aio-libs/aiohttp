@@ -277,7 +277,7 @@ typing-inspection==0.4.5
     # via pydantic
 tzdata==2026.6
     # via python-dateutil
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
 uvloop==0.24.0 ; platform_system != "Windows" and implementation_name == "cpython"
     # via
