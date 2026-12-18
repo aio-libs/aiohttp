@@ -1,0 +1,3 @@
+Fixed the ``%%`` escape in the access log format, which made every log line fail
+with ``Error in logging`` and a ``ValueError: incomplete format``, and made
+``%%P`` log the process id instead of the literal text ``%P`` -- by :user:`XIOQIGE`.
