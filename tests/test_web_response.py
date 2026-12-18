@@ -1030,6 +1030,18 @@ def test_response_cookie_partitioned() -> None:
     assert str(resp.cookies) == "Set-Cookie: name=value; Partitioned; Path=/"
 
 
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="No partitioned support")
+def test_response_del_cookie_partitioned() -> None:
+    resp = StreamResponse()
+
+    resp.set_cookie("name", "value", secure=True, samesite="None", partitioned=True)
+    resp.del_cookie("name", secure=True, samesite="None", partitioned=True)
+    assert str(resp.cookies) == (
+        'Set-Cookie: name=""; expires=Thu, 01 Jan 1970 00:00:00 GMT; '
+        "Max-Age=0; Partitioned; Path=/; SameSite=None; Secure"
+    )
+
+
 def test_response_cookie_path() -> None:
     resp = StreamResponse()
 
