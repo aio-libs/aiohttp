@@ -72,7 +72,7 @@ docutils==0.21.2
     #   sphinx
 execnet==2.1.2
     # via pytest-xdist
-filelock==4.5.3
+filelock==4.6.1
     # via
     #   python-discovery
     #   virtualenv
