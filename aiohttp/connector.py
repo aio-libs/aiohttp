@@ -435,6 +435,13 @@ class BaseConnector:
         """
         return self._limit
 
+    @limit.setter
+    def limit(self, value: int) -> None:
+        old_limit = self._limit
+        self._limit = value
+        if old_limit != 0 and (value == 0 or value > old_limit):
+            self._release_waiter(release_all=True)
+
     @property
     def limit_per_host(self) -> int:
         """The limit for simultaneous connections to the same endpoint.
@@ -788,12 +795,13 @@ class BaseConnector:
         del self._conns[key]
         return None
 
-    def _release_waiter(self) -> None:
+    def _release_waiter(self, *, release_all: bool = False) -> None:
         """
         Iterates over all waiters until one to be released is found.
 
         The one to be released is not finished and
         belongs to a host that has available connections.
+        If release_all is true, release all matching waiters.
         """
         if not self._waiters:
             return
@@ -812,7 +820,8 @@ class BaseConnector:
                 waiter, _ = waiters.popitem(last=False)
                 if not waiter.done():
                     waiter.set_result(None)
-                    return
+                    if not release_all:
+                        return
 
     def _release_acquired(self, key: "ConnectionKey", proto: ResponseHandler) -> None:
         """Release acquired connection."""
