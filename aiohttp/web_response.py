@@ -286,6 +286,7 @@ class StreamResponse(MutableMapping[str | ResponseKey[Any], Any], HeadersMixin):
         secure: bool | None = None,
         httponly: bool | None = None,
         samesite: str | None = None,
+        partitioned: bool | None = None,
     ) -> None:
         """Delete cookie.
 
@@ -304,6 +305,7 @@ class StreamResponse(MutableMapping[str | ResponseKey[Any], Any], HeadersMixin):
             secure=secure,
             httponly=httponly,
             samesite=samesite,
+            partitioned=partitioned,
         )
 
     @property
