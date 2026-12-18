@@ -107,7 +107,7 @@ pytest==9.2.0
     #   pytest-mock
     #   pytest-timeout
     #   pytest-xdist
-pytest-codspeed==5.0.4
+pytest-codspeed==5.1.0
     # via -r requirements/test-common.in
 pytest-cov==7.1.0
     # via -r requirements/test-common-base.in
