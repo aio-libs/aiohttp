@@ -532,10 +532,30 @@ class BodyPartReader:
         assert self._prev_chunk is not None
         window = self._prev_chunk + chunk
         sub = b"\r\n" + self._boundary
-        if first_chunk:
-            idx = window.find(sub)
-        else:
-            idx = window.find(sub, max(0, len(self._prev_chunk) - len(sub)))
+        search_from = 0 if first_chunk else max(0, len(self._prev_chunk) - len(sub))
+        idx = -1
+        while True:
+            found = window.find(sub, search_from)
+            if found < 0:
+                break
+            verdict = self._is_delimiter(window, found + len(sub))
+            if verdict is True:
+                idx = found
+                break
+            if verdict is False:
+                # A line that merely starts with the boundary is body
+                # content, not a delimiter; keep searching after it.
+                search_from = found + 1
+                continue
+            # Not enough data yet to tell whether this is a delimiter.
+            if self._content.at_eof():
+                idx = found
+                break
+            more = await self._content.read(self._boundary_len)
+            if not more:
+                idx = found
+                break
+            window += more
         if idx >= 0:
             # pushing boundary back to content
             with warnings.catch_warnings():
@@ -545,9 +565,34 @@ class BodyPartReader:
             chunk = window[len(self._prev_chunk) : idx]
             if not chunk:
                 self._at_eof = True
+        else:
+            chunk = window[len(self._prev_chunk) :]
         result = self._prev_chunk[2 if first_chunk else 0 :]  # Strip initial CRLF
         self._prev_chunk = chunk
         return result
+
+    def _is_boundary_line(self, line: bytes) -> bool:
+        """Return True if the line is exactly a boundary delimiter line."""
+        sline = line.rstrip(b"\r\n").rstrip(b" \t")
+        return sline == self._boundary or sline == self._boundary + b"--"
+
+    def _is_delimiter(self, window: bytes, pos: int) -> bool | None:
+        """Return True if window[pos:] starts a valid boundary delimiter.
+
+        A delimiter is the boundary followed by CRLF, by ``--`` (the final
+        boundary), by transport padding (spaces/tabs) and then CRLF, or by
+        the end of the input. Returns None when more data is needed to
+        decide.
+        """
+        rest = window[pos:]
+        if rest.startswith(b"--"):
+            rest = rest[2:]
+        rest = rest.lstrip(b" \t")
+        if rest.startswith(b"\r\n"):
+            return True
+        if rest in (b"", b"\r", b"-"):
+            return None
+        return False
 
     async def readline(self) -> bytes:
         """Reads body part by line by line."""
@@ -567,17 +612,14 @@ class BodyPartReader:
         if line.startswith(self._boundary):
             # the very last boundary may not come with \r\n,
             # so set single rules for everyone
-            sline = line.rstrip(b"\r\n")
-            boundary = self._boundary
-            last_boundary = self._boundary + b"--"
             # ensure that we read exactly the boundary, not something alike
-            if sline == boundary or sline == last_boundary:
+            if self._is_boundary_line(line):
                 self._at_eof = True
                 self._unread.append(line)
                 return b""
         else:
             next_line = await self._content.readline()
-            if next_line.startswith(self._boundary):
+            if self._is_boundary_line(next_line):
                 line = line[:-2]  # strip CRLF but only once
             self._unread.append(next_line)
 
