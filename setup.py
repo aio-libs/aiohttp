@@ -74,6 +74,7 @@ extensions = [
     Extension(
         "aiohttp._http_writer",
         ["aiohttp/_http_writer.c"],
+        depends=["aiohttp/_http_writer_ascii.h"],
         define_macros=cython_trace_macros,
     ),
     Extension(
