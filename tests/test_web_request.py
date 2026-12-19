@@ -846,6 +846,18 @@ def test_single_forwarded_header_multiple_quoted_values() -> None:
     )
 
 
+def test_single_forwarded_header_ipv4_with_five_digit_port() -> None:
+    header = "for=192.0.2.43:47011;proto=https"
+    req = make_mocked_request("GET", "/", headers=CIMultiDict({"Forwarded": header}))
+    assert req.forwarded == ({"for": "192.0.2.43:47011", "proto": "https"},)
+
+
+def test_single_forwarded_header_ipv4_with_highest_port() -> None:
+    header = "for=192.0.2.43:65535"
+    req = make_mocked_request("GET", "/", headers=CIMultiDict({"Forwarded": header}))
+    assert req.forwarded == ({"for": "192.0.2.43:65535"},)
+
+
 def test_single_forwarded_header_custom_param() -> None:
     header = r'BY=identifier;PROTO=https;SOME="other, \"value\""'
     req = make_mocked_request("GET", "/", headers=CIMultiDict({"Forwarded": header}))

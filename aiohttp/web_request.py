@@ -117,7 +117,7 @@ _QDTEXT: Final[str] = r"[{}]".format(
 
 # This does not have a ReDOS/performance concern as long as it used with re.match().
 _FORWARDED_PAIR: Final[str] = (
-    rf'[ \t]*({_TOKEN})=({_TOKEN}|".*?")(:\d{{1,4}})?[ \t]*(?:\Z|;)'
+    rf'[ \t]*({_TOKEN})=({_TOKEN}|".*?")(:\d{{1,5}})?[ \t]*(?:\Z|;)'
 )
 _FORWARDED_PAIR_RE: Final[Pattern[str]] = re.compile(_FORWARDED_PAIR)
 
