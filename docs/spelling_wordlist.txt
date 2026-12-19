@@ -147,6 +147,7 @@ formatters
 frontend
 getall
 gethostbyname
+getnameinfo
 github
 Gitter
 google

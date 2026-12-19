@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, call, create_autospec, patch
 import pytest
 
 from aiohttp.resolver import (
+    _ARES_NAME_FLAGS,
     _NAME_SOCKET_FLAGS,
     AsyncResolver,
     DefaultResolver,
@@ -19,10 +20,12 @@ from aiohttp.resolver import (
 
 try:
     import aiodns
+    import pycares
 
     getaddrinfo = hasattr(aiodns.DNSResolver, "getaddrinfo")
 except ImportError:  # pragma: no cover
     aiodns = None  # type: ignore[assignment]
+    pycares = None  # type: ignore[assignment]
     getaddrinfo = False
 
 _AddrInfo4 = list[
@@ -204,7 +207,25 @@ async def test_async_resolver_positive_link_local_ipv6_lookup() -> None:
             port=0,
             type=socket.SOCK_STREAM,
         )
-        mock().getnameinfo.assert_called_with(("fe80::1", 0, 0, 3), _NAME_SOCKET_FLAGS)
+        mock().getnameinfo.assert_called_with(("fe80::1", 0, 0, 3), _ARES_NAME_FLAGS)
+        await resolver.close()
+
+
+@pytest.mark.skipif(not getaddrinfo, reason="aiodns >=3.2.0 required")
+@pytest.mark.usefixtures("check_no_lingering_resolvers")
+async def test_async_resolver_passes_c_ares_name_flags() -> None:
+    """The flags reach c-ares, so they must be the c-ares ones, not socket's."""
+    with patch("aiodns.DNSResolver") as mock:
+        mock().getaddrinfo.return_value = fake_aiodns_getaddrinfo_ipv6_result(
+            ["fe80::1"]
+        )
+        mock().getnameinfo.return_value = fake_aiodns_getnameinfo_ipv6_result(
+            "fe80::1%eth0"
+        )
+        resolver = AsyncResolver()
+        await resolver.resolve("www.python.org")
+        flags = mock().getnameinfo.call_args[0][1]
+        assert flags == pycares.ARES_NI_NUMERICHOST | pycares.ARES_NI_NUMERICSERV
         await resolver.close()
 
 

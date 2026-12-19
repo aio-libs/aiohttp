@@ -1,0 +1,4 @@
+Use the flags the DNS library defines for ``getnameinfo`` in ``AsyncResolver``,
+instead of the standard library ones. The two sets have different values, so
+link-local IPv6 addresses were resolved with flags that library never asked for
+-- by :user:`phanindrasai27`.

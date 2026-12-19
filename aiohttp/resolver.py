@@ -11,11 +11,18 @@ __all__ = ("ThreadedResolver", "AsyncResolver", "DefaultResolver")
 
 try:
     import aiodns
+    import pycares
 
     aiodns_default = hasattr(aiodns.DNSResolver, "getaddrinfo")
-except ImportError:
+    # c-ares has its own values for the getnameinfo flags, and they are not the
+    # stdlib socket ones: on Linux socket.NI_NUMERICHOST is 0x1 and
+    # NI_NUMERICSERV is 0x2, while pycares has 0x2 and 0x8. aiodns hands the
+    # flags to pycares unchanged, so the socket constants cannot be reused here.
+    _ARES_NAME_FLAGS = pycares.ARES_NI_NUMERICHOST | pycares.ARES_NI_NUMERICSERV
+except ImportError:  # pragma: no cover
     aiodns = None  # type: ignore[assignment]
     aiodns_default = False
+    _ARES_NAME_FLAGS = 0
 
 
 _NUMERIC_SOCKET_FLAGS = socket.AI_NUMERICHOST | socket.AI_NUMERICSERV
@@ -154,7 +161,7 @@ class AsyncResolver(AbstractResolver):
                     # getnameinfo() unconditionally, but performance makes sense.
                     result = await self._resolver.getnameinfo(
                         (address[0].decode("ascii"), *address[1:]),
-                        _NAME_SOCKET_FLAGS,
+                        _ARES_NAME_FLAGS,
                     )
                     resolved_host = result.node
                 else:
