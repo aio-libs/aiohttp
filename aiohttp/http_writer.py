@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from multidict import CIMultiDict
 
+from . import _raw_log
 from .abc import AbstractStreamWriter
 from .base_protocol import BaseProtocol
 from .client_exceptions import ClientConnectionResetError
@@ -61,6 +62,7 @@ class StreamWriter(AbstractStreamWriter):
         loop: asyncio.AbstractEventLoop,
         on_chunk_sent: _T_OnChunkSent = None,
         on_headers_sent: _T_OnHeadersSent = None,
+        raw_prefix: str = ">",
     ) -> None:
         self._protocol = protocol
         self.loop = loop
@@ -68,6 +70,7 @@ class StreamWriter(AbstractStreamWriter):
         self._on_headers_sent: _T_OnHeadersSent = on_headers_sent
         self._headers_buf: bytes | None = None
         self._headers_written: bool = False
+        self._raw_prefix = raw_prefix
         self.on_body_write = None
 
     @property
@@ -102,6 +105,8 @@ class StreamWriter(AbstractStreamWriter):
     def _write(
         self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
     ) -> None:
+        if _raw_log.ENABLED:
+            _raw_log.log(self._raw_prefix, chunk)
         size = len(chunk)
         self.buffer_size += size
         self.output_size += size
@@ -114,6 +119,9 @@ class StreamWriter(AbstractStreamWriter):
         self,
         chunks: Iterable["bytes | bytearray | memoryview[int] | memoryview[bytes]"],
     ) -> None:
+        if _raw_log.ENABLED:
+            for chunk in chunks:
+                _raw_log.log(self._raw_prefix, chunk)
         size = 0
         for chunk in chunks:
             size += len(chunk)
