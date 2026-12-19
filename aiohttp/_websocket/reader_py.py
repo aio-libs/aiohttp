@@ -229,24 +229,34 @@ class WebSocketReader:
         # Fold reads into _payload_buffer past this count to bound the object
         # count (bytes are bounded by max_msg_size).
         self._max_fragments = max(1024, max_msg_size // 256) if max_msg_size else 0
-        if (
-            not max_msg_size
-            or self._exc is not None
-            or self._state not in (READ_PAYLOAD_MASK, READ_PAYLOAD)
-            or self._frame_opcode
-            not in {OP_CODE_TEXT, OP_CODE_BINARY, OP_CODE_CONTINUATION}
-        ):
+        if not max_msg_size or self._exc is not None:
+            return
+        if self._state not in (
+            READ_PAYLOAD_MASK,
+            READ_PAYLOAD,
+        ) or self._frame_opcode not in {
+            OP_CODE_TEXT,
+            OP_CODE_BINARY,
+            OP_CODE_CONTINUATION,
+        }:
+            # Between data frames, only completed fragments count towards the limit.
+            if self._partial:
+                self._check_msg_size(len(self._partial))
             return
         # The header of this frame passed the previous, larger limit.
         msg_size = (
             self._frame_payload_len + self._payload_bytes_to_read + len(self._partial)
         )
-        if msg_size >= max_msg_size:
+        self._check_msg_size(msg_size)
+
+    def _check_msg_size(self, msg_size: int) -> None:
+        if msg_size >= self._max_msg_size:
             self._exc = WebSocketError(
                 WSCloseCode.MESSAGE_TOO_BIG,
-                f"Message size {msg_size} exceeds limit {max_msg_size}",
+                f"Message size {msg_size} exceeds limit {self._max_msg_size}",
             )
             set_exception(self.queue, self._exc)
+            self._partial.clear()
             self._payload_fragments.clear()
             self._payload_buffer = bytearray()
 
