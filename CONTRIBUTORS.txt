@@ -117,6 +117,7 @@ Denis Matiychuk
 Denis Moshensky
 Dennis Kliban
 Devanshu Koyalkar
+Dhriman Deka
 Dima Veselov
 Dimitar Dimitrov
 Diogo Dutra da Mata
@@ -140,6 +141,7 @@ Enrique Saez
 Eric Sheng
 Erich Healy
 Erik Peterson
+Erwin Douna
 Eugene Chernyshov
 Eugene Ershov
 Eugene Naydenov
@@ -265,6 +267,7 @@ Luis Pedrosa
 Lukasz Marcin Dobrzanski
 Lukshya Supyal
 Lénárd Szolnoki
+Mahammad Insaf
 Makc Belousow
 Manny7717
 Manuel Miranda
@@ -418,6 +421,7 @@ Victor Makarov
 Vikas Kawadia
 Viktor Danyliuk
 Ville Skyttä
+Vinayak
 Vincent Maillol
 Vitalik Verhovodov
 Vitaly Haritonsky
@@ -440,6 +444,7 @@ Will McGugan
 Willem de Groot
 William Grzybowski
 William S.
+Willian Wang
 Wilson Ong
 wouter bolsterlee
 Xavier Halloran
@@ -462,6 +467,7 @@ Yuval Ofir
 Yuvi Panda
 Zainab Lawal
 Zeal Wierslee
+Zhang Muyuan
 Zlatan Sičanica
 Zuhef Ahmed
 Łukasz Setla

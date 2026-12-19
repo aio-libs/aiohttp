@@ -1,7 +1,13 @@
 mode: enforce
 allow:
+  # Codecov uploads (codecov-action)
   - cli.codecov.io
+  - ingest.codecov.io
+  - keybase.io
+  - storage.googleapis.com
+  # Packages from PyPI (uv)
   - files.pythonhosted.org
   - pypi.org
+  # uv and Python downloads (setup-uv)
   - raw.githubusercontent.com
   - releases.astral.sh

@@ -85,6 +85,9 @@ _CLOSE_FUTURES: set[asyncio.Future[None]] = set()
 class FileResponse(StreamResponse):
     """A response object can be used to send files."""
 
+    _preparing = False
+    _started = False
+
     def __init__(
         self,
         path: PathLike,
@@ -148,6 +151,10 @@ class FileResponse(StreamResponse):
                 await loop.sendfile(transport, fobj, offset, count)  # type: ignore[unreachable]
         except NotImplementedError:
             return await self._sendfile_fallback(writer, fobj, offset, count)
+        except BaseException:
+            # An aiofastnet transport keeps sending from fobj after a cancellation.
+            transport.abort()
+            raise
 
         await super().write_eof()
         return writer
@@ -254,6 +261,28 @@ class FileResponse(StreamResponse):
         return file_path if S_ISREG(st.st_mode) else None, st, None
 
     async def prepare(self, request: "BaseRequest") -> AbstractStreamWriter | None:
+        if self._started:
+            if self._preparing:
+                # The earlier call was interrupted after starting the response.
+                transport = request.transport
+                if transport is not None:
+                    transport.close()
+                raise ConnectionResetError(
+                    "Cannot prepare after an earlier prepare() was interrupted"
+                )
+            return await super().prepare(request)
+        self._preparing = True
+        writer = await self._prepare(request)
+        self._preparing = False
+        return writer
+
+    async def _start(self, request: "BaseRequest") -> AbstractStreamWriter:
+        # prepare() has set the status and headers for the file as it is now, and
+        # a second attempt would build on them, so this can only be tried once.
+        self._started = True
+        return await super()._start(request)
+
+    async def _prepare(self, request: "BaseRequest") -> AbstractStreamWriter | None:
         loop = asyncio.get_running_loop()
         # Encoding comparisons should be case-insensitive
         # https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1
