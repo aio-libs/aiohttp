@@ -179,14 +179,18 @@ class WebSocketWriter:
         self._output_size += header_len + msg_length
 
     def _get_compressor(self, compress: int | None) -> ZLibCompressor:
-        """Get or create a compressor object for the given compression level."""
-        if compress:
-            # Do not set self._compress if compressing is for this frame
-            return ZLibCompressor(
+        """Get or create a compressor for the requested window size."""
+        if compress and (self.notakeover or compress != self.compress):
+            compressobj = ZLibCompressor(
                 level=ZLibBackend.Z_BEST_SPEED,
                 wbits=-compress,
                 max_sync_chunk_size=WEBSOCKET_MAX_SYNC_CHUNK_SIZE,
             )
+            if self.compress and not self.notakeover:
+                # The peer adds this frame to its history, but the cached
+                # compressor's history won't include it.
+                self._compressobj = None
+            return compressobj
         if not self._compressobj:
             self._compressobj = ZLibCompressor(
                 level=ZLibBackend.Z_BEST_SPEED,
