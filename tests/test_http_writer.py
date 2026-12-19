@@ -3,6 +3,7 @@ import array
 import asyncio
 import zlib
 from collections.abc import Callable, Generator, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest import mock
 
@@ -707,6 +708,78 @@ async def test_write_payload_deflate_compression_chunked_connection_lost_all_zli
         mock.patch.object(transport, "is_closing", return_value=True),
     ):
         await msg.write_eof(b"end")
+
+
+@pytest.mark.parametrize("chunk", (b"", b"data"), ids=("flush", "last-chunk"))
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_write_eof_repeated_on_closing_transport_compressed_all_zlib(
+    chunk: bytes, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+    msg.enable_chunking()
+    await msg.write(b"data")
+    transport.is_closing.return_value = True  # type: ignore[attr-defined]
+
+    for _ in range(2):
+        with pytest.raises(
+            ClientConnectionResetError, match="Cannot write to closing transport"
+        ):
+            await msg.write_eof(chunk)
+
+
+@pytest.mark.parametrize("cancelled", ("write", "write_eof"))
+@pytest.mark.parametrize("retried", ("write", "write_eof"))
+async def test_compressed_write_cancelled(
+    cancelled: str,
+    retried: str,
+    buf: bytearray,
+    protocol: BaseProtocol,
+    transport: asyncio.Transport,
+    slow_executor: ThreadPoolExecutor,
+) -> None:
+    """Cancelling compress() loses its output, so the message must not continue."""
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+    msg.enable_chunking()
+    assert msg._compress is not None
+    msg._compress._executor = slow_executor
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0):
+            await getattr(msg, cancelled)(b"data" * 4096)
+
+    assert not transport.close.called  # type: ignore[attr-defined]
+    with pytest.raises(
+        ClientConnectionResetError, match="compressed write was cancelled"
+    ):
+        await getattr(msg, retried)(b"data")
+    transport.close.assert_called_once_with()  # type: ignore[attr-defined]
+    assert not buf
+
+
+async def test_compressed_write_cancelled_connection_lost(
+    buf: bytearray,
+    protocol: BaseProtocol,
+    transport: asyncio.Transport,
+    slow_executor: ThreadPoolExecutor,
+) -> None:
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+    assert msg._compress is not None
+    msg._compress._executor = slow_executor
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0):
+            await msg.write(b"data" * 4096)
+
+    protocol.transport = None
+    with pytest.raises(
+        ClientConnectionResetError, match="compressed write was cancelled"
+    ):
+        await msg.write_eof()
+    assert not transport.close.called  # type: ignore[attr-defined]
+    assert not buf
 
 
 async def test_write_payload_bytes_memoryview(
@@ -1693,3 +1766,66 @@ async def test_on_body_write_write_eof_final_chunk(
     await msg.write_eof(b"x" * 64)
 
     assert sizes == [64]
+
+
+@pytest.mark.parametrize(
+    ("buffer_headers", "chunked", "chunk", "expected"),
+    (
+        (False, True, b"", b"0\r\n\r\n"),
+        (False, True, b"data", b"4\r\ndata\r\n0\r\n\r\n"),
+        (False, False, b"data", b"data"),
+        (True, False, b"data", b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata"),
+    ),
+    ids=("terminator", "last-chunk", "body", "headers-and-body"),
+)
+async def test_write_eof_repeated_after_cancelled_drain(
+    buffer_headers: bool,
+    chunked: bool,
+    chunk: bytes,
+    expected: bytes,
+    buf: bytearray,
+    transport: asyncio.Transport,
+) -> None:
+    """Cancelling the drain leaves a complete message that must not end twice."""
+    loop = asyncio.get_running_loop()
+    protocol = BaseProtocol(loop)
+    protocol.connection_made(transport)
+    msg = http.StreamWriter(protocol, loop)
+    if chunked:
+        msg.enable_chunking()
+    if buffer_headers:
+        headers = CIMultiDict({"Content-Length": "4"})
+        await msg.write_headers("HTTP/1.1 200 OK", headers)
+
+    protocol.pause_writing()
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0):
+            await msg.write_eof(chunk)
+    # Writing is still paused when the call is repeated.
+    await msg.write_eof(chunk)
+
+    assert buf == expected
+
+
+@pytest.mark.parametrize("chunk", (b"", b"data"), ids=("flush", "last-chunk"))
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_write_eof_repeated_after_cancelled_drain_compressed_all_zlib(
+    chunk: bytes, buf: bytearray, transport: asyncio.Transport
+) -> None:
+    loop = asyncio.get_running_loop()
+    protocol = BaseProtocol(loop)
+    protocol.connection_made(transport)
+    msg = http.StreamWriter(protocol, loop)
+    msg.enable_compression("deflate")
+    msg.enable_chunking()
+
+    protocol.pause_writing()
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0):
+            await msg.write_eof(chunk)
+    written = bytes(buf)
+    # Writing is still paused when the call is repeated.
+    await msg.write_eof(chunk)
+
+    assert buf == written
+    assert ZLibBackend.decompress(decode_chunked(buf)) == chunk

@@ -2,10 +2,9 @@ import asyncio
 import hashlib
 import io
 import pathlib
-import sys
 from collections.abc import AsyncIterator, Callable, Iterable
 from http.cookies import BaseCookie, SimpleCookie
-from typing import Any, Protocol
+from typing import Protocol, Unpack
 from unittest import mock
 
 import pytest
@@ -29,21 +28,16 @@ from aiohttp.client_reqrep import (
 )
 from aiohttp.compression_utils import ZLibBackend
 from aiohttp.connector import Connection
-from aiohttp.hdrs import METH_DELETE
+from aiohttp.hdrs import METH_DELETE, METH_QUERY
 from aiohttp.helpers import HeadersDictProxy, TimerNoop
 from aiohttp.http import HttpVersion10, HttpVersion11, StreamWriter
 from aiohttp.multipart import MultipartWriter
 
-if sys.version_info >= (3, 11):
-    from typing import Unpack
 
-    class _RequestMaker(Protocol):
-        def __call__(
-            self, method: str, url: URL, **kwargs: Unpack[ClientRequestArgs]
-        ) -> ClientRequest: ...
-
-else:
-    _RequestMaker = Any
+class _RequestMaker(Protocol):
+    def __call__(
+        self, method: str, url: URL, **kwargs: Unpack[ClientRequestArgs]
+    ) -> ClientRequest: ...
 
 
 class WriterMock(mock.AsyncMock):
@@ -78,7 +72,7 @@ class _ProbeWriter(WriterMock):
 
 
 ALL_METHODS = frozenset(
-    (*ClientRequest.GET_METHODS, *ClientRequest.POST_METHODS, METH_DELETE)
+    (*ClientRequest.GET_METHODS, *ClientRequest.POST_METHODS, METH_DELETE, METH_QUERY)
 )
 
 
@@ -955,6 +949,17 @@ async def test_get_with_data(make_client_request: _RequestMaker) -> None:
         await req._close()
 
 
+async def test_query_with_data(make_client_request: _RequestMaker) -> None:
+    loop = asyncio.get_running_loop()
+    req = make_client_request(
+        METH_QUERY, URL("http://python.org/"), data={"life": "42"}, loop=loop
+    )
+    assert "/" == req.url.path
+    assert isinstance(req.body, payload.Payload)
+    assert b"life=42" == req.body._value
+    await req._close()
+
+
 async def test_bytes_data(conn: mock.Mock, make_client_request: _RequestMaker) -> None:
     loop = asyncio.get_running_loop()
     for meth in ClientRequest.POST_METHODS:
@@ -1536,7 +1541,6 @@ async def test_oserror_on_write_bytes(
     assert isinstance(exc, aiohttp.ClientOSError)
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="Needs Task.cancelling()")
 async def test_cancel_close(
     conn: mock.Mock, make_client_request: _RequestMaker
 ) -> None:
@@ -2456,9 +2460,6 @@ async def test_preamble_failure_reported_to_upload_tracker(
         assert isinstance(tracker.upload_complete.exception(), RuntimeError)
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 11), reason="TimeoutError is OSError only on 3.11+"
-)
 async def test_timeout_on_write_bytes_not_wrapped(
     conn: mock.Mock, make_client_request: _RequestMaker
 ) -> None:

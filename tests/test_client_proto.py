@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 from unittest import mock
 
 import pytest
@@ -8,11 +9,16 @@ from yarl import URL
 
 from aiohttp import http
 from aiohttp.abc import AbstractStreamWriter
-from aiohttp.client_exceptions import ClientOSError, ServerDisconnectedError
+from aiohttp.client_exceptions import (
+    ClientOSError,
+    ClientPayloadError,
+    ServerDisconnectedError,
+)
 from aiohttp.client_proto import ResponseHandler
 from aiohttp.client_reqrep import ClientResponse
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE, TimerNoop
 from aiohttp.http_parser import HttpParser, RawResponseMessage
+from aiohttp.streams import StreamReader
 
 
 async def test_force_close() -> None:
@@ -276,6 +282,61 @@ async def test_reschedule_timeout() -> None:
     assert proto._read_timeout_handle is not h
 
 
+@pytest.mark.parametrize("has_payload", (False, True))
+async def test_resume_reading_restarts_timeout_for_incomplete_response(
+    has_payload: bool,
+) -> None:
+    loop = asyncio.get_running_loop()
+    proto = ResponseHandler(loop=loop)
+    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    proto.connection_made(transport)
+    proto.set_response_params(read_timeout=30)
+    parser = mock.create_autospec(HttpParser, spec_set=True, instance=True)
+    parser.feed_data.return_value = ([], False, b"")
+    proto._parser = parser
+    if has_payload:
+        proto._payload = StreamReader(proto, limit=100, loop=loop)
+    try:
+        proto.start_timeout()
+        proto.pause_reading()
+        paused_handle = proto._read_timeout_handle
+        assert paused_handle is None
+
+        proto.resume_reading()
+
+        assert not proto._reading_paused
+        assert proto._read_timeout_handle is not None
+        assert not proto._read_timeout_handle.cancelled()
+    finally:
+        proto.close()
+
+
+async def test_reading_buffered_payload_preserves_active_timeout() -> None:
+    loop = asyncio.get_running_loop()
+    proto = ResponseHandler(loop=loop)
+    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    proto.connection_made(transport)
+    proto.set_response_params(read_timeout=30)
+    try:
+        proto.start_timeout()
+        # Half of the body has arrived; the peer still owes the rest.
+        proto.data_received(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nbody")
+        _, payload = await proto.read()
+        handle = proto._read_timeout_handle
+        assert handle is not None
+        deadline = handle.when()
+
+        # Consuming buffered data is not progress by the peer.
+        assert await payload.read(4) == b"body"
+
+        assert not payload.is_eof()
+        assert proto._read_timeout_handle is handle
+        assert not handle.cancelled()
+        assert handle.when() == deadline
+    finally:
+        proto.close()
+
+
 async def test_eof_received() -> None:
     proto = ResponseHandler(loop=asyncio.get_running_loop())
     proto.set_response_params(read_timeout=1)
@@ -530,13 +591,18 @@ async def test_drain_elsewhere_does_not_lift_the_tail_pause() -> None:
     """
     transport = mock.Mock()
     proto = _upgraded_proto(asyncio.get_running_loop(), transport, read_bufsize=1024)
+    proto.read_timeout = 30
     proto.data_received(b"x" * 2048)
     transport.pause_reading.assert_called_once_with()
 
+    proto.pause_reading()
     proto.resume_reading()
 
     assert proto._buffer_paused
+    assert not proto._reading_paused
     transport.resume_reading.assert_not_called()
+    assert proto._read_timeout_handle is None
+    proto.close()
 
 
 async def test_discarded_data_does_not_hold_off_the_read_timeout() -> None:
@@ -646,3 +712,40 @@ async def test_drain_leaves_the_clock_stopped_for_a_flow_control_pause() -> None
     proto.set_parser(parser, mock.Mock())
 
     assert proto._read_timeout_handle is None
+
+
+async def test_truncated_compressed_body_fails_a_waiting_reader() -> None:
+    """A reader parked on the body is failed when the terminating chunk errors.
+
+    The final chunk arrives on its own, so the body's truncated-stream check
+    fires while a reader waits in ``readany()``. The parser drops its payload
+    reference there and ``connection_lost()`` then has nothing left to
+    complete, so unless the error reaches the body first that reader waits
+    for the whole read timeout, or forever when timeouts are disabled.
+    """
+    proto = ResponseHandler(loop=asyncio.get_running_loop())
+    proto.connection_made(
+        mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    )
+    proto.set_response_params()
+
+    # Cutting the gzip trailer leaves the data decodable but the stream short.
+    truncated = gzip.compress(b"Hello, world! " * 4)[:-8]
+    proto.data_received(
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"Content-Encoding: gzip\r\n"
+        b"\r\n" + b"%x\r\n" % len(truncated) + truncated + b"\r\n"
+    )
+    _, payload = await proto.read()
+    assert await payload.readany() == b"Hello, world! " * 4
+
+    reader = asyncio.create_task(payload.readany())
+    await asyncio.sleep(0)
+    assert not reader.done()
+
+    proto.data_received(b"0\r\n\r\n")
+    proto.connection_lost(None)
+
+    with pytest.raises(ClientPayloadError):
+        await asyncio.wait_for(reader, 1)
