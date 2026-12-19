@@ -213,7 +213,8 @@ class TestPartReader:
             obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
             obj._at_eof = True
             result = await obj.readline()
-        assert b"" == result
+            assert result == b""
+            assert await stream.read() == BOUNDARY
 
     async def test_read_chunk_truncated_content_length(self) -> None:
         d = HeadersDictProxy(CIMultiDict({CONTENT_LENGTH: "100"}))
@@ -980,14 +981,14 @@ class TestMultipartReader:
                 await reader.next()
 
     async def test_read_boundary_invalid_line(self) -> None:
-        with Stream(b"--:\r\nJUNK\r\n") as stream:
+        with Stream(b"--:\r\nContent-Length: 1\r\n\r\nx\r\nJUNK\r\n") as stream:
             reader = aiohttp.MultipartReader(
                 {CONTENT_TYPE: 'multipart/related;boundary=":"'},
                 stream,
             )
-            await reader._read_until_first_boundary()
+            await reader.next()
             with pytest.raises(ValueError, match="Invalid boundary"):
-                await reader._read_boundary()
+                await reader.next()
 
     async def test_read_boundary_across_chunks(self) -> None:
         class SplitBoundaryStream(StreamReader):
