@@ -1,0 +1,1 @@
+Skipped body compression in :class:`aiohttp.web.Response` when the response has no body, preventing ``AssertionError`` crashes on ``204 No Content`` and ``304 Not Modified`` responses -- by :user:`ApacheWang`.
