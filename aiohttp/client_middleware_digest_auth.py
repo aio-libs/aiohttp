@@ -69,7 +69,7 @@ _HEADER_PAIRS_PATTERN = re.compile(
 )
 
 # Finds where a Digest challenge starts in a WWW-Authenticate value. Quoted strings
-# are consumed first (without setting the group), so their content is never mistaken
+# are consumed whole (without setting the group), so their content is never mistaken
 # for a challenge. The possessive quantifier and optional closing quote keep
 # unterminated strings linear.
 _DIGEST_SCHEME_PATTERN = re.compile(
