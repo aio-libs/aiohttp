@@ -240,25 +240,30 @@ class WebSocketReader:
             OP_CODE_CONTINUATION,
         }:
             # Between data frames, only completed fragments count towards the limit.
-            if self._partial:
-                self._check_msg_size(len(self._partial))
+            if len(self._partial) >= self._max_msg_size:
+                self._set_msg_size_error(len(self._partial))
             return
-        # The header of this frame passed the previous, larger limit.
-        msg_size = (
-            self._frame_payload_len + self._payload_bytes_to_read + len(self._partial)
-        )
-        self._check_msg_size(msg_size)
-
-    def _check_msg_size(self, msg_size: int) -> None:
-        if msg_size >= self._max_msg_size:
-            self._exc = WebSocketError(
-                WSCloseCode.MESSAGE_TOO_BIG,
-                f"Message size {msg_size} exceeds limit {self._max_msg_size}",
+        # The frame length fits in Py_ssize_t, but adding earlier fragments
+        # can overflow. Check them first to avoid unsigned underflow on 32-bit.
+        if len(self._partial) >= self._max_msg_size or (
+            self._frame_payload_len + self._payload_bytes_to_read
+            >= self._max_msg_size - len(self._partial)
+        ):
+            self._set_msg_size_error(
+                self._frame_payload_len
+                + int(self._payload_bytes_to_read)
+                + len(self._partial)
             )
-            set_exception(self.queue, self._exc)
-            self._partial.clear()
-            self._payload_fragments.clear()
-            self._payload_buffer = bytearray()
+
+    def _set_msg_size_error(self, msg_size: int) -> None:
+        self._exc = WebSocketError(
+            WSCloseCode.MESSAGE_TOO_BIG,
+            f"Message size {msg_size} exceeds limit {self._max_msg_size}",
+        )
+        set_exception(self.queue, self._exc)
+        self._partial.clear()
+        self._payload_fragments.clear()
+        self._payload_buffer = bytearray()
 
     def feed_eof(self) -> None:
         self.queue.feed_eof()
