@@ -855,8 +855,16 @@ async def test_write_non_byteish() -> None:
     resp = web.StreamResponse()
     await resp.prepare(make_request("GET", "/"))
 
-    with pytest.raises(AssertionError):
+    with pytest.raises(TypeError, match="data argument must be byte-ish"):
         await resp.write(123)  # type: ignore[arg-type]
+
+
+async def test_write_eof_non_byteish() -> None:
+    resp = web.StreamResponse()
+    await resp.prepare(make_request("GET", "/"))
+
+    with pytest.raises(TypeError, match="data argument must be byte-ish"):
+        await resp.write_eof(123)  # type: ignore[arg-type]
 
 
 async def test_write_before_start() -> None:

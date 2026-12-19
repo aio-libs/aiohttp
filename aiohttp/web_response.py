@@ -482,9 +482,8 @@ class StreamResponse(
     async def write(
         self, data: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
     ) -> None:
-        assert isinstance(
-            data, (bytes, bytearray, memoryview)
-        ), "data argument must be byte-ish (%r)" % type(data)
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError("data argument must be byte-ish (%r)" % type(data))
 
         if self._eof_sent:
             raise RuntimeError("Cannot call write() after write_eof()")
@@ -511,9 +510,8 @@ class StreamResponse(
         await self._payload_writer.drain()
 
     async def write_eof(self, data: bytes = b"") -> None:
-        assert isinstance(
-            data, (bytes, bytearray, memoryview)
-        ), "data argument must be byte-ish (%r)" % type(data)
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError("data argument must be byte-ish (%r)" % type(data))
 
         if self._eof_sent:
             return

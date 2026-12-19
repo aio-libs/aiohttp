@@ -1,0 +1,4 @@
+Fixed ``StreamResponse.write()`` and ``StreamResponse.write_eof()`` to raise
+``TypeError`` instead of using ``assert`` when ``data`` is not ``bytes``,
+``bytearray``, or ``memoryview``, matching the documented behavior and
+preserving validation under ``python -O`` -- by :user:`Yaraill`.
