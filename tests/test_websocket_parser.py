@@ -976,8 +976,8 @@ def test_set_max_msg_size_excludes_interleaved_ping(
     parser._feed_data(ping[-1:] + build_frame(b"!", WSMsgType.CONTINUATION))
 
     assert out.exception() is None
-    assert out._buffer[0] == WSMessagePing(data=b"ping", size=4, extra="")
-    assert out._buffer[1] == WSMessageText(data="hello!", size=6, extra="")
+    assert out._buffer[0] == (WSMessage(WSMsgType.PING, b"ping", ""), 4)
+    assert out._buffer[1] == (WSMessage(WSMsgType.TEXT, "hello!", ""), 6)
 
 
 def test_set_max_msg_size_rejects_frame_in_progress(out: WebSocketDataQueue) -> None:
