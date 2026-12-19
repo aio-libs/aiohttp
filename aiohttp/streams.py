@@ -670,7 +670,12 @@ class EmptyStreamReader(StreamReader):  # lgtm [py/missing-call-to-init]
     async def read(self, n: int = -1) -> bytes:
         return b""
 
-    # TODO add async def readuntil
+    async def readuntil(
+        self, separator: bytes = b"\n", *, max_size: int | None = None
+    ) -> bytes:
+        if len(separator) == 0:
+            raise ValueError("Separator should be at least one-byte string")
+        return b""
 
     async def readany(self) -> bytes:
         return b""
@@ -743,7 +748,7 @@ class DataQueue(Generic[_T]):
             self._waiter = self._loop.create_future()
             try:
                 await self._waiter
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (asyncio.CancelledError, TimeoutError):
                 self._waiter = None
                 raise
         if self._buffer:

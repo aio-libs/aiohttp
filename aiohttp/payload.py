@@ -4,6 +4,7 @@ import io
 import json
 import mimetypes
 import os
+import stat
 import sys
 import warnings
 from abc import ABC, abstractmethod
@@ -540,22 +541,27 @@ class IOBasePayload(Payload):
         This ensures consistent Content-Length for requests, including 307/308 redirects
         where the same payload instance is reused.
 
-        Returns None if the size cannot be determined (e.g., for unseekable streams).
+        Returns None for streams of unknown size, such as compressed files.
         """
         try:
-            # Store the start position on first access.
-            # This is critical when the same payload instance is reused (e.g., 307/308
-            # redirects). Without storing the initial position, after the payload is
-            # read once, the file position would be at EOF, which would cause the
-            # size calculation to return 0 (file_size - EOF position).
-            # By storing the start position, we ensure the size calculation always
-            # returns the correct total size for any subsequent use.
+            stream = self._value
+            # The raw file may have read ahead of the logical stream position.
             if self._start_position is None:
-                self._start_position = self._value.tell()
+                self._start_position = stream.tell()
 
-            # Return the total size from the start position
-            # This ensures Content-Length is correct even after reading
-            return os.fstat(self._value.fileno()).st_size - self._start_position
+            if isinstance(stream, io.TextIOBase):
+                return os.fstat(stream.fileno()).st_size - self._start_position
+
+            # Wrappers such as GzipFile and subclasses that transform reads
+            # can expose a file descriptor whose size counts different bytes.
+            if type(stream) is io.BufferedReader or type(stream) is io.BufferedRandom:
+                stream = stream.raw
+            if type(stream) is not io.FileIO:
+                return None
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            return max(0, info.st_size - self._start_position)
         except (AttributeError, OSError):
             return None
 
@@ -845,7 +851,7 @@ class BytesIOPayload(IOBasePayload):
     def __init__(self, value: io.BytesIO, *args: Any, **kwargs: Any) -> None:
         super().__init__(value, *args, **kwargs)
         with self._value.getbuffer() as buf:
-            self._size = len(buf) - self._value.tell()
+            self._size = max(0, len(buf) - self._value.tell())
 
     @property
     def size(self) -> int:
