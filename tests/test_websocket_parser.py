@@ -891,7 +891,7 @@ def test_set_max_msg_size_raises_limit(out: WebSocketDataQueue) -> None:
     parser.set_max_msg_size(4096)
 
     parser._feed_data(build_frame(b"a" * 1000, WSMsgType.TEXT))
-    assert out._buffer[0] == WSMessageText(data="a" * 1000, size=1000, extra="")
+    assert out._buffer[0] == (WSMessage(WSMsgType.TEXT, "a" * 1000, ""), 1000)
 
 
 def test_set_max_msg_size_rejects_frame_in_progress(out: WebSocketDataQueue) -> None:
@@ -920,7 +920,7 @@ def test_set_max_msg_size_raised_for_frame_in_progress(
     parser.feed_data(frame[100:])
 
     assert out.exception() is None
-    assert out._buffer[0] == WSMessageText(data="a" * 1024, size=1024, extra="")
+    assert out._buffer[0] == (WSMessage(WSMsgType.TEXT, "a" * 1024, ""), 1024)
 
 
 def test_msg_too_large_text_after_non_fin_text(out: WebSocketDataQueue) -> None:
