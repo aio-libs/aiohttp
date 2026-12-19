@@ -1009,7 +1009,7 @@ def test_set_max_msg_size_during_continuation(
     if limit > 7:
         assert out.exception() is None
         parser._feed_data(frame[-1:])
-        assert out._buffer[0] == WSMessageText(data="hello!!", size=7, extra="")
+        assert out._buffer[0] == (WSMessage(WSMsgType.TEXT, "hello!!", ""), 7)
     else:
         exc = out.exception()
         assert isinstance(exc, WebSocketError)
