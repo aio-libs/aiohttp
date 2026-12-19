@@ -609,7 +609,7 @@ class ClientSession:
         read_until_eof: bool = True,
         proxy: StrOrURL | None = None,
         proxy_auth: BasicAuth | None = None,
-        timeout: ClientTimeout | _SENTINEL = sentinel,
+        timeout: ClientTimeout | _SENTINEL | None = sentinel,
         verify_ssl: bool | None = None,
         fingerprint: bytes | None = None,
         ssl_context: SSLContext | None = None,
