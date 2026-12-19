@@ -422,6 +422,7 @@ Viktor Danyliuk
 Ville Skyttä
 Vinayak
 Vincent Maillol
+Vinod Guruswamy
 Vitalik Verhovodov
 Vitaly Haritonsky
 Vitaly Magerya
