@@ -1,0 +1,1 @@
+Fixed the client looping until ``max_redirects`` when a server redirects a URL to a form that requotes back to the URL just requested (e.g. ``%26`` in the path); the client now raises :exc:`aiohttp.TooManyRedirects` right away with a hint to try ``requote_redirect_url=False`` -- by :user:`vinod-codes`.
