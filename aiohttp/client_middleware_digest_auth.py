@@ -73,7 +73,7 @@ _HEADER_PAIRS_PATTERN = re.compile(
 # for a challenge. The possessive quantifier and optional closing quote keep
 # unterminated strings linear.
 _DIGEST_SCHEME_PATTERN = re.compile(
-    r'"(?:[^"\\]|\\.)*+"?|(?:^|,)\s*(digest)\s+', re.IGNORECASE
+    r'(?:^|,)\s*(digest)\s+|"(?:[^"\\]|\\.)*+"?', re.IGNORECASE
 )
 
 
