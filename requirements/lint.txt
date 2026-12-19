@@ -34,7 +34,7 @@ cryptography==51.0.1
     # via trustme
 distlib==0.4.5
     # via virtualenv
-filelock==4.5.3
+filelock==4.6.1
     # via
     #   python-discovery
     #   virtualenv
@@ -80,7 +80,7 @@ packaging==26.4
     #   virtualenv
 pathspec==1.1.1
     # via mypy
-platformdirs==4.14.10
+platformdirs==4.15.1
     # via virtualenv
 pluggy==1.7.0
     # via pytest
@@ -125,7 +125,7 @@ python-discovery==1.9.12
     # via virtualenv
 python-on-whales==0.81.0
     # via -r requirements/lint.in
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via pre-commit
 rich==15.0.0
     # via pytest-codspeed
@@ -151,7 +151,7 @@ uvloop==0.24.0 ; platform_system != "Windows"
     # via -r requirements/lint.in
 valkey==6.2.0
     # via -r requirements/lint.in
-virtualenv==21.17.5
+virtualenv==21.18.1
     # via pre-commit
 yarl==1.25.1
     # via aiohttp

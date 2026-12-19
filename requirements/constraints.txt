@@ -76,7 +76,7 @@ docutils==0.21.2
     #   sphinx
 execnet==2.1.2
     # via pytest-xdist
-filelock==4.5.3
+filelock==4.6.1
     # via
     #   python-discovery
     #   virtualenv
@@ -160,7 +160,7 @@ pip-tools==7.7.0
     # via -r requirements/dev.in
 pkgconfig==1.6.0
     # via -r requirements/test-common-base.in
-platformdirs==4.14.10
+platformdirs==4.15.1
     # via virtualenv
 pluggy==1.7.0
     # via
@@ -236,7 +236,7 @@ python-on-whales==0.81.0 ; implementation_name == "cpython"
     # via
     #   -r requirements/lint.in
     #   -r requirements/test-common.in
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   myst-parser
     #   pre-commit
@@ -306,7 +306,7 @@ typing-inspection==0.4.5
     # via pydantic
 tzdata==2026.6
     # via python-dateutil
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
 uvloop==0.24.0 ; platform_system != "Windows"
     # via
@@ -314,7 +314,7 @@ uvloop==0.24.0 ; platform_system != "Windows"
     #   -r requirements/lint.in
 valkey==6.2.0
     # via -r requirements/lint.in
-virtualenv==21.17.5
+virtualenv==21.18.1
     # via pre-commit
 wheel==0.48.0
     # via pip-tools

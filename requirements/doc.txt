@@ -46,7 +46,7 @@ packaging==26.4
     # via sphinx
 pygments==2.21.0
     # via sphinx
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   myst-parser
     #   sphinxcontrib-mermaid
@@ -83,5 +83,5 @@ towncrier==26.9.0
     # via
     #   -r requirements/doc.in
     #   sphinxcontrib-towncrier
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
