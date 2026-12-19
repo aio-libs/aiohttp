@@ -8,7 +8,7 @@ from collections import deque
 
 from ..base_protocol import BaseProtocol
 from ..compression_utils import TooManyMembersError, ZLibDecompressor
-from ..helpers import _EXC_SENTINEL, set_exception
+from ..helpers import _EXC_SENTINEL, DEBUG, set_exception
 from ..log import ws_logger
 from ..streams import EofStream
 from .helpers import UNPACK_CLOSE_CODE, UNPACK_LEN3, websocket_mask
@@ -194,6 +194,8 @@ class WebSocketReader:
         max_msg_size: int,
         compress: bool,
         decode_text: bool,
+        *,
+        expect_mask: bool,
     ) -> None:
         self.queue = queue
         self._decode_text = decode_text
@@ -221,6 +223,7 @@ class WebSocketReader:
         self._compressed: int = COMPRESSED_NOT_SET
         self._decompressobj: ZLibDecompressor | None = None
         self._compress = compress
+        self._expect_mask = expect_mask
         self.set_max_msg_size(max_msg_size)
 
     def set_max_msg_size(self, max_msg_size: int) -> None:
@@ -499,6 +502,17 @@ class WebSocketReader:
 
                 has_mask = (second_byte >> 7) & 1
                 length = second_byte & 0x7F
+
+                # RFC 6455 section 5.1: clients mask every frame they
+                # send and servers never mask. Enforcing the direction
+                # is strict-mode only, mirroring the HTTP parser's
+                # lenient-default / strict-DEBUG asymmetry, so that
+                # non-conformant peers keep working in production.
+                if DEBUG and bool(has_mask) is not self._expect_mask:
+                    raise WebSocketError(
+                        WSCloseCode.PROTOCOL_ERROR,
+                        "Received frame with incorrect masking",
+                    )
 
                 # Control frames MUST have a payload
                 # length of 125 bytes or less

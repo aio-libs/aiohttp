@@ -1,0 +1,5 @@
+Enforced the RFC 6455 section 5.1 WebSocket masking direction in
+dev mode: the server reader now rejects unmasked client frames and
+the client reader rejects masked server frames with a
+``PROTOCOL_ERROR`` close, while production stays lenient for
+peers that do not conform -- by :user:`adli582`.
