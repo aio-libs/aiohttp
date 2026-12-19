@@ -231,11 +231,14 @@ class WebSocketReader:
         self._max_fragments = max(1024, max_msg_size // 256) if max_msg_size else 0
         if not max_msg_size or self._exc is not None:
             return
-        if (
-            self._state not in {READ_PAYLOAD_MASK, READ_PAYLOAD}
-            or self._frame_opcode
-            not in {OP_CODE_TEXT, OP_CODE_BINARY, OP_CODE_CONTINUATION}
-        ):
+        if self._state not in {
+            READ_PAYLOAD_MASK,
+            READ_PAYLOAD,
+        } or self._frame_opcode not in {
+            OP_CODE_TEXT,
+            OP_CODE_BINARY,
+            OP_CODE_CONTINUATION,
+        }:
             # Between data frames, only completed fragments count towards the limit.
             if self._partial:
                 self._check_msg_size(len(self._partial))
