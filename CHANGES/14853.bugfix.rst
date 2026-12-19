@@ -1,0 +1,2 @@
+Fixed :class:`~aiohttp.DigestAuthMiddleware` not authenticating when the server
+offers another scheme, such as ``Basic``, before ``Digest`` -- by :user:`affandumba`.
