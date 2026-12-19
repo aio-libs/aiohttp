@@ -152,26 +152,6 @@ include = [
     showcontent = true
 
 
-[tool.cibuildwheel]
-# `build[uv]` makes cibuildwheel use `uv` for every venv it provisions,
-# both on the build side (passed to `python -m build` as `--installer=uv`)
-# and when materializing the build isolation environment. uv resolves and
-# installs the build requirements in roughly a second; the previous
-# pip-based path took noticeably longer per ABI and ran once per matrix
-# cell.
-build-frontend = "build[uv]"
-test-command = ""
-
-[tool.cibuildwheel.environment]
-PIP_BUILD_CONSTRAINT = "requirements/cython.txt"
-PIP_CONSTRAINT = "requirements/cython.txt"
-UV_BUILD_CONSTRAINT = "requirements/cython.txt"
-UV_CONSTRAINT = "requirements/cython.txt"
-
-[tool.cibuildwheel.ios]
-# iOS currently does not support build[uv]
-build-frontend = "build"
-
 [tool.codespell]
 skip = '.git,*.pdf,*.svg,Makefile,CONTRIBUTORS.txt,venvs,_build'
 ignore-words-list = 'te,assertIn'
