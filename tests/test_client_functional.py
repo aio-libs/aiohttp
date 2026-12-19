@@ -4879,6 +4879,24 @@ async def test_read_bufsize_explicit(aiohttp_client: AiohttpClient) -> None:
         assert resp.content.get_read_buffer_limits() == (4, 8)
 
 
+async def test_read_bufsize_empty_body(aiohttp_client: AiohttpClient) -> None:
+    """A response without a body still answers for its buffer limits."""
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(status=204)
+
+    app = web.Application()
+    app.add_routes([web.get("/", handler)])
+
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.content.get_read_buffer_limits() == (
+            DEFAULT_CHUNK_SIZE,
+            DEFAULT_CHUNK_SIZE * 2,
+        )
+
+
 async def test_http_empty_data_text(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.Response:
         data = await request.read()

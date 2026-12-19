@@ -665,6 +665,15 @@ class EmptyStreamReader(StreamReader):  # lgtm [py/missing-call-to-init]
     def set_read_chunk_size(self, n: int) -> None:
         return
 
+    def get_read_buffer_limits(self) -> tuple[int, int]:
+        return (DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_SIZE * 2)
+
+    def begin_http_chunk_receiving(self) -> None:
+        return
+
+    def end_http_chunk_receiving(self) -> None:
+        return
+
     async def readline(self, *, max_line_length: int | None = None) -> bytes:
         return b""
 

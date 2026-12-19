@@ -1365,6 +1365,12 @@ async def test_empty_stream_reader() -> None:
     assert s.read_nowait() == b""
     assert s.total_bytes == 0
     assert s.total_raw_bytes == 0
+    assert s.get_read_buffer_limits() == (
+        DEFAULT_CHUNK_SIZE,
+        DEFAULT_CHUNK_SIZE * 2,
+    )
+    assert s.begin_http_chunk_receiving() is None
+    assert s.end_http_chunk_receiving() is None
 
 
 async def test_empty_stream_reader_iter_chunks() -> None:
