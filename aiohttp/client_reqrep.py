@@ -14,6 +14,7 @@ from hashlib import md5, sha1, sha256
 from http.cookies import BaseCookie, SimpleCookie
 from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
+from urllib.parse import quote
 
 from multidict import CIMultiDict, CIMultiDictProxy, MultiDict, MultiDictProxy
 from yarl import URL, Query
@@ -1232,6 +1233,36 @@ class ClientRequestArgs(TypedDict, total=False):
     server_hostname: str | None
 
 
+# Characters that may appear unescaped in a query string (RFC 3986 pchar,
+# "/", "?", and the sub-delims), plus "%" so existing escapes are kept.
+_QUERY_STRING_SAFE = "!$&'()*+,;=:@/?%"
+
+
+def _extend_url_params(url: URL, params: Query) -> URL:
+    """Merge *params* onto *url* the way :class:`ClientRequest` does.
+
+    A ``str`` is an already-encoded query string, so it is appended as-is
+    without decoding; only characters that are not allowed in a query are
+    percent-encoded, which keeps existing escapes such as ``%FF`` intact.
+    Mappings and sequences of pairs are encoded as before.
+    """
+    if not params:
+        return url
+    if isinstance(params, str):
+        query = quote(params, safe=_QUERY_STRING_SAFE)
+        existing = url.raw_query_string
+        joined = f"{existing}&{query}" if existing else query
+        return URL.build(
+            scheme=url.scheme,
+            authority=url.raw_authority,
+            path=url.raw_path,
+            query_string=joined,
+            fragment=url.raw_fragment,
+            encoded=True,
+        )
+    return url.extend_query(params)
+
+
 class ClientRequest(ClientRequestBase):
     _EMPTY_BODY = payload.PAYLOAD_REGISTRY.get(b"", disposition=None)
     _body = _EMPTY_BODY
@@ -1286,8 +1317,7 @@ class ClientRequest(ClientRequestBase):
         # would indicate an argument has been named wrong or similar in the subclass.
         assert not kwargs, "Unexpected arguments to ClientRequest"
 
-        if params:
-            url = url.extend_query(params)
+        url = _extend_url_params(url, params)
         super().__init__(method, url, headers=headers, loop=loop, ssl=ssl)
 
         if proxy is not None:
