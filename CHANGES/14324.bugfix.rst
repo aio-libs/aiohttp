@@ -1,3 +1,1 @@
-Fixed connection leaks in ``BaseConnector`` when a connection trace callback
-(``on_connection_create_end`` or ``on_connection_reuseconn``) raises an
-exception or is canceled -- by :user:`LINYEANSHU`.
+14300.bugfix.rst
