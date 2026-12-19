@@ -1235,7 +1235,7 @@ def test_bytes_io_payload_size() -> None:
     assert payload.BytesIOPayload(bio_pos).size == 0
 
 
-@pytest.mark.parametrize(("mode", "buffering"), [("rb", 0), ("rb", -1), ("r+b", -1)])
+@pytest.mark.parametrize(("mode", "buffering"), (("rb", 0), ("rb", -1), ("r+b", -1)))
 def test_binary_file_payload_size(tmp_path: Path, mode: str, buffering: int) -> None:
     """Use the logical position even if the buffer has read ahead."""
     path = tmp_path / "body"

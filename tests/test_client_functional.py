@@ -597,9 +597,9 @@ async def test_post_data_textio_encoding(aiohttp_client: AiohttpClient) -> None:
         assert 200 == resp.status
 
 
-@pytest.mark.parametrize("buffered", [False, True])
-@pytest.mark.parametrize("chunked", [None, True])
-@pytest.mark.parametrize("offset", [None, 0, 1], ids=["start", "at_size", "past_size"])
+@pytest.mark.parametrize("buffered", (False, True))
+@pytest.mark.parametrize("chunked", (None, True))
+@pytest.mark.parametrize("offset", (None, 0, 1), ids=("start", "at_size", "past_size"))
 async def test_post_gzip_file(
     aiohttp_client: AiohttpClient,
     tmp_path: pathlib.Path,
