@@ -238,8 +238,11 @@ class WebSocketReader:
         ):
             return
         # The header of this frame passed the previous, larger limit.
+        # Add as Python ints since the total can exceed Py_ssize_t in Cython.
         msg_size = (
-            self._frame_payload_len + self._payload_bytes_to_read + len(self._partial)
+            self._frame_payload_len
+            + int(self._payload_bytes_to_read)
+            + len(self._partial)
         )
         if msg_size >= max_msg_size:
             self._exc = WebSocketError(
