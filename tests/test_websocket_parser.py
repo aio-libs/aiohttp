@@ -949,6 +949,22 @@ def test_set_max_msg_size_rejects_frame_in_progress(out: WebSocketDataQueue) -> 
     assert not out._buffer
 
 
+def test_set_max_msg_size_in_progress_above_ssize_t_max(
+    out: WebSocketDataQueue,
+) -> None:
+    parser = WebSocketReader(out, 0, compress=False, decode_text=True)
+    parser._feed_data(build_frame(b"a", WSMsgType.TEXT, is_fin=False))
+    parser._feed_data(PACK_LEN3(0x80 | WSMsgType.CONTINUATION, 127, sys.maxsize))
+
+    parser.set_max_msg_size(256)
+
+    exc = out.exception()
+    assert isinstance(exc, WebSocketError)
+    assert exc.code == WSCloseCode.MESSAGE_TOO_BIG
+    assert str(exc) == f"Message size {sys.maxsize + 1} exceeds limit 256"
+    assert not out._buffer
+
+
 def test_set_max_msg_size_raised_for_frame_in_progress(
     out: WebSocketDataQueue,
 ) -> None:
