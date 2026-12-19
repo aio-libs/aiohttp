@@ -1,0 +1,3 @@
+Fixed :py:meth:`~aiohttp.web.WebSocketResponse.set_max_msg_size` failing to
+reject an oversized message immediately when the limit was lowered between
+fragments -- by :user:`Dreamsorcerer`.
