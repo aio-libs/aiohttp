@@ -341,8 +341,6 @@ for supported format information.
 .. seealso:: :ref:`aiohttp-multipart`
 
 
-.. _aiohttp-client-streaming-uploads:
-
 Streaming uploads
 =================
 
@@ -354,16 +352,8 @@ As a simple case, simply provide a file-like object for your body::
     with open("massive-body", "rb") as f:
        await session.post("https://httpbin.org/post", data=f)
 
-Uploads start at the current position. If you seek to or past the end of
-a regular binary file or an :class:`io.BytesIO` buffer, the request body
-is empty.
 
-When the upload size is unknown, :mod:`aiohttp` uses chunked transfer
-encoding by default. For example, a :class:`gzip.GzipFile` opened for
-reading yields decompressed bytes, whose length can differ from the size
-on disk. To send the compressed bytes, use ``open(path, "rb")``.
-
-You can also provide an *asynchronous generator*, for example to generate
+Or you can provide an *asynchronous generator*, for example to generate
 data on the fly::
 
   async def data_generator():

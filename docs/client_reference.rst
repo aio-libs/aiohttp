@@ -441,8 +441,6 @@ The client session supports the context manager protocol for self closing.
       :param data: The data to send in the body of the request. This can be a
                    :class:`FormData` object or anything that can be passed into
                    :class:`FormData`, e.g. a dictionary, bytes, or file-like object.
-                   See :ref:`aiohttp-client-streaming-uploads` for how file positions
-                   and stream sizes affect uploads.
                    (optional)
 
       :param json: Any json compatible python object
