@@ -151,7 +151,9 @@ class CookieJar(AbstractCookieJar):
         self._next_access_generation = 0
         self._domain_counts: dict[str, int] = {}
         self._cookie_count = 0
-        self._max_cookie_header_length: int | None | _SENTINEL = max_cookie_header_length
+        self._max_cookie_header_length: int | None | _SENTINEL = (
+            max_cookie_header_length
+        )
         self._max_cookies_per_request: int | None | _SENTINEL = max_cookies_per_request
 
     @property
