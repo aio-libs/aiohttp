@@ -4,7 +4,7 @@ from typing import NoReturn
 import pytest
 from yarl import URL
 
-from aiohttp import web
+from aiohttp import hdrs, web
 from aiohttp.web_urldispatcher import UrlDispatcher
 
 
@@ -348,3 +348,35 @@ def test_repr_route_table_def() -> None:
         assert False
 
     assert repr(routes) == "<RouteTableDef count=1>"
+
+
+@pytest.mark.parametrize("method", sorted(hdrs.METH_ALL))
+def test_route_meth_all(router: UrlDispatcher, method: str) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes([web.route(method, "/", handler)])
+    routes = list(router.routes())
+    expected_methods = (
+        {hdrs.METH_GET, hdrs.METH_HEAD} if method == hdrs.METH_GET else {method}
+    )
+    assert {r.method for r in routes} == expected_methods
+    assert all(r.handler is handler for r in routes)
+    assert all(str(r.url_for()) == "/" for r in routes)
+
+
+@pytest.mark.parametrize("method", (hdrs.METH_TRACE, hdrs.METH_CONNECT))
+def test_route_deco_without_shortcut(router: UrlDispatcher, method: str) -> None:
+    routes = web.RouteTableDef()
+
+    @routes.route(method, "/path")
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes(routes)
+
+    registered = list(router.routes())
+    assert len(registered) == 1
+    assert registered[0].handler is handler
+    assert registered[0].method == method
+    assert str(registered[0].url_for()) == "/path"

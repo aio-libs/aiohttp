@@ -1,0 +1,3 @@
+Fixed ``RouteDef.register()`` raising ``AttributeError`` when registering HTTP
+methods in ``hdrs.METH_ALL`` (such as ``TRACE`` and ``CONNECT``) that do not
+have an ``add_<method>()`` shortcut on ``UrlDispatcher`` -- by :user:`Yaraill`.
