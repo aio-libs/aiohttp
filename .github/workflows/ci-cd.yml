@@ -377,13 +377,9 @@ jobs:
           - os: ubuntu-latest
             platform: android
             archs: x86_64
-            # Only Android supports colored output. See https://github.com/python/cpython/issues/150932 for iOS.
-            pytest-args: --color=yes
           - os: macos-latest
             platform: ios
             archs: arm64_iphonesimulator
-            # Avoid a full garbage collection after each test loop in the simulator.
-            pytest-args: --aiohttp-fast
     steps:
     - name: Download the source distribution
       uses: actions/download-artifact@v8
@@ -439,7 +435,11 @@ jobs:
         CIBW_ARCHS: ${{ matrix.config.archs }}
         CIBW_TEST_REQUIRES: -r requirements/test-mobile.txt
         CIBW_TEST_SOURCES: pytest.ini README.rst tests
-        CIBW_TEST_COMMAND: python -m pytest --no-cov --numprocesses=0 ${{ matrix.config.pytest-args }}
+        # Avoid a full garbage collection after each test loop in the emulator or simulator.
+        # Currently only Android supports colored output. See https://github.com/python/cpython/issues/150932 for iOS.
+        CIBW_TEST_COMMAND: >-
+          python -m pytest --no-cov --numprocesses=0 --aiohttp-fast
+          ${{ matrix.config.platform == 'android' && '--color=yes' || '' }}
         SDIST_PATH: >-
           dist/${{ needs.build-pure-python-dists.outputs.sdist-filename }}
 
