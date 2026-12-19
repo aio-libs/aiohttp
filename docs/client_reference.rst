@@ -1171,7 +1171,7 @@ is controlled by *force_close* constructor's parameter).
 
       Close all opened connections.
 
-   .. method:: connect(request)
+   .. method:: connect(req, traces, timeout)
       :async:
 
       Get a free connection from pool or create new one if connection
@@ -1180,9 +1180,9 @@ is controlled by *force_close* constructor's parameter).
       The call may be paused if :attr:`limit` is exhausted until used
       connections returns to pool.
 
-      :param aiohttp.ClientRequest request: request object
-                                                   which is connection
-                                                   initiator.
+      :param aiohttp.ClientRequest req: request object
+                                               which is connection
+                                               initiator.
 
       :return: :class:`Connection` object.
 
@@ -1406,7 +1406,7 @@ is controlled by *force_close* constructor's parameter).
       clear all cache otherwise.
 
 
-.. class:: UnixConnector(path, *, conn_timeout=None, \
+.. class:: UnixConnector(path, *, \
                          keepalive_timeout=30, limit=100, \
                          force_close=False, loop=None)
    :canonical: aiohttp.connector.UnixConnector
@@ -2281,7 +2281,7 @@ Utilities
          on production environment.
 
 
-.. class:: ETag(name, is_weak=False)
+.. class:: ETag(value, is_weak=False)
    :canonical: aiohttp.helpers.ETag
 
    Represents `ETag` identifier.
@@ -2590,7 +2590,7 @@ Utilities
       Return jar's cookies acceptable for URL and available in
       ``Cookie`` header for sending client requests for given URL.
 
-      :param ~yarl.URL response_url: request's URL for which cookies are asked.
+      :param ~yarl.URL request_url: request's URL for which cookies are asked.
 
       :return: :class:`http.cookies.SimpleCookie` with filtered
          cookies for given URL.
@@ -2673,12 +2673,12 @@ Utilities
       session = aiohttp.ClientSession(cookie_jar=DummyCookieJar())
 
 
-.. class:: Fingerprint(digest)
+.. class:: Fingerprint(fingerprint)
    :canonical: aiohttp.client_reqrep.Fingerprint
 
    Fingerprint helper for checking SSL certificates by *SHA256* digest.
 
-   :param bytes digest: *SHA256* digest for certificate in DER-encoded
+   :param bytes fingerprint: *SHA256* digest for certificate in DER-encoded
                         binary form (see
                         :meth:`ssl.SSLSocket.getpeercert`).
 
@@ -2694,7 +2694,7 @@ Utilities
 
    .. versionadded:: 3.0
 
-.. function:: set_zlib_backend(lib)
+.. function:: set_zlib_backend(new_zlib_backend)
    :canonical: aiohttp.compression_utils.set_zlib_backend
 
    Sets the compression backend for zlib-based operations.
@@ -2706,7 +2706,7 @@ Utilities
    The module should implement at minimum the exact interface offered by the
    latest version of zlib.
 
-   :param types.ModuleType lib: A module that implements the zlib-compatible compression API.
+   :param types.ModuleType new_zlib_backend: A module that implements the zlib-compatible compression API.
 
    Example usage::
 
