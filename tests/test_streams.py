@@ -1369,8 +1369,8 @@ async def test_empty_stream_reader() -> None:
         DEFAULT_CHUNK_SIZE,
         DEFAULT_CHUNK_SIZE * 2,
     )
-    assert s.begin_http_chunk_receiving() is None
-    assert s.end_http_chunk_receiving() is None
+    s.begin_http_chunk_receiving()
+    s.end_http_chunk_receiving()
 
 
 async def test_empty_stream_reader_iter_chunks() -> None:
