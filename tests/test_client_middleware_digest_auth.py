@@ -9,12 +9,14 @@ from typing import Literal
 from unittest import mock
 
 import pytest
+from multidict import CIMultiDict
 from pytest_aiohttp import AiohttpServer
 from yarl import URL
 
 from aiohttp import ClientSession, hdrs
 from aiohttp.client_exceptions import ClientError
 from aiohttp.client_middleware_digest_auth import (
+    _DIGEST_SCHEME_PATTERN,
     _HEADER_PAIRS_PATTERN,
     DigestAuthChallenge,
     DigestAuthMiddleware,
@@ -132,6 +134,26 @@ def mock_md5_digest() -> Generator[mock.MagicMock, None, None]:
             },
             True,
             {"realm": "protected", "nonce": "n1", "qop": "auth"},
+        ),
+        # The Digest challenge does not have to be the first one.
+        (
+            401,
+            {
+                "www-authenticate": 'Basic realm="other", Digest realm="protected", '
+                'nonce="n1", qop="auth"'
+            },
+            True,
+            {"realm": "protected", "nonce": "n1", "qop": "auth"},
+        ),
+        # A quoted string that looks like a challenge is not one.
+        (
+            401,
+            {
+                "www-authenticate": r'Basic realm="a \", Digest realm=\"fake\"", '
+                'Digest realm="protected", nonce="n1"'
+            },
+            True,
+            {"realm": "protected", "nonce": "n1"},
         ),
         # Non-401 status
         (200, {}, False, {}),  # No challenge should be set
@@ -709,6 +731,50 @@ async def test_middleware_retry_on_401(
             assert text_content == "OK"
 
     assert request_count == 2  # Initial request + retry with auth
+
+
+@pytest.mark.parametrize(
+    "challenges",
+    [
+        ('Basic realm="other"', 'Digest realm="test", nonce="abc123", qop="auth"'),
+        ('Basic realm="other", Digest realm="test", nonce="abc123", qop="auth"',),
+        ("Negotiate", 'Digest realm="test", nonce="abc123", qop="auth"'),
+        ("NTLM dG9rZW4=", 'digest realm="test", nonce="abc123", qop="auth"'),
+    ],
+    ids=["separate_fields", "same_field", "no_parameters", "token68"],
+)
+async def test_digest_challenge_after_other_scheme(
+    aiohttp_server: AiohttpServer,
+    digest_auth_mw: DigestAuthMiddleware,
+    challenges: tuple[str, ...],
+) -> None:
+    """Test that a Digest challenge is answered when another scheme comes first."""
+    auth_headers: list[str | None] = []
+
+    async def handler(request: Request) -> Response:
+        auth_header = request.headers.get(hdrs.AUTHORIZATION)
+        auth_headers.append(auth_header)
+        if auth_header is None:
+            return Response(
+                status=401,
+                headers=CIMultiDict((hdrs.WWW_AUTHENTICATE, c) for c in challenges),
+            )
+        return Response(text="OK")
+
+    app = Application()
+    app.router.add_get("/", handler)
+    server = await aiohttp_server(app)
+
+    async with ClientSession(middlewares=(digest_auth_mw,)) as session:
+        async with session.get(server.make_url("/")) as resp:
+            assert resp.status == 200
+
+    assert len(auth_headers) == 2
+    assert auth_headers[0] is None
+    assert auth_headers[1] is not None
+    assert auth_headers[1].startswith(
+        'Digest username="user", realm="test", nonce="abc123"'
+    )
 
 
 async def test_digest_auth_no_qop(
@@ -1430,6 +1496,9 @@ async def test_does_not_answer_cross_origin_challenge_without_redirect(
         (401, {"www-authenticate": "Basic realm=test"}, False),
         (401, {"www-authenticate": "Digest "}, False),
         (401, {"www-authenticate": "Digest =invalid, format"}, False),
+        (401, {"www-authenticate": 'Basic realm="a, Digest realm=b"'}, False),
+        (401, {"www-authenticate": 'Basic realm="a, Digest realm=b'}, False),
+        (401, {"www-authenticate": 'Digest-Custom realm="a", nonce="b"'}, False),
     ],
     ids=[
         "different_status_code",
@@ -1438,6 +1507,9 @@ async def test_does_not_answer_cross_origin_challenge_without_redirect(
         "different_scheme",
         "empty_parameters",
         "malformed_parameters",
+        "digest_inside_quoted_string",
+        "digest_inside_unterminated_quoted_string",
+        "scheme_starting_with_digest",
     ],
 )
 def test_authenticate_with_malformed_headers(
@@ -1687,3 +1759,23 @@ def test_regex_performance() -> None:
     # The lone run of word characters matches as a bare auth-scheme token
     # with empty value groups, so it never becomes a key=value pair.
     assert all(not quoted and not unquoted for _, quoted, unquoted in matches)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['"' + '\\"' * 30000, '"' + '\\"' * 30000 + "\\", ", " * 30000, "," + " " * 60000],
+    ids=["unterminated", "trailing_backslash", "commas", "whitespace"],
+)
+def test_digest_scheme_regex_performance(value: str) -> None:
+    """Test that looking for the Digest scheme doesn't suffer from ReDoS issues."""
+    REGEX_TIME_THRESHOLD_SECONDS = 0.08
+
+    start = time.perf_counter()
+    matches = [m for m in _DIGEST_SCHEME_PATTERN.finditer(value) if m.group(1)]
+    elapsed = time.perf_counter() - start
+
+    assert not matches
+    assert elapsed < REGEX_TIME_THRESHOLD_SECONDS, (
+        f"Regex took {elapsed * 1000:.1f}ms, "
+        f"expected <{REGEX_TIME_THRESHOLD_SECONDS * 1000:.0f}ms - potential ReDoS issue"
+    )
