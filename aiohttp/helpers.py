@@ -462,6 +462,13 @@ def is_expected_content_type(
     return expected_content_type in response_content_type
 
 
+# inet_aton(), which getaddrinfo() uses for a numeric host, reads each
+# dot-separated part as C would: a leading 0x or 0X is hexadecimal, a leading
+# 0 is octal, anything else is decimal.
+_NUMERIC_IPV4_PART = r"(?:0[xX][0-9a-fA-F]+|[0-9]+)"
+_NUMERIC_IPV4_RE = re.compile(rf"{_NUMERIC_IPV4_PART}(?:\.{_NUMERIC_IPV4_PART})*")
+
+
 def is_ip_address(host: str | None) -> bool:
     """Check if host looks like an IP Address.
 
@@ -470,9 +477,19 @@ def is_ip_address(host: str | None) -> bool:
     """
     if not host:
         return False
-    # For a host to be an ipv4 address, it must be all numeric.
     # The host must contain a colon to be an IPv6 address.
-    return ":" in host or host.replace(".", "").isdigit()
+    if ":" in host:
+        return True
+    # For a host to be an ipv4 address, it must be all numeric.
+    if host.replace(".", "").isdigit():
+        return True
+    # A hexadecimal part is numeric to inet_aton() without being a digit, so
+    # 0x7f000001 and 0xa.0.0.0 are address literals too. Every such part
+    # starts with 0x or 0X, so the substring test keeps host names off the
+    # pattern.
+    if "0x" not in host and "0X" not in host:
+        return False
+    return _NUMERIC_IPV4_RE.fullmatch(host) is not None
 
 
 def is_canonical_ipv4_address(host: str) -> bool:
