@@ -827,6 +827,17 @@ class BaseConnector:
                 del self._acquired_per_host[key]
         self._release_waiter()
 
+    def _abort_released_ssl(
+        self, key: "ConnectionKey", protocol: ResponseHandler
+    ) -> bool:
+        """Whether a released SSL connection should be aborted immediately.
+
+        Graceful ``transport.close()`` waits for the peer's TLS close_notify.
+        Once the connection has left the pool, a peer that never answers leaves
+        the raw socket open until the event loop is closed.
+        """
+        return False
+
     def _release(
         self,
         key: "ConnectionKey",
@@ -842,7 +853,10 @@ class BaseConnector:
 
         if self._force_close or should_close or protocol.should_close:
             transport = protocol.transport
-            protocol.close()
+            if self._abort_released_ssl(key, protocol):
+                protocol.abort()
+            else:
+                protocol.close()
             if key.is_ssl and not self._cleanup_closed_disabled:
                 self._cleanup_closed_transports.append(transport)
             return
@@ -1082,6 +1096,18 @@ class TCPConnector(BaseConnector):
         await super().close(abort_ssl=abort_ssl or self._ssl_shutdown_timeout == 0)
         if self._resolver_owner:
             await self._resolver.close()
+
+    def _abort_released_ssl(
+        self, key: "ConnectionKey", protocol: ResponseHandler
+    ) -> bool:
+        if self._ssl_shutdown_timeout != 0:
+            return False
+        transport = protocol.transport
+        # key.is_ssl is the target URL scheme, not the transport: a ws://
+        # request through an https:// proxy is TLS with key.is_ssl False.
+        return transport is not None and isinstance(
+            transport.get_extra_info("sslcontext"), ssl.SSLContext
+        )
 
     def _close_immediately(self, *, abort_ssl: bool = False) -> list[Awaitable[object]]:
         for fut in chain.from_iterable(self._throttle_dns_futures.values()):

@@ -1,0 +1,3 @@
+Fixed a ``ResourceWarning`` for an unclosed SSL transport after closing a
+client WebSocket when the peer does not finish the TLS shutdown handshake
+-- by :user:`rome-xi`.
