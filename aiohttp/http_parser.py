@@ -86,7 +86,20 @@ TOKENRE: Final[Pattern[str]] = re.compile(f"[0-9A-Za-z{_TCHAR_SPECIALS}]+")
 _FIELD_VALUE_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(
     r"[\x00-\x08\x0a-\x1f\x7f]"
 )
-_TARGET_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
+# https://www.rfc-editor.org/rfc/rfc9112#section-3.2
+# A request target is a URI (RFC 3986), so it may only contain visible
+# ASCII characters; anything else must arrive percent-encoded. The C
+# parser rejects non-ASCII bytes in the target, so the Python parser
+# must too. The request line is decoded with surrogateescape, so raw
+# bytes >= 0x80 show up either as surrogates or as decoded non-ASCII
+# characters; both are outside \x21-\x7e.
+_TARGET_FORBIDDEN_RE: Final[Pattern[str]] = re.compile(r"[^\x21-\x7e]")
+# Characters llhttp rejects in the authority component of a request
+# target (they are not valid in a URI authority, RFC 3986 section 3.2),
+# even though yarl tolerates some of them in a host. "#" is included
+# for authority-form (CONNECT) targets; in absolute-form targets the
+# authority slice ends before any "#", which is checked separately.
+_AUTHORITY_FORBIDDEN_RE: Final[Pattern[str]] = re.compile(r'["#<>\\^`{|}]')
 VERSRE: Final[Pattern[str]] = re.compile(r"HTTP/(\d)\.(\d)", re.ASCII)
 DIGITS: Final[Pattern[str]] = re.compile(r"\d+", re.ASCII)
 HEXDIGITS: Final[Pattern[bytes]] = re.compile(rb"[0-9a-fA-F]+")
@@ -732,7 +745,7 @@ class HttpRequestParser(HttpParser[RawRequestMessage]):
         method = method.upper()
 
         # https://www.rfc-editor.org/rfc/rfc9112#section-3.2-4
-        if _TARGET_FORBIDDEN_CTL_RE.search(path):
+        if _TARGET_FORBIDDEN_RE.search(path):
             raise InvalidURLError(
                 path.encode(errors="surrogateescape").decode("latin1")
             )
@@ -746,6 +759,22 @@ class HttpRequestParser(HttpParser[RawRequestMessage]):
         if method == "CONNECT":
             # authority-form,
             # https://datatracker.ietf.org/doc/html/rfc7230#section-5.3.3
+            # llhttp validates the target as a URL, so only the part
+            # before any "/", "?" or "#" is held to authority rules,
+            # and a "#" that directly follows the authority is invalid.
+            authority = re.split(r"[/?#]", path, maxsplit=1)[0]
+            hash_pos = path.find("#")
+            if (
+                _AUTHORITY_FORBIDDEN_RE.search(authority)
+                or "@@" in authority
+                or (
+                    hash_pos >= 0
+                    and not any(0 <= path.find(sep) < hash_pos for sep in "/?")
+                )
+            ):
+                raise InvalidURLError(
+                    path.encode(errors="surrogateescape").decode("latin1")
+                )
             try:
                 url = URL.build(authority=path, encoded=True)
                 host = url.raw_host
@@ -761,8 +790,28 @@ class HttpRequestParser(HttpParser[RawRequestMessage]):
         elif path.startswith("/"):
             # origin-form,
             # https://datatracker.ietf.org/doc/html/rfc7230#section-5.3.1
-            path_part, _hash_separator, url_fragment = path.partition("#")
-            path_part, _question_mark_separator, qs_part = path_part.partition("?")
+            # Split the query and fragment the same way the C parser
+            # does (query first, then a fragment after it), so both
+            # parsers build the same URL for targets like "/a#b?c".
+            question_mark_pos = path.find("?")
+            if question_mark_pos == -1:
+                qs_part = ""
+                hash_pos = path.find("#")
+                if hash_pos == -1:
+                    path_part = path
+                    url_fragment = ""
+                else:
+                    path_part = path[:hash_pos]
+                    url_fragment = path[hash_pos + 1 :]
+            else:
+                path_part = path[:question_mark_pos]
+                hash_pos = path.find("#", question_mark_pos + 1)
+                if hash_pos == -1:
+                    qs_part = path[question_mark_pos + 1 :]
+                    url_fragment = ""
+                else:
+                    qs_part = path[question_mark_pos + 1 : hash_pos]
+                    url_fragment = path[hash_pos + 1 :]
 
             # NOTE: `yarl.URL.build()` is used to mimic what the Cython-based
             # NOTE: parser does, otherwise it results into the same
@@ -781,6 +830,22 @@ class HttpRequestParser(HttpParser[RawRequestMessage]):
             # absolute-form for proxy maybe,
             # https://datatracker.ietf.org/doc/html/rfc7230#section-5.3.2
             if not _has_authority(path):
+                raise InvalidURLError(
+                    path.encode(errors="surrogateescape").decode("latin1")
+                )
+            rest = path.partition(":")[2][2:]
+            authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+            if _AUTHORITY_FORBIDDEN_RE.search(authority) or "@@" in authority:
+                raise InvalidURLError(
+                    path.encode(errors="surrogateescape").decode("latin1")
+                )
+            # absolute-form is an absolute-URI (RFC 3986 section 4.3),
+            # which has no fragment; llhttp rejects a "#" that directly
+            # follows the authority, before any "/" or "?".
+            hash_pos = rest.find("#")
+            if hash_pos >= 0 and not any(
+                0 <= rest.find(sep) < hash_pos for sep in "/?"
+            ):
                 raise InvalidURLError(
                     path.encode(errors="surrogateescape").decode("latin1")
                 )
