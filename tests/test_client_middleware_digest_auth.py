@@ -1618,6 +1618,103 @@ async def test_double_quote_domain_does_not_break_future_requests(
     assert auth_headers[2] is not None  # Second request: preemptive auth
 
 
+@pytest.mark.parametrize(
+    "domain_value",
+    (
+        '"http:"',
+        '"https:"',
+        '"http://"',
+        '"//other.com/"',
+        '"admin"',
+        '"relative/path"',
+        '"ftp://other.com/"',
+        '"http://user:pass@other.com/"',
+        '"http://other.com/app#frag"',
+        '"/app#frag"',
+        '"http://["',
+    ),
+    ids=(
+        "scheme_only_http",
+        "scheme_only_https",
+        "empty_authority",
+        "network_path_reference",
+        "relative_segment",
+        "relative_path",
+        "non_http_scheme",
+        "userinfo_in_uri",
+        "fragment_in_absolute_uri",
+        "fragment_in_path_absolute",
+        "malformed_ipv6",
+    ),
+)
+def test_authenticate_rejects_invalid_domain_uris(
+    digest_auth_mw: DigestAuthMiddleware,
+    domain_value: str,
+) -> None:
+    """Invalid or hostless ``domain`` tokens fall back to the responding origin."""
+    response = mock.create_autospec(ClientResponse, spec_set=True, instance=True)
+    response.status = 401
+    response.url = URL("http://example.com/resource")
+    response.headers = {
+        "www-authenticate": f'Digest realm="test", nonce="abc", domain={domain_value}'
+    }
+
+    assert digest_auth_mw._authenticate(response) is True
+    assert digest_auth_mw._protection_space == ["http://example.com"]
+    assert digest_auth_mw._in_protection_space(URL("http://example.com/other")) is True
+    assert digest_auth_mw._in_protection_space(URL("http://other.com/x")) is False
+
+
+def test_in_protection_space_ignores_scheme_only_entries(
+    digest_auth_mw: DigestAuthMiddleware,
+) -> None:
+    """Hostless scheme entries in ``_protection_space`` never match an origin."""
+    digest_auth_mw._protection_space = ["", "http:", "http://", "https://"]
+    assert digest_auth_mw._in_protection_space(URL("http://other.com/x")) is False
+    assert digest_auth_mw._in_protection_space(URL("https://other.com/x")) is False
+
+
+async def test_hostless_or_network_path_domain_does_not_leak_cross_origin(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Hostless ``http:`` or scheme-relative ``//host`` in ``domain`` must not admit other origins."""
+    other_auth_headers: list[str | None] = []
+
+    async def other_handler(request: Request) -> Response:
+        other_auth_headers.append(request.headers.get(hdrs.AUTHORIZATION))
+        return Response(text="other")
+
+    other_app = Application()
+    other_app.router.add_get("/secret", other_handler)
+    other_server = await aiohttp_server(other_app)
+    other_netloc = f"//{other_server.host}:{other_server.port}/"
+
+    async def anchor_handler(request: Request) -> Response:
+        if request.headers.get(hdrs.AUTHORIZATION) is None:
+            challenge = (
+                'Digest realm="anchor", nonce="n1", qop="auth", '
+                f'domain="http: {other_netloc} http://["'
+            )
+            return Response(status=401, headers={hdrs.WWW_AUTHENTICATE: challenge})
+        return Response(text="anchor")
+
+    anchor_app = Application()
+    anchor_app.router.add_get("/", anchor_handler)
+    anchor_server = await aiohttp_server(anchor_app)
+
+    digest_auth = DigestAuthMiddleware("user", "pass")
+    async with ClientSession(middlewares=(digest_auth,)) as session:
+        async with session.get(anchor_server.make_url("/")) as resp:
+            assert resp.status == 200
+        async with session.get(other_server.make_url("/secret")) as resp:
+            assert resp.status == 200
+        # Same-origin preemptive auth still works after falling back to origin.
+        async with session.get(anchor_server.make_url("/")) as resp:
+            assert resp.status == 200
+
+    assert other_auth_headers == [None]
+
+
 async def test_case_sensitive_algorithm_server(
     aiohttp_server: AiohttpServer,
 ) -> None:

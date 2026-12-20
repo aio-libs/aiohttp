@@ -392,6 +392,8 @@ class DigestAuthMiddleware:
         """
         request_str = str(url)
         for space_str in self._protection_space:
+            if not space_str or space_str.endswith((":", "://")):
+                continue
             # Check if request starts with space URL
             if not request_str.startswith(space_str):
                 continue
@@ -445,18 +447,29 @@ class DigestAuthMiddleware:
         self._protection_space = []
 
         if domain := self._challenge.get("domain"):
-            # Parse space-separated list of URIs
+            # RFC 7616 Section 3.3: each token must be a path-absolute
+            # (begins with "/" but not "//") or an absolute-URI (no fragment).
             for uri in domain.split():
-                # Remove quotes if present
                 uri = uri.strip('"')
                 if not uri:
                     continue
+                try:
+                    parsed = URL(uri)
+                except ValueError:
+                    continue
+                if parsed.fragment:
+                    continue
                 if uri.startswith("/"):
-                    # Path-absolute, relative to origin
-                    self._protection_space.append(str(origin.join(URL(uri))))
-                else:
-                    # Absolute URI
-                    self._protection_space.append(str(URL(uri)))
+                    if uri.startswith("//"):
+                        continue
+                    self._protection_space.append(str(origin.join(parsed)))
+                elif (
+                    parsed.scheme in ("http", "https")
+                    and parsed.host
+                    and parsed.user is None
+                    and parsed.password is None
+                ):
+                    self._protection_space.append(str(parsed))
 
         if not self._protection_space:
             self._protection_space = [str(origin)]

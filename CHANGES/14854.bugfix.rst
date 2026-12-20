@@ -1,0 +1,1 @@
+Fixed ``DigestAuthMiddleware`` accepting malformed or network-path URIs, or URIs without a host, in the ``domain`` challenge directive, which could broaden the protection space across origins or raise ``ValueError`` -- by :user:`espampium-cpu`.
