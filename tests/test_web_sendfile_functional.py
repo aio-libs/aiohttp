@@ -985,7 +985,32 @@ async def test_static_file_range_tail(aiohttp_client, sender) -> None:
     await client.close()
 
 
-async def test_static_file_invalid_range(aiohttp_client, sender) -> None:
+@pytest.mark.parametrize(
+    "range_header",
+    (
+        "bytes=0-1,4-5",
+        "bytes=100-, -2",
+        "bytes=100-,200-",
+        "bytes=0-1,invalid",
+    ),
+)
+async def test_static_file_ignores_range_list(
+    aiohttp_client: AiohttpClient,
+    app_with_static_route: web.Application,
+    range_header: str,
+) -> None:
+    client = await aiohttp_client(app_with_static_route)
+
+    async with client.get("/", headers={"Range": range_header}) as resp:
+        assert resp.status == 200
+        assert "Content-Range" not in resp.headers
+        assert resp.headers["Content-Length"] == "13"
+        assert await resp.read() == b"file content\n"
+
+
+async def test_static_file_invalid_range(
+    aiohttp_client: AiohttpClient, sender: _Sender
+) -> None:
     filepath = pathlib.Path(__file__).parent / "aiohttp.png"
 
     async def handler(request):
