@@ -1000,7 +1000,9 @@ and :ref:`aiohttp-web-signals` handlers::
 
    The response class used to send files, inherited from :class:`StreamResponse`.
 
-   Supports the ``Content-Range`` and ``If-Range`` HTTP Headers in requests.
+   Supports the ``Range`` and ``If-Range`` request headers for a single byte range.
+   If ``Range`` contains a comma, :class:`FileResponse` ignores the entire
+   header and serves the full file.
 
    The actual :attr:`body` sending happens in overridden :meth:`~StreamResponse.prepare`.
 

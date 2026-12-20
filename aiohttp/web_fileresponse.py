@@ -356,14 +356,10 @@ class FileResponse(StreamResponse):
             # so only an absent header lets the Range through.
             range_applies = hdrs.IF_RANGE not in request.headers
 
-        if range_applies:
-            # If-Range header check:
-            # condition = cached validator matches current representation.
-            # return 206 if True else 200.
-            # if False:
-            #   Range header would not be processed, return 200
-            # if True but Range header missing
-            #   return 200
+        # We only serve single ranges. RFC 9110 §14.2 allows us to ignore
+        # a range list without validating its individual members.
+        range_header = request.headers.get(hdrs.RANGE)
+        if range_applies and range_header is not None and "," not in range_header:
             try:
                 rng = request.http_range
                 start = rng.start
