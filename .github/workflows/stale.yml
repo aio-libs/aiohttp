@@ -1,10 +1,11 @@
-name: 'Close stale issues'
+name: 'Close stale issues and pull requests'
 on:
   schedule:
     - cron: '50 5 * * *'
 
 permissions:
   issues: write
+  pull-requests: write
 
 jobs:
   stale:
@@ -12,5 +13,14 @@ jobs:
     steps:
       - uses: actions/stale@v11.0.0
         with:
-          days-before-stale: 30
-          any-of-labels: needs-info
+          # Each stale PR needs two more API calls to check for activity.
+          operations-per-run: 100
+          any-of-issue-labels: needs-info
+          days-before-issue-stale: 30
+          any-of-pr-labels: pr-unfinished
+          days-before-pr-stale: 270
+          days-before-pr-close: 90
+          stale-pr-message: >-
+            This pull request has been marked as stale after 270 days of inactivity.
+            If you're still working on it, please leave a comment or push a commit.
+            We'll close it if there's no activity for another 90 days.
