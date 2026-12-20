@@ -1,0 +1,1 @@
+Fixed ``EmptyStreamReader.get_read_buffer_limits()``, ``begin_http_chunk_receiving()`` and ``end_http_chunk_receiving()`` raising :exc:`AttributeError` on responses without a body, such as a ``204`` or a reply to ``HEAD`` -- by :user:`phanindrasai27`.
