@@ -701,6 +701,41 @@ async def test_close_timeout(aiohttp_client: AiohttpClient) -> None:
     await ws.close()
 
 
+@pytest.mark.dev_mode
+async def test_invalid_close_keeps_connection_open(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    server_ws = web.WebSocketResponse()
+
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        await server_ws.prepare(request)
+        await server_ws.send_str(await server_ws.receive_str())
+        await server_ws.close()
+        return server_ws
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+    client_ws = await client.ws_connect("/")
+    receive = asyncio.create_task(client_ws.receive_str())
+    await asyncio.sleep(0)  # Let receive() start before trying to close.
+
+    for ws in (client_ws, server_ws):
+        with pytest.raises(ValueError, match="Invalid close code"):
+            await ws.close(code=WSCloseCode.ABNORMAL_CLOSURE)
+        with pytest.raises(ValueError, match="123 bytes"):
+            await ws.close(message=b"x" * 124)
+        with pytest.raises(ValueError, match="UTF-8"):
+            await ws.close(message=b"\xff")
+        assert not ws.closed
+
+    await client_ws.send_str("still open")
+    assert await receive == "still open"
+    msg = await client_ws.receive()
+    assert msg.type is WSMsgType.CLOSE
+    assert msg.data == WSCloseCode.OK
+
+
 async def test_concurrent_close(aiohttp_client: AiohttpClient) -> None:
     srv_ws = None
 

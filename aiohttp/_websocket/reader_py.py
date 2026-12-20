@@ -11,7 +11,7 @@ from ..compression_utils import TooManyMembersError, ZLibDecompressor
 from ..helpers import _EXC_SENTINEL, set_exception
 from ..log import ws_logger
 from ..streams import EofStream
-from .helpers import UNPACK_CLOSE_CODE, UNPACK_LEN3, websocket_mask
+from .helpers import ALLOWED_CLOSE_CODES, UNPACK_CLOSE_CODE, UNPACK_LEN3, websocket_mask
 from .models import (
     WS_DEFLATE_TRAILING,
     WebSocketError,
@@ -25,12 +25,6 @@ from .models import (
     WSMessageTextBytes,
     WSMsgType,
 )
-
-# ABNORMAL_CLOSURE is used internally, should never be accepted from a client.
-# https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.1
-ALLOWED_CLOSE_CODES = {int(i) for i in WSCloseCode} - {
-    int(WSCloseCode.ABNORMAL_CLOSURE)
-}
 
 # States for the reader, used to parse the WebSocket frame
 # integer values are used so they can be cythonized

@@ -43,6 +43,66 @@ async def test_ping(writer: WebSocketWriter) -> None:
     writer.transport.write.assert_called_with(b"\x89\x00")  # type: ignore[attr-defined]
 
 
+@pytest.mark.dev_mode
+@pytest.mark.parametrize(
+    ("opcode", "payload", "error"),
+    [
+        (WSMsgType.PING, b"x" * 126, "125 bytes"),
+        (WSMsgType.PONG, b"x" * 126, "125 bytes"),
+        (WSMsgType.CLOSE, b"\x03\xe8" + b"x" * 124, "125 bytes"),
+        (WSMsgType.CLOSE, b"\x03", "Invalid close frame"),
+        (WSMsgType.CLOSE, b"\x03\xee", "Invalid close code: 1006"),
+        (WSMsgType.CLOSE, b"\x03\xe8\xff", "UTF-8"),
+    ],
+)
+async def test_invalid_control_frame(
+    writer: WebSocketWriter,
+    transport: mock.Mock,
+    opcode: WSMsgType,
+    payload: bytes,
+    error: str,
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        await writer.send_frame(payload, opcode)
+    transport.write.assert_not_called()
+
+
+@pytest.mark.dev_mode
+@pytest.mark.parametrize(
+    "code", [-1, 999, 1004, 1005, 1006, 1015, 1016, 2000, 2999, 5000, 65536]
+)
+async def test_invalid_close_code(
+    writer: WebSocketWriter, transport: mock.Mock, code: int
+) -> None:
+    with pytest.raises(ValueError, match=f"Invalid close code: {code}"):
+        await writer.close(code)
+    transport.write.assert_not_called()
+    await writer.send_frame(b"still open", WSMsgType.TEXT)
+
+
+@pytest.mark.dev_mode
+async def test_control_frame_limits(
+    writer: WebSocketWriter, transport: mock.Mock
+) -> None:
+    await writer.send_frame(b"x" * 125, WSMsgType.PING)
+    await writer.send_frame(b"x" * 125, WSMsgType.PONG)
+    await writer.send_frame(b"", WSMsgType.CLOSE)
+    with pytest.raises(ValueError, match="123 bytes"):
+        await writer.close(3000, "é" * 62)
+    await writer.close(3000, "é" * 61 + "x")
+    await writer.close(4999)
+    assert transport.write.call_count == 5
+
+
+async def test_control_frames_without_debug(
+    writer: WebSocketWriter, transport: mock.Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("aiohttp._websocket.writer.DEBUG", False)
+    await writer.send_frame(b"x" * 126, WSMsgType.PING)
+    await writer.close(1006, b"\xff")
+    assert transport.write.call_count == 2
+
+
 async def test_send_text(writer: WebSocketWriter) -> None:
     await writer.send_frame(b"text", WSMsgType.TEXT)
     writer.transport.write.assert_called_with(b"\x81\x04text")  # type: ignore[attr-defined]

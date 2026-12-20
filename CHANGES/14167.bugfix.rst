@@ -1,0 +1,3 @@
+In debug mode, WebSocket clients and servers now raise :exc:`ValueError` for
+oversized control frames, invalid close codes and invalid UTF-8 close reasons
+before sending the frame or closing the connection -- by :user:`Dreamsorcerer`.
