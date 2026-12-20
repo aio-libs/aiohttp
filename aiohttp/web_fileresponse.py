@@ -351,14 +351,12 @@ class FileResponse(StreamResponse):
         count: int = file_size
         start: int | None = None
 
-        if (ifrange := request.if_range) is None or file_mtime <= ifrange.timestamp():
-            # If-Range header check:
-            # condition = cached date >= last modification date
-            # return 206 if True else 200.
-            # if False:
-            #   Range header would not be processed, return 200
-            # if True but Range header missing
-            #   return 200
+        if_range = request.if_range
+        range_applies = if_range is None or file_mtime <= if_range.timestamp()
+
+        # We only serve single ranges.
+        # https://www.rfc-editor.org/info/rfc9110/#section-14.2-3
+        if range_applies and "," not in request.headers.get(hdrs.RANGE, ""):
             try:
                 rng = request.http_range
                 start = rng.start
