@@ -2475,6 +2475,15 @@ Utilities
    middleware against the intended origin, as the anchor is pinned to it and not
    reset for the life of the instance.
 
+   **Request bodies**
+
+   Because a ``401`` retry or ``qop="auth-int"`` digest calculation may need to
+   read or replay the request payload, pass reusable bodies (such as ``bytes``
+   or a seekable file-like object). The middleware raises
+   :exc:`ClientPayloadError` if a request body has already been consumed and
+   cannot be read again before retrying after a ``401`` response, or if reading
+   the body for ``qop="auth-int"`` consumes a payload that is not seekable.
+
    To disable preemptive authentication and require a 401 challenge for every request,
    set ``preemptive=False``::
 
@@ -2820,12 +2829,16 @@ All exceptions are available as members of *aiohttp* module.
 .. class:: ClientPayloadError
    :canonical: aiohttp.client_exceptions.ClientPayloadError
 
-   This exception can only be raised while reading the response
-   payload if one of these errors occurs:
+   This exception is raised while reading a response payload when one of
+   these errors occurs:
 
    1. invalid compression
    2. malformed chunked encoding
    3. not enough data that satisfy ``Content-Length`` HTTP header.
+
+   It is also raised when a request must replay or hash a request body that
+   has already been consumed and cannot be read again (for example, during a
+   307/308 redirect or :class:`DigestAuthMiddleware` authentication).
 
    Derived from :exc:`ClientError`
 

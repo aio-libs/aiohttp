@@ -1,21 +1,26 @@
 """Test digest authentication middleware for aiohttp client."""
 
+import asyncio
+import contextlib
 import io
 import re
 import time
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from hashlib import md5, sha1
 from typing import Literal
 from unittest import mock
 
 import pytest
+from multidict import CIMultiDict, CIMultiDictProxy
 from pytest_aiohttp import AiohttpServer
 from yarl import URL
 
-from aiohttp import ClientSession, hdrs
-from aiohttp.client_exceptions import ClientError
+from aiohttp import ClientRequest, ClientSession, ClientTimeout, TCPConnector, hdrs
+from aiohttp.abc import AbstractStreamWriter
+from aiohttp.client_exceptions import ClientError, ClientPayloadError
 from aiohttp.client_middleware_digest_auth import (
     _HEADER_PAIRS_PATTERN,
+    _MAX_NONCE_COUNTS,
     DigestAuthChallenge,
     DigestAuthMiddleware,
     DigestFunctions,
@@ -23,9 +28,10 @@ from aiohttp.client_middleware_digest_auth import (
     parse_header_pairs,
     unescape_quotes,
 )
+from aiohttp.client_middlewares import ClientHandlerType
 from aiohttp.client_reqrep import ClientResponse
-from aiohttp.payload import BytesIOPayload
-from aiohttp.web import Application, Request, Response
+from aiohttp.payload import BytesIOPayload, BytesPayload
+from aiohttp.web import Application, Request, Response, StreamResponse
 
 
 @pytest.fixture
@@ -1687,3 +1693,899 @@ def test_regex_performance() -> None:
     # The lone run of word characters matches as a bare auth-scheme token
     # with empty value groups, so it never becomes a key=value pair.
     assert all(not quoted and not unquoted for _, quoted, unquoted in matches)
+
+
+async def _write_unread_401(
+    request: Request,
+    www_authenticate: str,
+    release_event: asyncio.Event,
+    done_event: asyncio.Event,
+    body: bytes = b"Unauthorized",
+) -> StreamResponse:
+    stream_resp = StreamResponse(
+        status=401,
+        headers={"WWW-Authenticate": www_authenticate},
+    )
+    await stream_resp.prepare(request)
+    await stream_resp.write(body)
+    try:
+        await release_event.wait()
+    finally:
+        done_event.set()
+    return stream_resp
+
+
+async def _cleanup_unread_401(
+    release_event: asyncio.Event,
+    done_event: asyncio.Event,
+) -> None:
+    release_event.set()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(done_event.wait(), timeout=1.0)
+
+
+async def test_digest_auth_releases_401_response_before_retry(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Release an unread 401 challenge response before retrying."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass")
+    release_401 = asyncio.Event()
+    done_401 = asyncio.Event()
+    request_count = 0
+
+    async def handler(request: Request) -> StreamResponse:
+        nonlocal request_count
+        request_count += 1
+        if not request.headers.get(hdrs.AUTHORIZATION):
+            return await _write_unread_401(
+                request,
+                'Digest realm="test", nonce="abc123", qop="auth", algorithm=MD5',
+                release_401,
+                done_401,
+            )
+        return Response(text="Success")
+
+    app = Application()
+    app.router.add_get("/protected", handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=1)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+            async with session.get(server.make_url("/protected")) as resp:
+                assert resp.status == 200
+                assert await resp.text() == "Success"
+            assert not connector._acquired
+    finally:
+        await _cleanup_unread_401(release_401, done_401)
+
+    assert request_count == 2
+
+
+async def test_digest_auth_releases_401_response_on_encode_error(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Release an unread 401 challenge response even when encoding fails."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass")
+    release_401 = asyncio.Event()
+    done_401 = asyncio.Event()
+
+    async def bad_challenge_handler(request: Request) -> StreamResponse:
+        return await _write_unread_401(
+            request,
+            'Digest realm="test"',
+            release_401,
+            done_401,
+            b"Malformed challenge",
+        )
+
+    async def ok_handler(request: Request) -> Response:
+        return Response(text="OK")
+
+    app = Application()
+    app.router.add_get("/bad", bad_challenge_handler)
+    app.router.add_get("/ok", ok_handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=1)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+            with pytest.raises(ClientError, match="Missing 'nonce' parameter"):
+                async with session.get(server.make_url("/bad")):
+                    pytest.fail("Expected ClientError")
+
+            assert not connector._acquired
+
+            async with session.get(server.make_url("/ok"), middlewares=()) as resp:
+                assert resp.status == 200
+                assert await resp.text() == "OK"
+    finally:
+        await _cleanup_unread_401(release_401, done_401)
+
+
+async def test_digest_auth_does_not_release_final_401_response(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Release the initial 401 before retry, but return the final 401 open."""
+    digest_auth_mw = DigestAuthMiddleware("user", "wrongpass")
+    release_first_401 = asyncio.Event()
+    done_first_401 = asyncio.Event()
+    release_second_401 = asyncio.Event()
+    request_count = 0
+
+    async def handler(request: Request) -> StreamResponse:
+        nonlocal request_count
+        request_count += 1
+        challenge = 'Digest realm="test", nonce="abc123", qop="auth", algorithm=MD5'
+        if request_count == 1:
+            return await _write_unread_401(
+                request,
+                challenge,
+                release_first_401,
+                done_first_401,
+                b"First unauthorized",
+            )
+        stream_resp = StreamResponse(
+            status=401,
+            headers={"WWW-Authenticate": challenge},
+        )
+        await stream_resp.prepare(request)
+        await stream_resp.write(b"Still ")
+        await release_second_401.wait()
+        await stream_resp.write(b"unauthorized")
+        await stream_resp.write_eof()
+        return stream_resp
+
+    app = Application()
+    app.router.add_get("/protected", handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=1)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+            async with session.get(server.make_url("/protected")) as resp:
+                assert resp.status == 401
+                assert not resp.closed
+                release_second_401.set()
+                assert await resp.text() == "Still unauthorized"
+            assert not connector._acquired
+    finally:
+        release_second_401.set()
+        await _cleanup_unread_401(release_first_401, done_first_401)
+
+    assert request_count == 2
+
+
+async def test_digest_auth_raises_on_consumed_streaming_body_retry(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Raise ClientPayloadError instead of silently retrying with an empty body."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass")
+    release_401 = asyncio.Event()
+    done_401 = asyncio.Event()
+    first_chunk_sent = asyncio.Event()
+    request_count = 0
+
+    async def body_stream() -> AsyncIterator[bytes]:
+        yield b"chunk-1"
+        first_chunk_sent.set()
+        await asyncio.Future()
+
+    async def handler(request: Request) -> StreamResponse:
+        nonlocal request_count
+        request_count += 1
+        await first_chunk_sent.wait()
+        return await _write_unread_401(
+            request,
+            'Digest realm="test", nonce="abc123", qop="auth", algorithm=MD5',
+            release_401,
+            done_401,
+        )
+
+    app = Application()
+    app.router.add_post("/upload", handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=1)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+            with pytest.raises(ClientPayloadError, match="consumed request body"):
+                async with session.post(server.make_url("/upload"), data=body_stream()):
+                    pytest.fail("Expected ClientPayloadError")
+            assert not connector._acquired
+    finally:
+        await _cleanup_unread_401(release_401, done_401)
+
+    assert request_count == 1
+
+
+async def test_digest_auth_expect100_early_401_retry(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Refresh request._continue when retrying after an early 401 on Expect: 100-continue."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass")
+    release_401 = asyncio.Event()
+    done_401 = asyncio.Event()
+    request_count = 0
+
+    async def expect_handler(request: Request) -> StreamResponse | None:
+        nonlocal request_count
+        request_count += 1
+        if not request.headers.get(hdrs.AUTHORIZATION):
+            return await _write_unread_401(
+                request,
+                'Digest realm="test", nonce="abc123", qop="auth", algorithm=MD5',
+                release_401,
+                done_401,
+            )
+        assert request.transport is not None
+        request.transport.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+        return None
+
+    async def handler(request: Request) -> Response:
+        body = await request.read()
+        return Response(text=f"got:{body.decode()}")
+
+    app = Application()
+    app.router.add_post("/upload", handler, expect_handler=expect_handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=1)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+            async with session.post(
+                server.make_url("/upload"), data=b"hello-100", expect100=True
+            ) as resp:
+                assert resp.status == 200
+                assert await resp.text() == "got:hello-100"
+            assert not connector._acquired
+    finally:
+        await _cleanup_unread_401(release_401, done_401)
+
+    assert request_count == 2
+
+
+async def test_digest_auth_auth_int_raises_when_encode_consumes_body(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Raise ClientPayloadError if auth-int encoding consumes a non-seekable body."""
+
+    class _NonSeekableStream(io.RawIOBase):
+        def __init__(self, data: bytes) -> None:
+            self._buf = io.BytesIO(data)
+
+        def read(self, size: int = -1) -> bytes:
+            return self._buf.read(size)
+
+    digest_auth_mw = DigestAuthMiddleware("user", "pass")
+    release_401 = asyncio.Event()
+    done_401 = asyncio.Event()
+    request_count = 0
+    handler_count = 0
+    seen_ncs: list[str] = []
+
+    async def expect_handler(request: Request) -> StreamResponse | None:
+        nonlocal request_count
+        request_count += 1
+        auth = request.headers.get(hdrs.AUTHORIZATION)
+        if not auth:
+            return await _write_unread_401(
+                request,
+                'Digest realm="test", nonce="abc123", qop="auth-int", algorithm=MD5',
+                release_401,
+                done_401,
+            )
+        nc_match = re.search(r"nc=([0-9a-f]+)", auth)
+        assert nc_match is not None
+        seen_ncs.append(nc_match.group(1))
+        assert request.transport is not None
+        request.transport.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+        return None
+
+    async def handler(request: Request) -> Response:
+        nonlocal handler_count
+        handler_count += 1
+        body = await request.read()
+        return Response(text=f"got:{body.decode()}")
+
+    app = Application()
+    app.router.add_post("/upload", handler, expect_handler=expect_handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=1)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+            with pytest.raises(ClientPayloadError, match="consumed request body"):
+                async with session.post(
+                    server.make_url("/upload"),
+                    data=_NonSeekableStream(b"hello"),
+                    expect100=True,
+                ):
+                    pytest.fail("Expected ClientPayloadError")
+            assert not connector._acquired
+
+            # Failed retry encoding must not advance the nonce counter.
+            async with session.post(
+                server.make_url("/upload"), data=b"ok", expect100=True
+            ) as resp:
+                assert resp.status == 200
+                assert await resp.text() == "got:ok"
+
+            # Preemptive auth-int on a non-seekable stream must also raise
+            # without sending or advancing the nonce counter.
+            with pytest.raises(ClientPayloadError, match="consumed request body"):
+                async with session.post(
+                    server.make_url("/upload"),
+                    data=_NonSeekableStream(b"preemptive"),
+                ):
+                    pytest.fail("Expected ClientPayloadError")
+
+            async with session.post(
+                server.make_url("/upload"), data=b"ok2", expect100=True
+            ) as resp:
+                assert resp.status == 200
+                assert await resp.text() == "got:ok2"
+            assert not connector._acquired
+    finally:
+        await _cleanup_unread_401(release_401, done_401)
+
+    assert request_count == 3
+    assert handler_count == 2
+    assert seen_ncs == ["00000001", "00000002"]
+
+
+async def test_digest_auth_concurrent_uploads_preserve_per_request_challenge(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Concurrent retries keep their own 401 challenge and per-nonce counters."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass", preemptive=True)
+    release_a = asyncio.Event()
+    done_a = asyncio.Event()
+    release_b = asyncio.Event()
+    done_b = asyncio.Event()
+    a_writer_cancelling = asyncio.Event()
+    b_retry_sent = asyncio.Event()
+    overlap_observed = False
+    seen_auth: dict[str, list[tuple[str, str]]] = {"a": [], "b": []}
+    all_seen_auth: list[tuple[str, str]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+
+    class _PausingBytesPayload(BytesPayload):
+        def __init__(self, value: bytes) -> None:
+            super().__init__(value)
+            self.attempts = 0
+
+        async def write_with_length(
+            self, writer: AbstractStreamWriter, content_length: int | None
+        ) -> None:
+            nonlocal overlap_observed
+            self.attempts += 1
+            if self.attempts == 1:
+                writer.send_headers()
+                await writer.drain()
+                try:
+                    await asyncio.Future()
+                finally:
+                    a_writer_cancelling.set()
+                    await asyncio.wait_for(b_retry_sent.wait(), timeout=2.0)
+                    overlap_observed = True
+            await super().write_with_length(writer, content_length)
+
+    async def make_handler(
+        name: str,
+        expected_nonce: str,
+        release_ev: asyncio.Event,
+        done_ev: asyncio.Event,
+    ) -> Callable[[Request], Awaitable[StreamResponse]]:
+        first_seen = False
+
+        async def handler(request: Request) -> StreamResponse:
+            nonlocal first_seen
+            auth = request.headers.get(hdrs.AUTHORIZATION)
+            auth_pair: tuple[str, str] | None = None
+            is_duplicate = False
+            if auth is not None:
+                nonce_match = re.search(r'nonce="([^"]+)"', auth)
+                nc_match = re.search(r"nc=([0-9a-f]+)", auth)
+                assert nonce_match is not None and nc_match is not None
+                auth_pair = (nonce_match.group(1), nc_match.group(1))
+                seen_auth[name].append(auth_pair)
+                all_seen_auth.append(auth_pair)
+                is_duplicate = auth_pair in seen_pairs
+                seen_pairs.add(auth_pair)
+            if not first_seen:
+                first_seen = True
+                return await _write_unread_401(
+                    request,
+                    f'Digest realm="test", nonce="{expected_nonce}", qop="auth", algorithm=MD5',
+                    release_ev,
+                    done_ev,
+                )
+            assert auth_pair is not None
+            nonce_val, _ = auth_pair
+            assert nonce_val == expected_nonce
+            assert not is_duplicate
+            if name == "b":
+                b_retry_sent.set()
+            body = await request.read()
+            return Response(text=f"{name}:{body.decode()}")
+
+        return handler
+
+    app = Application()
+    app.router.add_post("/a", await make_handler("a", "nonce-a", release_a, done_a))
+    app.router.add_post("/b", await make_handler("b", "nonce-b", release_b, done_b))
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=4)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+
+            async def send_a() -> tuple[int, str]:
+                async with session.post(
+                    server.make_url("/a"), data=_PausingBytesPayload(b"body-a")
+                ) as resp:
+                    return resp.status, await resp.text()
+
+            async def send_b() -> tuple[int, str]:
+                await asyncio.wait_for(a_writer_cancelling.wait(), timeout=2.0)
+                async with session.post(server.make_url("/b"), data=b"body-b") as resp:
+                    return resp.status, await resp.text()
+
+            res_a, res_b = await asyncio.gather(send_a(), send_b())
+            assert overlap_observed
+            assert b_retry_sent.is_set()
+            assert res_a == (200, "a:body-a")
+            assert res_b == (200, "b:body-b")
+
+            # Subsequent preemptive request to /b must increment nc instead of
+            # resetting it to 00000001 after A's overlapping retry completed.
+            async with session.post(server.make_url("/b"), data=b"body-b2") as resp:
+                assert resp.status == 200
+                assert await resp.text() == "b:body-b2"
+
+            assert len(all_seen_auth) == len(set(all_seen_auth))
+            assert seen_auth == {
+                "a": [("nonce-a", "00000002")],
+                "b": [
+                    ("nonce-a", "00000001"),
+                    ("nonce-b", "00000001"),
+                    ("nonce-b", "00000002"),
+                ],
+            }
+            assert not connector._acquired
+    finally:
+        b_retry_sent.set()
+        await _cleanup_unread_401(release_a, done_a)
+        await _cleanup_unread_401(release_b, done_b)
+
+
+async def test_digest_auth_nonce_counts_bounded(
+    digest_auth_mw: DigestAuthMiddleware,
+) -> None:
+    """Per-nonce counter history remains bounded across many nonce rotations."""
+    url = URL("http://example.com/resource")
+    for idx in range(_MAX_NONCE_COUNTS + 5):
+        digest_auth_mw._challenge = DigestAuthChallenge(
+            realm="test", nonce=f"nonce-{idx}", qop="auth", algorithm="MD5"
+        )
+        await digest_auth_mw._encode("GET", url, b"")
+
+    assert len(digest_auth_mw._nonce_counts) == _MAX_NONCE_COUNTS
+    assert b"nonce-0" not in digest_auth_mw._nonce_counts
+    assert f"nonce-{_MAX_NONCE_COUNTS + 4}".encode() in digest_auth_mw._nonce_counts
+    assert not digest_auth_mw._in_flight_nonces
+
+
+async def test_digest_auth_eviction_preserves_in_flight_retry_nonce(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Nonce history eviction does not reset an in-flight retry's nonce count."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass", preemptive=True)
+    release_a = asyncio.Event()
+    done_a = asyncio.Event()
+    release_b = asyncio.Event()
+    done_b = asyncio.Event()
+    a_writer_cancelling = asyncio.Event()
+    rotations_done = asyncio.Event()
+    overlap_observed = False
+    seen_auth: list[tuple[str, str]] = []
+
+    class _PausingBytesPayload(BytesPayload):
+        def __init__(self, value: bytes) -> None:
+            super().__init__(value)
+            self.attempts = 0
+
+        async def write_with_length(
+            self, writer: AbstractStreamWriter, content_length: int | None
+        ) -> None:
+            nonlocal overlap_observed
+            self.attempts += 1
+            if self.attempts == 1:
+                writer.send_headers()
+                await writer.drain()
+                try:
+                    await asyncio.Future()
+                finally:
+                    a_writer_cancelling.set()
+                    await asyncio.wait_for(rotations_done.wait(), timeout=5.0)
+                    overlap_observed = True
+            await super().write_with_length(writer, content_length)
+
+    a_first = True
+    b_first = True
+
+    async def handler_a(request: Request) -> StreamResponse:
+        nonlocal a_first
+        auth = request.headers.get(hdrs.AUTHORIZATION)
+        if a_first:
+            a_first = False
+            return await _write_unread_401(
+                request,
+                'Digest realm="test", nonce="nonce-a", qop="auth", algorithm=MD5',
+                release_a,
+                done_a,
+            )
+        assert auth is not None
+        nonce_m = re.search(r'nonce="([^"]+)"', auth)
+        nc_m = re.search(r"nc=([0-9a-f]+)", auth)
+        assert nonce_m is not None and nc_m is not None
+        seen_auth.append((nonce_m.group(1), nc_m.group(1)))
+        body = await request.read()
+        return Response(text=f"a:{body.decode()}")
+
+    async def handler_b(request: Request) -> StreamResponse:
+        nonlocal b_first
+        auth = request.headers.get(hdrs.AUTHORIZATION)
+        assert auth is not None
+        nonce_m = re.search(r'nonce="([^"]+)"', auth)
+        nc_m = re.search(r"nc=([0-9a-f]+)", auth)
+        assert nonce_m is not None and nc_m is not None
+        seen_auth.append((nonce_m.group(1), nc_m.group(1)))
+        if b_first:
+            b_first = False
+            return await _write_unread_401(
+                request,
+                'Digest realm="test", nonce="nonce-b", qop="auth", algorithm=MD5',
+                release_b,
+                done_b,
+            )
+        body = await request.read()
+        return Response(text=f"b:{body.decode()}")
+
+    app = Application()
+    app.router.add_post("/a", handler_a)
+    app.router.add_post("/b", handler_b)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=4)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=10.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+
+            async def send_a() -> tuple[int, str]:
+                async with session.post(
+                    server.make_url("/a"), data=_PausingBytesPayload(b"body-a")
+                ) as resp:
+                    return resp.status, await resp.text()
+
+            async def send_b_and_rotate() -> tuple[int, str]:
+                await asyncio.wait_for(a_writer_cancelling.wait(), timeout=2.0)
+                async with session.post(server.make_url("/b"), data=b"body-b") as resp:
+                    res = (resp.status, await resp.text())
+                # Rotate past _MAX_NONCE_COUNTS while A's retry holds nonce-a.
+                rot_url = server.make_url("/rot")
+                for idx in range(_MAX_NONCE_COUNTS + 5):
+                    digest_auth_mw._challenge = DigestAuthChallenge(
+                        realm="test",
+                        nonce=f"rot-{idx}",
+                        qop="auth",
+                        algorithm="MD5",
+                    )
+                    await digest_auth_mw._encode("GET", rot_url, b"")
+                rotations_done.set()
+                return res
+
+            res_a, res_b = await asyncio.gather(send_a(), send_b_and_rotate())
+            assert overlap_observed
+            assert res_a == (200, "a:body-a")
+            assert res_b == (200, "b:body-b")
+            assert seen_auth == [
+                ("nonce-a", "00000001"),
+                ("nonce-b", "00000001"),
+                ("nonce-a", "00000002"),
+            ]
+            assert not digest_auth_mw._in_flight_nonces
+            assert len(digest_auth_mw._nonce_counts) == _MAX_NONCE_COUNTS
+            assert not connector._acquired
+    finally:
+        rotations_done.set()
+        await _cleanup_unread_401(release_a, done_a)
+        await _cleanup_unread_401(release_b, done_b)
+
+
+async def test_digest_auth_eviction_preserves_in_flight_auth_int_body_nonce(
+    digest_auth_mw: DigestAuthMiddleware,
+) -> None:
+    """Nonce history eviction does not reset a nonce pinned across body.as_bytes()."""
+    body_started = asyncio.Event()
+    resume_body = asyncio.Event()
+
+    class _PausingAuthIntPayload(BytesPayload):
+        async def as_bytes(
+            self, encoding: str = "utf-8", errors: str = "strict"
+        ) -> bytes:
+            body_started.set()
+            await asyncio.wait_for(resume_body.wait(), timeout=5.0)
+            return await super().as_bytes(encoding, errors)
+
+    url = URL("http://example.com/resource")
+    digest_auth_mw._challenge = DigestAuthChallenge(
+        realm="test", nonce="nonce-a", qop="auth-int", algorithm="MD5"
+    )
+    first_header = await digest_auth_mw._encode("POST", url, BytesPayload(b"first"))
+    assert "nc=00000001" in first_header
+
+    encode_task = asyncio.create_task(
+        digest_auth_mw._encode("POST", url, _PausingAuthIntPayload(b"second"))
+    )
+    try:
+        await asyncio.wait_for(body_started.wait(), timeout=2.0)
+        for idx in range(_MAX_NONCE_COUNTS + 5):
+            digest_auth_mw._challenge = DigestAuthChallenge(
+                realm="test", nonce=f"rot-{idx}", qop="auth", algorithm="MD5"
+            )
+            await digest_auth_mw._encode("GET", url, b"")
+    finally:
+        resume_body.set()
+
+    second_header = await encode_task
+    assert 'nonce="nonce-a"' in second_header
+    assert "nc=00000002" in second_header
+    assert not digest_auth_mw._in_flight_nonces
+    assert len(digest_auth_mw._nonce_counts) == _MAX_NONCE_COUNTS
+
+
+@pytest.mark.parametrize(
+    ("www_authenticate", "surrogate_header", "expected_exc"),
+    [
+        (
+            'Digest realm="test", nonce="abc", domain="http://[::1"',
+            None,
+            ValueError,
+        ),
+        (
+            'Digest realm="test", nonce="placeholder"',
+            'Digest realm="test", nonce="\udc80"',
+            UnicodeEncodeError,
+        ),
+    ],
+)
+async def test_digest_auth_releases_401_on_challenge_processing_error(
+    aiohttp_server: AiohttpServer,
+    www_authenticate: str,
+    surrogate_header: str | None,
+    expected_exc: type[Exception],
+) -> None:
+    """Release an unread 401 even if challenge parsing or nonce encoding raises."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass")
+    release_401 = asyncio.Event()
+    done_401 = asyncio.Event()
+
+    async def bad_handler(request: Request) -> StreamResponse:
+        return await _write_unread_401(
+            request,
+            www_authenticate,
+            release_401,
+            done_401,
+            b"Malformed challenge",
+        )
+
+    async def ok_handler(request: Request) -> Response:
+        return Response(text="OK")
+
+    async def inject_surrogate_mw(
+        request: ClientRequest, handler: ClientHandlerType
+    ) -> ClientResponse:
+        resp = await handler(request)
+        if surrogate_header is not None and resp.status == 401:
+            resp._cache["headers"] = CIMultiDictProxy(
+                CIMultiDict([(hdrs.WWW_AUTHENTICATE, surrogate_header)])
+            )
+        return resp
+
+    app = Application()
+    app.router.add_get("/bad", bad_handler)
+    app.router.add_get("/ok", ok_handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=1)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=5.0),
+            middlewares=(digest_auth_mw, inject_surrogate_mw),
+        ) as session:
+            with pytest.raises(expected_exc):
+                async with session.get(server.make_url("/bad")):
+                    pytest.fail(f"Expected {expected_exc.__name__}")
+
+            assert not connector._acquired
+            assert not digest_auth_mw._in_flight_nonces
+
+            async with session.get(server.make_url("/ok"), middlewares=()) as resp:
+                assert resp.status == 200
+                assert await resp.text() == "OK"
+    finally:
+        await _cleanup_unread_401(release_401, done_401)
+
+
+async def test_digest_auth_eviction_preserves_nonce_during_authenticated_dispatch(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Keep nonces pinned across both preemptive and retry handler dispatch."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass", preemptive=True)
+    release_401_b = asyncio.Event()
+    done_401_b = asyncio.Event()
+    preemptive_in_handler = asyncio.Event()
+    release_preemptive = asyncio.Event()
+    retry_in_handler = asyncio.Event()
+    release_retry = asyncio.Event()
+    b_first = True
+
+    async def init_handler(request: Request) -> Response:
+        if not request.headers.get(hdrs.AUTHORIZATION):
+            return Response(
+                status=401,
+                headers={
+                    "WWW-Authenticate": (
+                        'Digest realm="test", nonce="nonce-a", '
+                        'qop="auth", algorithm=MD5'
+                    )
+                },
+            )
+        return Response(text="init-ok")
+
+    async def slow_preemptive_handler(request: Request) -> Response:
+        assert 'nonce="nonce-a"' in request.headers[hdrs.AUTHORIZATION]
+        assert "nc=00000002" in request.headers[hdrs.AUTHORIZATION]
+        preemptive_in_handler.set()
+        await asyncio.wait_for(release_preemptive.wait(), timeout=5.0)
+        return Response(text="preemptive-ok")
+
+    async def slow_retry_handler(request: Request) -> StreamResponse:
+        nonlocal b_first
+        if b_first:
+            b_first = False
+            return await _write_unread_401(
+                request,
+                'Digest realm="test", nonce="nonce-b", qop="auth", algorithm=MD5',
+                release_401_b,
+                done_401_b,
+            )
+        assert 'nonce="nonce-b"' in request.headers[hdrs.AUTHORIZATION]
+        assert "nc=00000001" in request.headers[hdrs.AUTHORIZATION]
+        retry_in_handler.set()
+        await asyncio.wait_for(release_retry.wait(), timeout=5.0)
+        return Response(text="retry-ok")
+
+    app = Application()
+    app.router.add_get("/init", init_handler)
+    app.router.add_get("/slow-preemptive", slow_preemptive_handler)
+    app.router.add_get("/slow-retry", slow_retry_handler)
+    server = await aiohttp_server(app)
+
+    connector = TCPConnector(limit=4)
+    try:
+        async with ClientSession(
+            connector=connector,
+            timeout=ClientTimeout(total=10.0),
+            middlewares=(digest_auth_mw,),
+        ) as session:
+            # Establish nonce-a (nc=00000001).
+            async with session.get(server.make_url("/init")) as resp:
+                assert resp.status == 200
+
+            rot_url = server.make_url("/rot")
+
+            # 1. Preemptive request suspended inside handler must pin nonce-a.
+            async def run_preemptive() -> tuple[int, str]:
+                async with session.get(server.make_url("/slow-preemptive")) as resp:
+                    return resp.status, await resp.text()
+
+            preemptive_task = asyncio.create_task(run_preemptive())
+            try:
+                await asyncio.wait_for(preemptive_in_handler.wait(), timeout=2.0)
+                for idx in range(_MAX_NONCE_COUNTS + 5):
+                    digest_auth_mw._challenge = DigestAuthChallenge(
+                        realm="test",
+                        nonce=f"rot-p-{idx}",
+                        qop="auth",
+                        algorithm="MD5",
+                    )
+                    await digest_auth_mw._encode("GET", rot_url, b"")
+                # Encoding nonce-a while preemptive dispatch is in-flight must
+                # continue at nc=00000003 instead of resetting to 00000001.
+                header_a = await digest_auth_mw._encode(
+                    "GET",
+                    rot_url,
+                    b"",
+                    DigestAuthChallenge(
+                        realm="test", nonce="nonce-a", qop="auth", algorithm="MD5"
+                    ),
+                )
+                assert "nc=00000003" in header_a
+            finally:
+                release_preemptive.set()
+            assert await preemptive_task == (200, "preemptive-ok")
+            assert not digest_auth_mw._in_flight_nonces
+            assert len(digest_auth_mw._nonce_counts) == _MAX_NONCE_COUNTS
+
+            # 2. Retry request suspended inside handler must pin nonce-b.
+            async def run_retry() -> tuple[int, str]:
+                async with session.get(server.make_url("/slow-retry")) as resp:
+                    return resp.status, await resp.text()
+
+            retry_task = asyncio.create_task(run_retry())
+            try:
+                await asyncio.wait_for(retry_in_handler.wait(), timeout=2.0)
+                for idx in range(_MAX_NONCE_COUNTS + 5):
+                    digest_auth_mw._challenge = DigestAuthChallenge(
+                        realm="test",
+                        nonce=f"rot-r-{idx}",
+                        qop="auth",
+                        algorithm="MD5",
+                    )
+                    await digest_auth_mw._encode("GET", rot_url, b"")
+                # Encoding nonce-b while retry dispatch is in-flight must
+                # continue at nc=00000002 instead of resetting to 00000001.
+                header_b = await digest_auth_mw._encode(
+                    "GET",
+                    rot_url,
+                    b"",
+                    DigestAuthChallenge(
+                        realm="test", nonce="nonce-b", qop="auth", algorithm="MD5"
+                    ),
+                )
+                assert "nc=00000002" in header_b
+            finally:
+                release_retry.set()
+            assert await retry_task == (200, "retry-ok")
+            assert not digest_auth_mw._in_flight_nonces
+            assert len(digest_auth_mw._nonce_counts) == _MAX_NONCE_COUNTS
+            assert not connector._acquired
+    finally:
+        release_preemptive.set()
+        release_retry.set()
+        await _cleanup_unread_401(release_401_b, done_401_b)

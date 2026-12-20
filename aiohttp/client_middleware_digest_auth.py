@@ -8,6 +8,7 @@ variants, as well as both 'auth' and 'auth-int' quality of protection (qop) opti
 """
 
 import hashlib
+import itertools
 import os
 import re
 import time
@@ -17,7 +18,7 @@ from typing import Final, Literal, TypedDict
 from yarl import URL
 
 from . import hdrs
-from .client_exceptions import ClientError
+from .client_exceptions import ClientError, ClientPayloadError
 from .client_middlewares import ClientHandlerType
 from .client_reqrep import ClientRequest, ClientResponse
 from .payload import Payload
@@ -96,6 +97,9 @@ SUPPORTED_ALGORITHMS: Final[tuple[str, ...]] = tuple(sorted(DigestFunctions.keys
 QUOTED_AUTH_FIELDS: Final[frozenset[str]] = frozenset(
     {"username", "realm", "nonce", "uri", "response", "opaque", "cnonce"}
 )
+
+# Upper bound on per-nonce counters retained for overlapping/recent challenges
+_MAX_NONCE_COUNTS: Final[int] = 1024
 
 
 def escape_quotes(value: str) -> str:
@@ -211,6 +215,8 @@ class DigestAuthMiddleware:
 
         self._last_nonce_bytes = b""
         self._nonce_count = 0
+        self._nonce_counts: dict[bytes, int] = {}
+        self._in_flight_nonces: dict[bytes, int] = {}
         self._challenge: DigestAuthChallenge = {}
         self._preemptive: bool = preemptive
         # Set of URLs defining the protection space
@@ -218,7 +224,59 @@ class DigestAuthMiddleware:
         # Origin the credentials are scoped to; set on the first request.
         self._origin: URL | None = None
 
-    async def _encode(self, method: str, url: URL, body: Payload | Literal[b""]) -> str:
+    def _prune_nonce_counts(self) -> None:
+        excess = len(self._nonce_counts) - _MAX_NONCE_COUNTS
+        if excess <= 0:
+            return
+        active_nonce = self._challenge.get("nonce", "").encode(
+            "utf-8", errors="surrogateescape"
+        )
+        evict = list(
+            itertools.islice(
+                (
+                    nonce
+                    for nonce in self._nonce_counts
+                    if nonce != self._last_nonce_bytes
+                    and nonce != active_nonce
+                    and nonce not in self._in_flight_nonces
+                ),
+                excess,
+            )
+        )
+        for nonce in evict:
+            del self._nonce_counts[nonce]
+
+    def _acquire_in_flight_nonce(self, nonce_bytes: bytes) -> None:
+        self._in_flight_nonces[nonce_bytes] = (
+            self._in_flight_nonces.get(nonce_bytes, 0) + 1
+        )
+
+    def _release_in_flight_nonce(self, nonce_bytes: bytes) -> None:
+        remaining = self._in_flight_nonces[nonce_bytes] - 1
+        if remaining == 0:
+            del self._in_flight_nonces[nonce_bytes]
+            self._prune_nonce_counts()
+        else:
+            self._in_flight_nonces[nonce_bytes] = remaining
+
+    def _swap_in_flight_nonce(
+        self, current: bytes | None, challenge: DigestAuthChallenge
+    ) -> bytes | None:
+        nonce = challenge.get("nonce")
+        new_pin = nonce.encode("utf-8") if nonce else None
+        if new_pin is not None:
+            self._acquire_in_flight_nonce(new_pin)
+        if current is not None:
+            self._release_in_flight_nonce(current)
+        return new_pin
+
+    async def _encode(
+        self,
+        method: str,
+        url: URL,
+        body: Payload | Literal[b""],
+        challenge: DigestAuthChallenge | None = None,
+    ) -> str:
         """
         Build digest authorization header for the current challenge.
 
@@ -226,6 +284,7 @@ class DigestAuthMiddleware:
             method: The HTTP method (GET, POST, etc.)
             url: The request URL
             body: The request body (used for qop=auth-int)
+            challenge: Optional challenge snapshot to encode instead of ``self._challenge``
 
         Returns:
             A fully formatted Digest authorization header string
@@ -233,9 +292,12 @@ class DigestAuthMiddleware:
         Raises:
             ClientError: If the challenge is missing required parameters or
                          contains unsupported values
+            ClientPayloadError: If ``qop="auth-int"`` consumes a non-seekable
+                                request body
 
         """
-        challenge = self._challenge
+        if challenge is None:
+            challenge = self._challenge
         if "realm" not in challenge:
             raise ClientError(
                 "Malformed Digest auth challenge: Missing 'realm' parameter"
@@ -304,32 +366,52 @@ class DigestAuthMiddleware:
         # Calculate A1 and A2
         A1 = b":".join((self._login_bytes, realm_bytes, self._password_bytes))
         A2 = f"{method.upper()}:{path}".encode()
-        if qop == "auth-int":
-            if isinstance(body, Payload):  # will always be empty bytes unless Payload
-                entity_bytes = await body.as_bytes()  # Get bytes from Payload
+        pinned_for_body = False
+        try:
+            if qop == "auth-int":
+                if isinstance(
+                    body, Payload
+                ):  # will always be empty bytes unless Payload
+                    self._acquire_in_flight_nonce(nonce_bytes)
+                    pinned_for_body = True
+                    entity_bytes = await body.as_bytes()  # Get bytes from Payload
+                    if body.consumed:
+                        raise ClientPayloadError(
+                            "Cannot encode digest authentication with a consumed "
+                            "request body. Use bytes or a seekable file-like object."
+                        )
+                else:
+                    entity_bytes = body
+                entity_hash = H(entity_bytes)
+                A2 = b":".join((A2, entity_hash))
+
+            HA1 = H(A1)
+            HA2 = H(A2)
+
+            # Nonce count handling (RFC 7616 Section 3.4: track nc per nonce)
+            if nonce_bytes == self._last_nonce_bytes:
+                nonce_count = self._nonce_count + 1
+                self._nonce_count = nonce_count
             else:
-                entity_bytes = body
-            entity_hash = H(entity_bytes)
-            A2 = b":".join((A2, entity_hash))
+                nonce_count = self._nonce_counts.get(nonce_bytes, 0) + 1
+                if nonce == self._challenge.get("nonce"):
+                    self._last_nonce_bytes = nonce_bytes
+                    self._nonce_count = nonce_count
+            self._nonce_counts.pop(nonce_bytes, None)
+            self._nonce_counts[nonce_bytes] = nonce_count
+            self._prune_nonce_counts()
+        finally:
+            if pinned_for_body:
+                self._release_in_flight_nonce(nonce_bytes)
 
-        HA1 = H(A1)
-        HA2 = H(A2)
-
-        # Nonce count handling
-        if nonce_bytes == self._last_nonce_bytes:
-            self._nonce_count += 1
-        else:
-            self._nonce_count = 1
-
-        self._last_nonce_bytes = nonce_bytes
-        ncvalue = f"{self._nonce_count:08x}"
+        ncvalue = f"{nonce_count:08x}"
         ncvalue_bytes = ncvalue.encode("utf-8")
 
         # Generate client nonce
         cnonce = hashlib.sha1(
             b"".join(
                 [
-                    str(self._nonce_count).encode("utf-8"),
+                    str(nonce_count).encode("utf-8"),
                     nonce_bytes,
                     time.ctime().encode("utf-8"),
                     os.urandom(8),
@@ -479,25 +561,66 @@ class DigestAuthMiddleware:
             return await handler(request)
 
         response = None
-        for retry_count in range(2):
-            # Apply authorization header if:
-            # 1. This is a retry after 401 (retry_count > 0), OR
-            # 2. Preemptive auth is enabled AND we have a challenge AND the URL is in protection space
-            if retry_count > 0 or (
-                self._preemptive
-                and self._challenge
-                and self._in_protection_space(request.url)
-            ):
-                request.headers[hdrs.AUTHORIZATION] = await self._encode(
-                    request.method, request.url, request.body
-                )
+        retry_challenge: DigestAuthChallenge | None = None
+        pinned_nonce: bytes | None = None
+        try:
+            for retry_count in range(2):
+                # Apply authorization header if:
+                # 1. This is a retry after 401 (retry_count > 0), OR
+                # 2. Preemptive auth is enabled AND we have a challenge AND the URL is in protection space
+                if retry_count > 0:
+                    active_challenge = retry_challenge
+                elif (
+                    self._preemptive
+                    and self._challenge
+                    and self._in_protection_space(request.url)
+                ):
+                    active_challenge = self._challenge
+                    pinned_nonce = self._swap_in_flight_nonce(
+                        pinned_nonce, active_challenge
+                    )
+                else:
+                    active_challenge = None
 
-            # Send the request
-            response = await handler(request)
+                if active_challenge is not None:
+                    request.headers[hdrs.AUTHORIZATION] = await self._encode(
+                        request.method, request.url, request.body, active_challenge
+                    )
 
-            # Check if we need to authenticate
-            if not self._authenticate(response):
-                break
+                # Send the request
+                response = await handler(request)
+
+                try:
+                    # Check if we need to authenticate
+                    if not self._authenticate(response):
+                        break
+
+                    if retry_count == 0:
+                        retry_challenge = self._challenge
+                        pinned_nonce = self._swap_in_flight_nonce(
+                            pinned_nonce, retry_challenge
+                        )
+                except BaseException:
+                    response.release()
+                    await response.wait_for_close()
+                    raise
+
+                if retry_count == 0:
+                    # Release the discarded 401 response before retrying so an
+                    # unread body cannot hold a connector slot and deadlock
+                    # single-connection pools.
+                    response.release()
+                    await response.wait_for_close()
+                    if request.body.consumed:
+                        raise ClientPayloadError(
+                            "Cannot retry digest authentication with a consumed "
+                            "request body. Use bytes or a seekable file-like object."
+                        )
+                    if request._continue is not None:
+                        request._continue = request.loop.create_future()
+        finally:
+            if pinned_nonce is not None:
+                self._release_in_flight_nonce(pinned_nonce)
 
         # At this point, response is guaranteed to be defined
         assert response is not None
