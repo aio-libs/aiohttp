@@ -416,6 +416,7 @@ on the wire. The wire-side consumer is the **untrusted** counterparty
 | 2.12 | Header insertion validation timing | T | Forbidden-CTL rejection is *write-time*, not *insert-time*. A handler that sets a malicious header and then aborts before `write_headers()` will not raise. (Documented; not a recommended change.) | Low |
 | 2.13 | Cython ⇄ pure-Python parity | T | Divergence between the two `_serialize_headers` implementations could let one backend silently pass a forbidden CTL that the other rejects, weakening egress safety asymmetrically. | Low |
 | 2.14 | Trailers asymmetry | T | The writer never emits trailers, but the parser accepts incoming trailers; not a writer-side threat in itself, just a documentation point for completeness. | Low |
+| 2.15 | Status-line HTTP version | T | The version in the status line is the server's, not the one the peer put in the request line (llhttp accepts `HTTP/0.9` and `HTTP/2.0` there, the pure-Python parser any `HTTP/x.y`). Announcing a version the server does not speak points an intermediary at framing rules other than the ones the response was written with, e.g. `Transfer-Encoding: chunked` under a version that does not define it. | Medium |
 
 **Mitigations.**
 
@@ -435,6 +436,7 @@ on the wire. The wire-side consumer is the **untrusted** counterparty
 | 2.12 | Insert-time vs write-time validation | Headers are validated at write-time only; `set_status` validates `reason` at set-time. | Documented design decision: late validation is acceptable; keep behaviour as-is. |
 | 2.13 | Cython ⇄ pure-Python parity | Both backends share the same logic and test surface; the Cython version uses a fast per-codepoint range check (`ch < 0x20 and ch != 0x09`, plus `0x7F`), the Python version uses a precompiled `re` over the same forbidden set. | **Parameterise the writer tests over both backends so egress equivalence on malicious inputs is exercised under both (see [§6.1](#61-highest-leverage-recommendations) #3).** |
 | 2.14 | Trailers asymmetry | Writer does not emit trailers; parser accepts trailers on incoming. Documented for completeness. | None. |
+| 2.15 | Status-line version | `web_response.py:StreamResponse._write_headers` emits `HTTP/1.0` for a request below HTTP/1.1 and `HTTP/1.1` otherwise, per RFC 9112 §2.3, so a peer-supplied version never reaches the wire. The implicit chunking path in `_prepare_headers` already reads any version at or above 1.1 as 1.1-capable, so the announced version matches the framing used. | None. |
 
 **Past advisories / hardening (recap).**
 
