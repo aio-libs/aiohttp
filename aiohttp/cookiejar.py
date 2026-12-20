@@ -246,6 +246,8 @@ class CookieJar(AbstractCookieJar):
             unsafe=self._unsafe,
             quote_cookie=self._quote_cookie,
             treat_as_secure_origin=self._treat_as_secure_origin,
+            max_cookie_header_length=self._max_cookie_header_length,
+            max_cookies_per_request=self._max_cookies_per_request,
         )
         for compound_key, cookie_data in data.items():
             domain, path = compound_key.split("|", 1)

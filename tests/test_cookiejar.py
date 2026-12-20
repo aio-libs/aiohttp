@@ -2340,7 +2340,7 @@ def test_filter_cookies_logs_cookies_over_the_limits(
     jar = CookieJar()
     jar.update_cookies({"small": "v", "big": "x" * 8200}, url)
 
-    with caplog.at_level(logging.DEBUG, logger="aiohttp.internal"):
+    with caplog.at_level(logging.WARNING, logger="aiohttp.internal"):
         assert set(jar.filter_cookies(url)) == {"small"}
         jar.update_cookies({"big": "x"}, url)
         assert set(jar.filter_cookies(url)) == {"small", "big"}
@@ -2351,6 +2351,7 @@ def test_filter_cookies_logs_cookies_over_the_limits(
             " or 8190-octet Cookie header limit"
         )
     ]
+    assert caplog.records[0].levelno == logging.WARNING
 
 
 def test_filter_cookies_limits_complete_header_length() -> None:
@@ -2974,23 +2975,25 @@ def test_update_cookies_negative_max_age_beyond_float_range_expires() -> None:
     assert len(jar) == 0
 
 
-def test_filter_cookies_warns_by_default_when_cookies_omitted(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_cookie_jar_load_preserves_request_limits(tmp_path: Path) -> None:
     url = URL("https://example.com/")
-    jar = CookieJar()
-    jar.update_cookies({"small": "v", "big": "x" * 8200}, url)
+    file_path = tmp_path / "cookies.json"
+    jar = CookieJar(
+        max_cookie_header_length=16384,
+        max_cookies_per_request=2,
+    )
+    jar.update_cookies({"a": "1", "b": "2", "c": "x" * 9000}, url)
+    jar.save(file_path)
 
-    with caplog.at_level(logging.WARNING, logger="aiohttp.internal"):
-        assert set(jar.filter_cookies(url)) == {"small"}
+    reloaded = CookieJar(
+        max_cookie_header_length=16384,
+        max_cookies_per_request=2,
+    )
+    reloaded.load(file_path)
 
-    assert caplog.messages == [
-        (
-            "Omitted 1 cookie(s) for example.com over the 150-cookie"
-            " or 8190-octet Cookie header limit"
-        )
-    ]
-    assert caplog.records[0].levelno == logging.WARNING
+    assert len(reloaded.filter_cookies(url)) == 2
+    assert reloaded._max_cookie_header_length == 16384
+    assert reloaded._max_cookies_per_request == 2
 
 
 def test_cookie_jar_configurable_request_limits_for_chunked_cookies() -> None:
