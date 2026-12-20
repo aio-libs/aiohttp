@@ -421,7 +421,7 @@ jobs:
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
     - name: Install cibuildwheel
-      run: uv pip install cibuildwheel==3.4.1
+      run: uv pip install cibuildwheel==4.4.0
     - name: Build wheels and test
       # cibuildwheel normally uses grouping in its outputs for its build/test steps. But the loading time when
       # expanding large groups in GitHub Actions is very high. So by unsetting GITHUB_ACTIONS, cibuildwheel does
