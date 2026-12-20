@@ -155,6 +155,16 @@ def mock_md5_digest() -> Generator[mock.MagicMock, None, None]:
             True,
             {"realm": "protected", "nonce": "n1"},
         ),
+        # A parameter named "digest" is not a challenge either.
+        (
+            401,
+            {
+                "www-authenticate": 'Custom realm="other", digest  = token, qop="auth", '
+                'Digest realm="protected", nonce="n1"'
+            },
+            True,
+            {"realm": "protected", "nonce": "n1"},
+        ),
         # Non-401 status
         (200, {}, False, {}),  # No challenge should be set
     ],
