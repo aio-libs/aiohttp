@@ -358,8 +358,7 @@ class FileResponse(StreamResponse):
 
         # We only serve single ranges.
         # https://www.rfc-editor.org/info/rfc9110/#section-14.2-3
-        range_header = request.headers.get(hdrs.RANGE)
-        if range_applies and range_header is not None and "," not in range_header:
+        if range_applies and "," not in request.headers.get(hdrs.RANGE, ""):
             try:
                 rng = request.http_range
                 start = rng.start
