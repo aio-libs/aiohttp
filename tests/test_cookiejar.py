@@ -211,7 +211,7 @@ def test_date_parsing() -> None:
         "Thu, 01-Jan-70 00:00:00 GMT",
     ),
 )
-def test_expires_at_epoch_discards_cookie(expires: str) -> None:
+async def test_expires_at_epoch_discards_cookie(expires: str) -> None:
     jar = CookieJar()
     jar.update_cookies(
         SimpleCookie(f"gone=1; Expires={expires}"), URL("http://expirestest.com/")
