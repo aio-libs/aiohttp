@@ -356,8 +356,8 @@ class FileResponse(StreamResponse):
             # so only an absent header lets the Range through.
             range_applies = hdrs.IF_RANGE not in request.headers
 
-        # We only serve single ranges. RFC 9110 §14.2 allows us to ignore
-        # a range list without validating its individual members.
+        # We only serve single ranges.
+        # https://www.rfc-editor.org/info/rfc9110/#section-14.2-3
         range_header = request.headers.get(hdrs.RANGE)
         if range_applies and range_header is not None and "," not in range_header:
             try:

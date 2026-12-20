@@ -983,12 +983,12 @@ async def test_static_file_range_tail(
 
 @pytest.mark.parametrize(
     "range_header",
-    [
+    (
         "bytes=0-1,4-5",
         "bytes=100-, -2",
         "bytes=100-,200-",
         "bytes=0-1,invalid",
-    ],
+    ),
 )
 async def test_static_file_ignores_range_list(
     aiohttp_client: AiohttpClient,
