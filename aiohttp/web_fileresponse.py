@@ -351,13 +351,12 @@ class FileResponse(StreamResponse):
         count: int = file_size
         start: int | None = None
 
+        if_range = request.if_range
+        range_applies = if_range is None or file_mtime <= if_range.timestamp()
+
         # We only serve single ranges.
         # https://www.rfc-editor.org/info/rfc9110/#section-14.2-3
-        if (
-            (ifrange := request.if_range) is None
-            or file_mtime <= ifrange.timestamp()
-            and "," not in request.headers.get(hdrs.RANGE, "")
-        ):
+        if range_applies and "," not in request.headers.get(hdrs.RANGE, ""):
             try:
                 rng = request.http_range
                 start = rng.start
