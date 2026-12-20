@@ -151,6 +151,32 @@ async def test_secure_https_proxy_absolute_path(
     await asyncio.sleep(0.1)
 
 
+@pytest.mark.parametrize("web_server_endpoint_type", ("http", "https"))
+@pytest.mark.filterwarnings(r"ignore:.*ssl.OP_NO_SSL*")
+async def test_secure_https_proxy_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+    client_ssl_ctx: ssl.SSLContext,
+    secure_proxy_url: URL,
+    web_server_endpoint_url: URL,
+    web_server_endpoint_payload: str,
+) -> None:
+    """Ensure an HTTPS proxy from the environment is used with ``trust_env``."""
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", str(secure_proxy_url))
+    monkeypatch.setenv("https_proxy", str(secure_proxy_url))
+    proxy_connection = mocker.spy(aiohttp.TCPConnector, "_create_proxy_connection")
+
+    async with aiohttp.ClientSession(trust_env=True) as sess:
+        async with sess.get(web_server_endpoint_url, ssl=client_ssl_ctx) as response:
+            assert response.status == 200
+            assert await response.text() == web_server_endpoint_payload
+
+    proxy_connection.assert_called_once()
+    assert proxy_connection.call_args.args[1].proxy == secure_proxy_url
+
+
 @pytest.mark.skipif(
     platform.system() == "Windows" or sys.implementation.name != "cpython",
     reason="uvloop is not supported on Windows and non-CPython implementations",

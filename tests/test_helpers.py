@@ -605,9 +605,14 @@ def test_set_content_disposition_bad_param() -> None:
         ({"https_proxy": "http://aiohttp.io/path"}, "http://aiohttp.io/path", "https"),
         ({"ws_proxy": "http://aiohttp.io/path"}, "http://aiohttp.io/path", "ws"),
         ({"wss_proxy": "http://aiohttp.io/path"}, "http://aiohttp.io/path", "wss"),
+        (
+            {"https_proxy": "https://aiohttp.io/path"},
+            "https://aiohttp.io/path",
+            "https",
+        ),
     ),
     indirect=["proxy_env_vars"],
-    ids=("http", "https", "ws", "wss"),
+    ids=("http", "https", "ws", "wss", "https-proxy-url"),
 )
 @pytest.mark.usefixtures("proxy_env_vars")
 def test_proxies_from_env(url_input: str, expected_scheme: str) -> None:
@@ -620,16 +625,9 @@ def test_proxies_from_env(url_input: str, expected_scheme: str) -> None:
 
 @pytest.mark.parametrize(
     ("proxy_env_vars", "url_input", "expected_scheme"),
-    (
-        (
-            {"https_proxy": "https://aiohttp.io/path"},
-            "https://aiohttp.io/path",
-            "https",
-        ),
-        ({"wss_proxy": "wss://aiohttp.io/path"}, "wss://aiohttp.io/path", "wss"),
-    ),
+    (({"wss_proxy": "wss://aiohttp.io/path"}, "wss://aiohttp.io/path", "wss"),),
     indirect=["proxy_env_vars"],
-    ids=("https", "wss"),
+    ids=("wss",),
 )
 @pytest.mark.usefixtures("proxy_env_vars")
 def test_proxies_from_env_skipped(
