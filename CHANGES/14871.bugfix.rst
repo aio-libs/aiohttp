@@ -1,0 +1,7 @@
+Fixed :py:class:`~aiohttp.DigestAuthMiddleware` failing to release
+discarded ``401`` challenge responses before retrying, which could
+deadlock single-connection pools. Also fixed ``Expect: 100-continue``
+retries after an early ``401``, preserved per-nonce counters across
+concurrent retries, and raised :exc:`~aiohttp.ClientPayloadError` when
+authentication requires reading a consumed request body again
+-- by :user:`QuentinCody`.
