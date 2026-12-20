@@ -1166,6 +1166,35 @@ async def test_heartbeat_no_pong_concurrent_receive(
         assert str(msg.data) == "No PONG received after 0.05 seconds"
 
 
+async def test_close_handshake_does_not_rearm_heartbeat(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.receive()
+        return ws
+
+    app = web.Application()
+    app.router.add_route("GET", "/", handler)
+    client = await aiohttp_client(app)
+
+    resp = await client.ws_connect("/", heartbeat=55)
+    original_heartbeat = resp._heartbeat_cb
+    await resp.close()
+    await client.close()
+
+    assert original_heartbeat is not None
+    assert original_heartbeat.cancelled()
+    assert resp.closed
+    assert resp.close_code == WSCloseCode.OK
+    assert resp._heartbeat_cb is None
+    assert resp._pong_response_cb is None
+    assert resp._ping_task is None
+    assert resp._heartbeat_reset_handle is None
+    assert not resp._need_heartbeat_reset
+
+
 async def test_close_websocket_while_ping_inflight(
     aiohttp_client: AiohttpClient, loop: asyncio.AbstractEventLoop
 ) -> None:

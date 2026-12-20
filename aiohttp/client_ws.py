@@ -138,7 +138,7 @@ class ClientWebSocketResponse(Generic[_DecodeText]):
         self._need_heartbeat_reset = False
 
     def _reset_heartbeat(self) -> None:
-        if self._heartbeat is None:
+        if self._heartbeat is None or self._closed:
             return
         self._cancel_pong_response_cb()
         loop = self._loop
