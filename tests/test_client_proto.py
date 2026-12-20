@@ -192,9 +192,7 @@ async def test_parser_error_on_chunked_body_sets_payload_exception() -> None:
         proto.connection_made(transport)
         conn = mock.Mock(protocol=proto)
         proto.set_response_params()
-        proto.data_received(
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-        )
+        proto.data_received(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
         url = URL("http://def-cl-resp.org")
         response = ClientResponse(
             "get",
