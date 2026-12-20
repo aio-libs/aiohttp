@@ -732,9 +732,7 @@ class CookieJar(AbstractCookieJar):
                     selected, hostname, max_cookies, max_header_length
                 )
             self._touch_cookies([entry[2] for entry in selected.values()])
-        elif not self._limits_enabled:
-            pass
-        else:
+        elif self._limits_enabled:
             self._touch_cookies([entry[2] for entry in selected.values()])
         # Bypass BaseCookie.__setitem__, which stores Morsel values as-is.
         dict.update(filtered, {name: entry[0] for name, entry in selected.items()})
@@ -754,14 +752,10 @@ class CookieJar(AbstractCookieJar):
         self,
         selected: dict[str, _MorselEntry],
         hostname: str,
-        max_cookies: int | None = None,
-        max_header_length: int | None = None,
+        max_cookies: int | None,
+        max_header_length: int | None,
     ) -> "BaseCookie[str]":
         """Admit the most specific cookies first so a host's own cookies win."""
-        if max_cookies is None and self._max_cookies_per_request is not None:
-            max_cookies = self._effective_max_cookies_per_request()
-        if max_header_length is None and self._max_cookie_header_length is not None:
-            max_header_length = self._effective_max_cookie_header_length()
         header_length = _COOKIE_HEADER_PREFIX_LENGTH - 2  # no "; " before the first
         admitted: list[tuple[str, _MorselEntry]] = []
         for name, entry in reversed(selected.items()):
