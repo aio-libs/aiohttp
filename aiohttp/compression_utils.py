@@ -8,9 +8,7 @@ from typing import Any, Final, Generic, Protocol, TypedDict, TypeVar, cast
 if sys.version_info >= (3, 12):
     from collections.abc import Buffer
 else:
-    from typing import Union
-
-    Buffer = Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
+    from .typedefs import Byteish as Buffer
 
 try:
     try:
@@ -51,6 +49,10 @@ MEMBER_WINDOW_MAX = 65536
 MEMBER_COST = 32
 MAX_DECOMPRESS_MEMBERS = 1024
 MAX_MEMBER_CREDIT = MAX_DECOMPRESS_MEMBERS * MEMBER_COST
+
+
+def _buffer_nbytes(data: Buffer) -> int:
+    return len(data) if type(data) is bytes else memoryview(data).nbytes
 
 
 class TooManyMembersError(ValueError):
@@ -197,17 +199,17 @@ class DecompressionBaseHandler(ABC):
 
     @abstractmethod
     def decompress_sync(
-        self, data: bytes, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         """Decompress the given data."""
 
     async def decompress(
-        self, data: bytes, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         """Decompress the given data."""
         if (
             self._max_sync_chunk_size is not None
-            and len(data) > self._max_sync_chunk_size
+            and _buffer_nbytes(data) > self._max_sync_chunk_size
         ):
             return await asyncio.get_event_loop().run_in_executor(
                 self._executor, self.decompress_sync, data, max_length
@@ -365,7 +367,7 @@ class ZLibCompressor:
         # For large payloads, offload compression to executor to avoid blocking event loop
         should_use_executor = (
             self._max_sync_chunk_size is not None
-            and len(data) > self._max_sync_chunk_size
+            and _buffer_nbytes(data) > self._max_sync_chunk_size
         )
         if should_use_executor:
             return await asyncio.get_running_loop().run_in_executor(
@@ -541,7 +543,7 @@ class ZSTDDecompressor(ConcatDecompressionHandler["ZstdDecompressor"]):
         return ZstdDecompressor()
 
     def decompress_sync(
-        self, data: bytes, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         # zstd uses -1 for unlimited, while zlib uses 0 for unlimited
         # Convert the zlib convention (0=unlimited) to zstd convention (-1=unlimited)
@@ -551,20 +553,17 @@ class ZSTDDecompressor(ConcatDecompressionHandler["ZstdDecompressor"]):
             else max_length
         )
         if self._member_input is not None:
-            self._member_input += (
-                len(data) if type(data) is bytes else memoryview(data).nbytes
-            )
+            self._member_input += _buffer_nbytes(data)
         if self._pending_unused_data is not None:
             data = self._pending_unused_data + data
             self._pending_unused_data = None
         # Previous frame ended exactly at chunk boundary — no unused_data, but the
         # next feed_data() call would fail on the spent decompressor.
         if self._decompressor.eof:
-            if not data:
+            size = _buffer_nbytes(data)
+            if not size:
                 return b""
-            self._start_member(
-                len(data) if type(data) is bytes else memoryview(data).nbytes
-            )
+            self._start_member(size)
         result = self._decompressor.decompress(data, zstd_max_length)
 
         # Concatenated zstd stream: decode the frames after this one.
