@@ -83,6 +83,10 @@ def writer() -> aiohttp.MultipartWriter:
 class Stream(StreamReader):
     def __init__(self, content: bytes) -> None:
         self.content = io.BytesIO(content)
+        # The real StreamReader counts bytes when they arrive, not when they
+        # are read, so a fixed body is banked as it is consumed and bytes
+        # handed back through unread_data() are taken out again instead of
+        # being counted twice.
         self.total_bytes = 0
 
     async def read(self, size: int | None = None) -> bytes:
@@ -101,6 +105,7 @@ class Stream(StreamReader):
 
     def unread_data(self, data: bytes) -> None:
         self.content = io.BytesIO(data + self.content.read())
+        self.total_bytes -= len(data)
 
     def __enter__(self) -> Self:
         return self
@@ -966,12 +971,11 @@ class TestMultipartReader:
                     b"\r\n--f",
                     b"oobar--",
                 ]
-                self.total_bytes = 0
+                self.total_bytes = sum(map(len, self.content))
 
             async def read(self, size: int | None = None) -> bytes:
                 chunk = self.content.pop(0)
                 assert size is not None and len(chunk) <= size
-                self.total_bytes += len(chunk)
                 return chunk
 
             def at_eof(self) -> bool:
@@ -984,7 +988,6 @@ class TestMultipartReader:
                 line, *extra = line.split(b"\n", maxsplit=1)
                 if extra and extra[0]:
                     self.content.insert(0, extra[0])
-                self.total_bytes += len(line) + 1
                 return line + b"\n"
 
             def unread_data(self, data: bytes) -> None:
@@ -1061,16 +1064,38 @@ class TestMultipartReader:
             assert res is None
 
     async def test_total_body_larger_than_client_max_size(self) -> None:
-        with Stream(b"--:\r\n\r\nfoo\r\n--:\r\n\r\nbar\r\n--:--") as stream:
+        body = b"--:\r\n\r\nfoo\r\n--:\r\n\r\nbar\r\n--:--"
+        with Stream(body) as stream:
             reader = aiohttp.MultipartReader(
                 {CONTENT_TYPE: 'multipart/related;boundary=":"'},
                 stream,
-                client_max_size=10,
+                client_max_size=20,
             )
             # Each part is below the limit, the whole body is not.
             first = await reader.next()
             assert isinstance(first, aiohttp.BodyPartReader)
-            with pytest.raises(ValueError, match="^10$"):
+            with pytest.raises(ValueError, match="^20$"):
+                while await reader.next() is not None:
+                    pass
+
+    async def test_client_max_size_counts_the_closing_boundary(self) -> None:
+        body = b"--:\r\n\r\nfoo\r\n--:\r\n\r\nbar\r\n--:--"
+        closing = b"--:--"
+        limit = len(body) - len(closing)
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+                client_max_size=limit,
+            )
+            # Both parts arrive below the limit; it is the closing boundary
+            # that pushes the body over, so reading it has to raise instead
+            # of reporting the end of the body.
+            first = await reader.next()
+            assert isinstance(first, aiohttp.BodyPartReader)
+            second = await reader.next()
+            assert isinstance(second, aiohttp.BodyPartReader)
+            with pytest.raises(ValueError, match=f"^{limit}$"):
                 await reader.next()
 
     async def test_second_next_releases_previous_object(self) -> None:

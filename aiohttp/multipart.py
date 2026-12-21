@@ -450,6 +450,11 @@ class BodyPartReader:
             fresh = await self._read_chunk_from_stream(want)
         chunk = carry + fresh
         self._read_bytes += len(fresh)
+        # The limit covers the whole body: a client can hold a part under the
+        # limit while its bytes push the request past it, so the total is
+        # checked as the part is read, not only when the part is handed out.
+        if 0 < self._client_max_size < self._content.total_bytes:
+            raise self._max_size_error_cls(self._client_max_size)
 
         # base64 decodes in quartets and every chunk is decoded on its own, so
         # a chunk should not end mid-quartet.
@@ -860,6 +865,9 @@ class MultipartReader:
         else:
             await self._read_boundary()
         if self._at_eof:  # we just read the last boundary, nothing to do there
+            # The closing boundary costs bytes as well, so check the total one
+            # last time before reporting the end of the body.
+            self._check_total_size()
             # https://github.com/python/mypy/issues/17537
             return None  # type: ignore[unreachable]
 
@@ -959,6 +967,10 @@ class MultipartReader:
         if self._unread:
             return self._unread.pop()
         return await self._content.readline(max_line_length=max_line_length)
+
+    def _check_total_size(self) -> None:
+        if 0 < self._client_max_size < self._content.total_bytes:
+            raise self._max_size_error_cls(self._client_max_size)
 
     async def _read_until_first_boundary(self) -> None:
         # Each line of the preamble costs a readline() call, so cap its size.
