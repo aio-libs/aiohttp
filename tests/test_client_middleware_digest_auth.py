@@ -1634,6 +1634,7 @@ async def test_double_quote_domain_does_not_break_future_requests(
         '"/app#frag"',
         '"/app#"',
         '"http://["',
+        '"http://xn--/"',
     ),
     ids=(
         "scheme_only_http",
@@ -1649,6 +1650,7 @@ async def test_double_quote_domain_does_not_break_future_requests(
         "fragment_in_path_absolute",
         "empty_fragment_in_path_absolute",
         "malformed_ipv6",
+        "malformed_punycode_host",
     ),
 )
 def test_authenticate_rejects_invalid_domain_uris(
@@ -1733,7 +1735,7 @@ async def test_hostless_or_network_path_domain_does_not_leak_cross_origin(
         if request.headers.get(hdrs.AUTHORIZATION) is None:
             challenge = (
                 'Digest realm="anchor", nonce="n1", qop="auth", '
-                f'domain="http: {other_netloc} http://["'
+                f'domain="http: {other_netloc} http://[ http://xn--/"'
             )
             return Response(status=401, headers={hdrs.WWW_AUTHENTICATE: challenge})
         return Response(text="anchor")

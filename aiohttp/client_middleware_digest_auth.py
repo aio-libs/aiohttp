@@ -460,6 +460,7 @@ class DigestAuthMiddleware:
                     continue
                 try:
                     parsed = URL(uri)
+                    host = parsed.host
                 except ValueError:
                     continue
                 if uri.startswith("/"):
@@ -468,7 +469,7 @@ class DigestAuthMiddleware:
                     self._protection_space.append(str(origin.join(parsed)))
                 elif (
                     parsed.scheme in ("http", "https")
-                    and parsed.host
+                    and host
                     and parsed.user is None
                     and parsed.password is None
                 ):
