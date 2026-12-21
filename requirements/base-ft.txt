@@ -28,7 +28,7 @@ gunicorn==27.0.1
     # via -r requirements/base-ft.in
 idna==3.22
     # via yarl
-multidict==7.2.1
+multidict==7.3.0
     # via
     #   -r requirements/runtime-deps.in
     #   yarl
