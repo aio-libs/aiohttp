@@ -51,13 +51,6 @@ if sys.version_info >= (3, 13):
 else:
     from typing_extensions import TypeVar
 
-if sys.version_info >= (3, 12):
-    from collections.abc import Buffer
-else:
-    from typing import Union
-
-    Buffer = Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
-
 __all__ = (
     "WebSocketResponse",
     "WebSocketReady",
