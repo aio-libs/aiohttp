@@ -13,6 +13,7 @@ from .base_protocol import BaseProtocol
 from .client_exceptions import ClientConnectionResetError
 from .compression_utils import ZLibCompressor
 from .helpers import NO_EXTENSIONS
+from .typedefs import Byteish
 
 __all__ = ("StreamWriter", "HttpVersion", "HttpVersion10", "HttpVersion11")
 
@@ -44,7 +45,7 @@ HttpVersion10 = HttpVersion(1, 0)
 HttpVersion11 = HttpVersion(1, 1)
 
 
-_T_OnChunkSent = Optional[Callable[[Buffer], Awaitable[None]]]
+_T_OnChunkSent = Optional[Callable[[Byteish], Awaitable[None]]]
 _T_OnHeadersSent = Optional[Callable[["CIMultiDict[str]"], Awaitable[None]]]
 
 
@@ -100,7 +101,7 @@ class StreamWriter(AbstractStreamWriter):
             "Cannot write after a compressed write was cancelled"
         )
 
-    def _write(self, chunk: Buffer) -> None:
+    def _write(self, chunk: Byteish) -> None:
         size = len(chunk)
         self.buffer_size += size
         self.output_size += size
@@ -109,7 +110,7 @@ class StreamWriter(AbstractStreamWriter):
             raise ClientConnectionResetError("Cannot write to closing transport")
         transport.write(chunk)
 
-    def _writelines(self, chunks: Iterable[Buffer]) -> None:
+    def _writelines(self, chunks: Iterable[Byteish]) -> None:
         size = 0
         for chunk in chunks:
             size += len(chunk)
@@ -123,12 +124,12 @@ class StreamWriter(AbstractStreamWriter):
         else:
             transport.writelines(chunks)
 
-    def _write_chunked_payload(self, chunk: Buffer) -> None:
+    def _write_chunked_payload(self, chunk: Byteish) -> None:
         """Write a chunk with proper chunked encoding."""
         chunk_len_pre = f"{len(chunk):x}\r\n".encode("ascii")
         self._writelines((chunk_len_pre, chunk, b"\r\n"))
 
-    def _send_headers_with_payload(self, chunk: Buffer, is_eof: bool) -> None:
+    def _send_headers_with_payload(self, chunk: Byteish, is_eof: bool) -> None:
         """Send buffered headers with payload, coalescing into single write."""
         # Mark headers as written
         self._headers_written = True
@@ -161,7 +162,7 @@ class StreamWriter(AbstractStreamWriter):
             self._write(headers_buf)
 
     async def write(
-        self, chunk: Buffer, *, drain: bool = True, LIMIT: int = 0x10000
+        self, chunk: Byteish, *, drain: bool = True, LIMIT: int = 0x10000
     ) -> None:
         """
         Writes chunk of data to a stream.
