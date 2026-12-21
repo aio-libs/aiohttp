@@ -300,8 +300,10 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.4.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
+        # Later versions install PyPy 8.1.1: https://github.com/pypy/pypy/issues/5850
+        version: 0.13.14
         python-version: ${{ matrix.pyver }}
         activate-environment: true
         enable-cache: true
@@ -316,6 +318,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -352,6 +356,7 @@ jobs:
             steps.python-install.outputs.python-version
           }}
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
       uses: codecov/codecov-action@v7
@@ -359,6 +364,7 @@ jobs:
         files: ./junit.xml
         report_type: test_results
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
 
   test-mobile:
     name: Test (${{ matrix.config.platform }}, ${{ matrix.pyver }}, ${{ matrix.config.os }})
@@ -386,7 +392,7 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.4.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
         python-version: ${{ matrix.pyver }}
         activate-environment: true
@@ -416,7 +422,7 @@ jobs:
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
     - name: Install cibuildwheel
-      run: uv pip install cibuildwheel==3.4.1
+      run: uv pip install cibuildwheel==4.4.0
     - name: Build wheels and test
       # cibuildwheel normally uses grouping in its outputs for its build/test steps. But the loading time when
       # expanding large groups in GitHub Actions is very high. So by unsetting GITHUB_ACTIONS, cibuildwheel does
@@ -459,7 +465,7 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.4.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
         python-version: ${{ matrix.pyver }}
         activate-environment: true
@@ -472,6 +478,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -487,6 +495,7 @@ jobs:
         files: ./coverage.xml
         flags: Autobahn
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
       uses: codecov/codecov-action@v7
@@ -494,6 +503,7 @@ jobs:
         files: ./junit.xml
         report_type: test_results
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
 
   benchmark:
     name: Benchmark
@@ -563,7 +573,7 @@ jobs:
         done
         exit 1
     - name: Run benchmarks
-      uses: CodSpeedHQ/action@v5.8.0
+      uses: CodSpeedHQ/action@v5.8.2
       with:
         mode: instrumentation
         run: >-
@@ -841,7 +851,7 @@ jobs:
       # Confusingly, this action also supports updating releases, not
       # just creating them. This is what we want here, since we've manually
       # created the release above.
-      uses: softprops/action-gh-release@v3.0.4
+      uses: softprops/action-gh-release@v3.0.6
       with:
         # dist/ contains the built packages plus the Sigstore signatures
         # and certificates emitted alongside them by the signing step above.

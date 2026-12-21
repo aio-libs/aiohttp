@@ -11,10 +11,12 @@ from typing import Any, Final, Generic, Literal, Self, overload
 from multidict import CIMultiDict
 
 from . import hdrs
+from ._websocket.helpers import validate_close_args
 from ._websocket.reader import WebSocketDataQueue
 from .abc import AbstractStreamWriter
 from .client_exceptions import WSMessageTypeError
 from .helpers import (
+    DEBUG,
     DEFAULT_CHUNK_SIZE,
     calculate_timeout_when,
     frozen_dataclass_decorator,
@@ -157,7 +159,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
         self._need_heartbeat_reset = False
 
     def _reset_heartbeat(self) -> None:
-        if self._heartbeat is None:
+        if self._heartbeat is None or self._closed:
             return
         self._cancel_pong_response_cb()
         req = self._req
@@ -535,6 +537,8 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
 
         if self._closed:
             return False
+        if DEBUG:
+            validate_close_args(code, message)
         self._set_closed()
 
         try:

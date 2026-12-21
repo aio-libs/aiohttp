@@ -829,7 +829,9 @@ and :ref:`aiohttp-web-signals` handlers::
 
             .. versionadded:: 3.12
 
-   .. method:: del_cookie(name, *, path='/', domain=None)
+   .. method:: del_cookie(name, *, path='/', domain=None, \
+                          secure=None, httponly=None, samesite=None, \
+                          partitioned=None)
 
       Deletes cookie.
 
@@ -838,6 +840,20 @@ and :ref:`aiohttp-web-signals` handlers::
       :param str domain: optional cookie domain
 
       :param str path: optional cookie path, ``'/'`` by default
+
+      :param bool secure: optional ``Secure`` attribute, see :meth:`set_cookie`
+
+      :param bool httponly: optional ``HttpOnly`` attribute, see
+                            :meth:`set_cookie`
+
+      :param str samesite: optional ``SameSite`` attribute, see
+                           :meth:`set_cookie`
+
+      :param bool partitioned: ``True`` to delete a partitioned cookie.
+                               Available in Python 3.14+.
+                               Browsers store partitioned cookies separately
+                               from other cookies, so the attribute must
+                               match the one used when setting the cookie.
 
    .. attribute:: content_length
 
@@ -984,7 +1000,7 @@ and :ref:`aiohttp-web-signals` handlers::
 
    The response class used to send files, inherited from :class:`StreamResponse`.
 
-   Supports the ``Content-Range`` and ``If-Range`` HTTP Headers in requests.
+   Supports the ``Range`` and ``If-Range`` request headers for a single byte range.
 
    The actual :attr:`body` sending happens in overridden :meth:`~StreamResponse.prepare`.
 
@@ -1977,6 +1993,13 @@ Application and Router
       Shortcut for adding a DELETE handler. Calls the :meth:`add_route` with \
       ``method`` equals to ``'DELETE'``.
 
+   .. method:: add_query(path, handler, **kwargs)
+
+      Shortcut for adding a QUERY handler. Calls the :meth:`add_route` with \
+      ``method`` equals to ``'QUERY'``.
+
+      .. versionadded:: 3.15
+
    .. method:: add_view(path, handler, **kwargs)
 
       Shortcut for adding a class-based view handler. Calls the \
@@ -2628,6 +2651,14 @@ The definition is created by functions like :func:`get` or
 
    .. versionadded:: 2.3
 
+.. function:: query(path, handler, *, name=None, expect_handler=None)
+   :canonical: aiohttp.web_routedef.query
+
+   Return :class:`RouteDef` for processing ``QUERY`` requests. See
+   :meth:`UrlDispatcher.add_query` for information about parameters.
+
+   .. versionadded:: 3.15
+
 .. function:: view(path, handler, *, name=None, expect_handler=None)
    :canonical: aiohttp.web_routedef.view
 
@@ -2740,6 +2771,14 @@ A routes table definition used for describing routes by decorators
       Add a new :class:`RouteDef` item for registering ``DELETE`` web-handler.
 
       See :meth:`UrlDispatcher.add_delete` for information about parameters.
+
+   .. decoratormethod:: query(path, *, name=None, expect_handler=None)
+
+      Add a new :class:`RouteDef` item for registering ``QUERY`` web-handler.
+
+      See :meth:`UrlDispatcher.add_query` for information about parameters.
+
+      .. versionadded:: 3.15
 
    .. decoratormethod:: view(path, *, name=None, expect_handler=None)
 

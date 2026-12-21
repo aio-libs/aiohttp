@@ -24,6 +24,7 @@ cdef int COMPRESSED_TRUE
 
 cdef object UNPACK_LEN3
 cdef object UNPACK_CLOSE_CODE
+cdef object validate_close
 cdef object TUPLE_NEW
 
 cdef object WSMsgType
@@ -38,7 +39,6 @@ cdef object WSMessageClose
 cdef object WS_MSG_TYPE_TEXT
 cdef object WS_MSG_TYPE_BINARY
 
-cdef set ALLOWED_CLOSE_CODES
 cdef set MESSAGE_TYPES_WITH_CONTENT
 
 cdef tuple EMPTY_FRAME

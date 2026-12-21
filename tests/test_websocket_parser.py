@@ -934,6 +934,46 @@ def test_set_max_msg_size_raises_limit(out: WebSocketDataQueue) -> None:
     assert out._buffer[0] == WSMessageText(data="a" * 1000, size=1000, extra="")
 
 
+@pytest.mark.parametrize(
+    "pending",
+    (
+        b"",
+        PACK_LEN1(WSMsgType.CONTINUATION, 126),
+        build_frame(b"ping", WSMsgType.PING)[:-1],
+    ),
+    ids=("between_frames", "partial_header", "partial_ping"),
+)
+def test_set_max_msg_size_rejects_buffered_fragments(
+    out: WebSocketDataQueue, pending: bytes
+) -> None:
+    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    parser._feed_data(build_frame(b"hello", WSMsgType.TEXT, is_fin=False) + pending)
+
+    parser.set_max_msg_size(4)
+
+    exc = out.exception()
+    assert isinstance(exc, WebSocketError)
+    assert exc.code == WSCloseCode.MESSAGE_TOO_BIG
+    assert str(exc) == "Message size 5 exceeds limit 4"
+    assert not out._buffer
+
+
+@pytest.mark.parametrize("limit", (0, 7))
+def test_set_max_msg_size_excludes_interleaved_ping(
+    out: WebSocketDataQueue, limit: int
+) -> None:
+    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    ping = build_frame(b"ping", WSMsgType.PING)
+    parser._feed_data(build_frame(b"hello", WSMsgType.TEXT, is_fin=False) + ping[:-1])
+
+    parser.set_max_msg_size(limit)
+    parser._feed_data(ping[-1:] + build_frame(b"!", WSMsgType.CONTINUATION))
+
+    assert out.exception() is None
+    assert out._buffer[0] == WSMessagePing(data=b"ping", size=4, extra="")
+    assert out._buffer[1] == WSMessageText(data="hello!", size=6, extra="")
+
+
 def test_set_max_msg_size_rejects_frame_in_progress(out: WebSocketDataQueue) -> None:
     parser = WebSocketReader(out, 4 * 1024 * 1024, compress=False, decode_text=True)
     frame = build_frame(b"a" * 1024, WSMsgType.TEXT)
@@ -946,6 +986,44 @@ def test_set_max_msg_size_rejects_frame_in_progress(out: WebSocketDataQueue) -> 
     assert exc.code == WSCloseCode.MESSAGE_TOO_BIG
     assert str(exc) == "Message size 1024 exceeds limit 256"
     assert parser.feed_data(frame[100:]) == (True, frame[100:])
+    assert not out._buffer
+
+
+@pytest.mark.parametrize("limit", (4, 7, 8))
+def test_set_max_msg_size_during_continuation(
+    out: WebSocketDataQueue, limit: int
+) -> None:
+    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    parser._feed_data(build_frame(b"hello", WSMsgType.TEXT, is_fin=False))
+    frame = build_frame(b"!!", WSMsgType.CONTINUATION)
+    parser._feed_data(frame[:-1])
+
+    parser.set_max_msg_size(limit)
+
+    if limit > 7:
+        assert out.exception() is None
+        parser._feed_data(frame[-1:])
+        assert out._buffer[0] == WSMessageText(data="hello!!", size=7, extra="")
+    else:
+        exc = out.exception()
+        assert isinstance(exc, WebSocketError)
+        assert exc.code == WSCloseCode.MESSAGE_TOO_BIG
+        assert str(exc) == f"Message size 7 exceeds limit {limit}"
+
+
+def test_set_max_msg_size_in_progress_above_ssize_t_max(
+    out: WebSocketDataQueue,
+) -> None:
+    parser = WebSocketReader(out, 0, compress=False, decode_text=True)
+    parser._feed_data(build_frame(b"a", WSMsgType.TEXT, is_fin=False))
+    parser._feed_data(PACK_LEN3(0x80 | WSMsgType.CONTINUATION, 127, sys.maxsize))
+
+    parser.set_max_msg_size(256)
+
+    exc = out.exception()
+    assert isinstance(exc, WebSocketError)
+    assert exc.code == WSCloseCode.MESSAGE_TOO_BIG
+    assert str(exc) == f"Message size {sys.maxsize + 1} exceeds limit 256"
     assert not out._buffer
 
 

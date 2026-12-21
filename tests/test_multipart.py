@@ -7,6 +7,7 @@ import json
 import pathlib
 import sys
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
 from typing import Self
 from unittest import mock
@@ -17,14 +18,17 @@ from multidict import CIMultiDict
 import aiohttp
 from aiohttp import payload
 from aiohttp.abc import AbstractStreamWriter
+from aiohttp.base_protocol import BaseProtocol
 from aiohttp.compression_utils import ZLibBackend
 from aiohttp.hdrs import (
     CONTENT_DISPOSITION,
     CONTENT_ENCODING,
+    CONTENT_LENGTH,
     CONTENT_TRANSFER_ENCODING,
     CONTENT_TYPE,
 )
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE, HeadersDictProxy, parse_mimetype
+from aiohttp.http_exceptions import BadHttpMessage, LineTooLong
 from aiohttp.multipart import (
     _QP_BLOCK_SIZE,
     BodyPartReader,
@@ -158,6 +162,15 @@ class TestMultipartResponseWrapper:
         assert m_stream.next.called
         assert m_resp.release.called
 
+    async def test_aiter(self) -> None:
+        m_resp = mock.create_autospec(aiohttp.ClientResponse, spec_set=True)
+        m_stream = mock.create_autospec(MultipartReader, spec_set=True)
+        wrapper = MultipartResponseWrapper(m_resp, m_stream)
+        first = object()
+        m_stream.next.side_effect = [first, None]
+        m_stream.at_eof.return_value = False
+        assert [part async for part in wrapper] == [first]
+
 
 class TestPartReader:
     async def test_next(self) -> None:
@@ -193,6 +206,23 @@ class TestPartReader:
             obj._at_eof = True
             result = await obj.read_chunk()
         assert b"" == result
+
+    async def test_readline_at_eof(self) -> None:
+        with Stream(b"--:") as stream:
+            d = HeadersDictProxy(CIMultiDict())
+            obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
+            obj._at_eof = True
+            result = await obj.readline()
+            assert result == b""
+            assert await stream.read() == BOUNDARY
+
+    async def test_read_chunk_truncated_content_length(self) -> None:
+        d = HeadersDictProxy(CIMultiDict({CONTENT_LENGTH: "100"}))
+        with Stream(b"0123456789") as stream:
+            obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
+            with pytest.raises(ValueError):
+                await obj.read_chunk()
+            assert obj.at_eof()
 
     async def test_read_chunk_without_content_length(self) -> None:
         with Stream(b"Hello, world!\r\n--:") as stream:
@@ -774,6 +804,28 @@ class TestPartReader:
             assert b"" == result
             assert obj.at_eof()
 
+    @pytest.mark.parametrize(
+        ("data", "lines"),
+        (
+            pytest.param(b"", [], id="empty-stream"),
+            pytest.param(
+                b"Hello\r\nworld!\r\n",
+                [b"Hello\r\n", b"world!\r\n"],
+                id="after-last-line",
+            ),
+        ),
+    )
+    async def test_readline_without_boundary(
+        self, data: bytes, lines: list[bytes]
+    ) -> None:
+        with Stream(data) as stream:
+            d = HeadersDictProxy(CIMultiDict())
+            obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
+            for line in lines:
+                assert await obj.readline() == line
+            assert await obj.readline() == b""
+            assert obj.at_eof()
+
     async def test_release(self) -> None:
         with Stream(b"Hello,\r\n--:\r\n\r\nworld!\r\n--:--") as stream:
             d = HeadersDictProxy(CIMultiDict())
@@ -837,6 +889,12 @@ class TestMultipartReader:
             resp = Response(h, stream)
             with pytest.raises(ValueError):
                 aiohttp.MultipartReader.from_response(resp)  # type: ignore[arg-type]
+
+    def test_missing_boundary(self) -> None:
+        h = HeadersDictProxy(CIMultiDict({CONTENT_TYPE: "multipart/mixed"}))
+        with Stream(b"") as stream:
+            with pytest.raises(ValueError, match="boundary missed"):
+                aiohttp.MultipartReader(h, stream)
 
     def test_dispatch(self) -> None:
         h = HeadersDictProxy(CIMultiDict({CONTENT_TYPE: "text/plain"}))
@@ -920,6 +978,16 @@ class TestMultipartReader:
                 stream,
             )
             with pytest.raises(ValueError):
+                await reader.next()
+
+    async def test_read_boundary_invalid_line(self) -> None:
+        with Stream(b"--:\r\nContent-Length: 1\r\n\r\nx\r\nJUNK\r\n") as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+            )
+            await reader.next()
+            with pytest.raises(ValueError, match="Invalid boundary"):
                 await reader.next()
 
     async def test_read_boundary_across_chunks(self) -> None:
@@ -1137,6 +1205,16 @@ class TestMultipartReader:
             assert first.at_eof()
             assert not second.at_eof()
 
+    async def test_reading_prelude_too_long(self) -> None:
+        with Stream(b"\n" * 11 + b"--:\r\n\r\ntest\r\n--:--") as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+                max_field_size=10,
+            )
+            with pytest.raises(BadHttpMessage, match="preamble is longer than 10"):
+                await reader.next()
+
     async def test_read_empty_body_part(self) -> None:
         with Stream(b"--:\r\n\r\n--:--") as stream:
             reader = aiohttp.MultipartReader(
@@ -1163,6 +1241,90 @@ class TestMultipartReader:
                 body_parts.append(await part.read())
 
         assert body_parts == [b""]
+
+    @pytest.mark.parametrize(
+        "epilogue", (b"", b"\r\n"), ids=("no-epilogue", "empty-epilogue")
+    )
+    async def test_read_part_after_nested_multipart(self, epilogue: bytes) -> None:
+        protocol = mock.create_autospec(
+            BaseProtocol, spec_set=True, instance=True, _reading_paused=False
+        )
+        stream = StreamReader(
+            protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
+        )
+        # max_field_size limits the header lines and the preamble, not the
+        # 74-byte boundary lines or the 130-byte line of the epilogue.
+        boundary = b"b" * 70
+        stream.feed_data(
+            b"--" + boundary + b"\r\n"
+            b"Content-Type: multipart/mixed; boundary=inner\r\n"
+            b"\r\n"
+            b"--inner\r\n"
+            b"\r\n"
+            b"nested\r\n"
+            b"--inner--\r\n" + epilogue + b"--" + boundary + b"\r\n"
+            b'Content-Disposition: attachment; filename="sibling.txt"\r\n'
+            b"Content-Type: text/plain\r\n"
+            b"\r\n"
+            b"sibling\r\n"
+            b"--" + boundary + b"--\r\n"
+            b"epilogue\r\n" + b"a" * 128 + b"\r\n"
+        )
+        stream.feed_eof()
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: f"multipart/mixed; boundary={boundary.decode()}"},
+            stream,
+            max_field_size=64,
+        )
+        nested = await reader.next()
+        assert isinstance(nested, MultipartReader)
+        part = await nested.next()
+        assert isinstance(part, BodyPartReader)
+        assert await part.read() == b"nested"
+        assert await nested.next() is None
+
+        sibling = await reader.next()
+        assert isinstance(sibling, BodyPartReader)
+        assert list(sibling.headers) == [CONTENT_DISPOSITION, CONTENT_TYPE]
+        assert sibling.filename == "sibling.txt"
+        assert await sibling.read() == b"sibling"
+        assert await reader.next() is None
+
+    async def test_read_part_after_nested_multipart_header_too_long(self) -> None:
+        protocol = mock.create_autospec(
+            BaseProtocol, spec_set=True, instance=True, _reading_paused=False
+        )
+        stream = StreamReader(
+            protocol, DEFAULT_CHUNK_SIZE, loop=asyncio.get_running_loop()
+        )
+        # Content-Length keeps the nested part from buffering past its own end.
+        stream.feed_data(
+            b"--outer\r\n"
+            b"Content-Type: multipart/mixed; boundary=inner\r\n"
+            b"\r\n"
+            b"--inner\r\n"
+            b"Content-Length: 6\r\n"
+            b"\r\n"
+            b"nested\r\n"
+            b"--inner--\r\n"
+            b"--outer\r\n"
+            b"X-Long: " + b"a" * 64
+        )
+        rest_of_line = b"a" * 64 + b"\r\n"
+        stream.feed_data(rest_of_line)
+        stream.feed_eof()
+        reader = aiohttp.MultipartReader(
+            {CONTENT_TYPE: "multipart/mixed; boundary=outer"},
+            stream,
+            max_field_size=64,
+        )
+        nested = await reader.next()
+        assert isinstance(nested, MultipartReader)
+        # The nested reader reads X-Long ahead, so it has to apply the limit
+        # itself, and give up without reading the rest of the line.
+        with pytest.raises(LineTooLong, match="Got more than 64 bytes"):
+            await reader.next()
+        assert stream.read_nowait() == rest_of_line
 
     async def test_read_form_default_encoding(self) -> None:
         with Stream(
@@ -1191,6 +1353,7 @@ class TestMultipartReader:
             field1 = await reader.next()
             assert isinstance(field1, BodyPartReader)
             assert field1.name == "field1"
+            assert list(field1.headers) == [CONTENT_DISPOSITION]
             assert field1.get_charset("default") == "ascii"
             field2 = await reader.next()
             assert isinstance(field2, BodyPartReader)
@@ -1200,6 +1363,45 @@ class TestMultipartReader:
             assert isinstance(field3, BodyPartReader)
             assert field3.name == "field3"
             assert field3.get_charset("default") == "ascii"
+
+    async def test_read_form_default_encoding_boundary_without_colon(self) -> None:
+        with Stream(
+            b"--WebKitFormBoundary\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"ascii"
+            b"\r\n"
+            b"--WebKitFormBoundary\r\n"
+            b'Content-Disposition: form-data; name="field1"\r\n\r\n'
+            b"foo"
+            b"\r\n"
+            b"--WebKitFormBoundary--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/form-data;boundary=WebKitFormBoundary"},
+                stream,
+            )
+            field1 = await reader.next()
+            assert isinstance(field1, BodyPartReader)
+            assert field1.name == "field1"
+            assert list(field1.headers) == [CONTENT_DISPOSITION]
+            assert field1.get_charset("default") == "ascii"
+            assert await field1.read() == b"foo"
+            assert await reader.next() is None
+
+    async def test_read_form_default_encoding_as_last_part(self) -> None:
+        with Stream(
+            b"--WebKitFormBoundary\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"ascii"
+            b"\r\n"
+            b"--WebKitFormBoundary--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: "multipart/form-data;boundary=WebKitFormBoundary"},
+                stream,
+            )
+            assert await reader.next() is None
+            assert reader.at_eof()
 
     async def test_read_form_invalid_default_encoding(self) -> None:
         with Stream(
@@ -1218,6 +1420,74 @@ class TestMultipartReader:
             )
             with pytest.raises(RuntimeError, match="Invalid default charset"):
                 await reader.next()
+
+    async def test_read_form_invalid_default_encoding_not_read_in_full(self) -> None:
+        boundary = b":" * 70
+        value = b"x" * 2**20
+        body = (
+            b"--%b\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"%b"
+            b"\r\n"
+            b"--%b--\r\n"
+        ) % (boundary, value, boundary)
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: f'multipart/form-data;boundary="{boundary.decode()}"'},
+                stream,
+            )
+            with pytest.raises(RuntimeError, match="Invalid default charset"):
+                await reader.next()
+            assert len(await stream.read()) > len(value) - 256
+
+    async def test_read_form_default_encoding_long_boundary(self) -> None:
+        boundary = b":" * 70
+        body = (
+            b"--%b\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"ascii"
+            b"\r\n"
+            b"--%b\r\n"
+            b'Content-Disposition: form-data; name="field1"\r\n\r\n'
+            b"foo"
+            b"\r\n"
+            b"--%b--\r\n"
+        ) % (boundary, boundary, boundary)
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: f'multipart/form-data;boundary="{boundary.decode()}"'},
+                stream,
+            )
+            field1 = await reader.next()
+            assert isinstance(field1, BodyPartReader)
+            assert field1.name == "field1"
+            assert field1.get_charset("default") == "ascii"
+
+    async def test_read_form_default_encoding_split_across_reads(self) -> None:
+        class TwoByteReadStream(Stream):
+            async def read(self, size: int | None = None) -> bytes:
+                assert size is not None and size >= 2
+                return await super().read(2)
+
+        with TwoByteReadStream(
+            b"--:\r\n"
+            b'Content-Disposition: form-data; name="_charset_"\r\n\r\n'
+            b"ascii"
+            b"\r\n"
+            b"--:\r\n"
+            b'Content-Disposition: form-data; name="field1"\r\n\r\n'
+            b"foo"
+            b"\r\n"
+            b"--:--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/form-data;boundary=":"'},
+                stream,
+            )
+            field1 = await reader.next()
+            assert isinstance(field1, BodyPartReader)
+            assert field1.name == "field1"
+            assert field1.get_charset("default") == "ascii"
 
 
 async def test_writer(writer: aiohttp.MultipartWriter) -> None:
@@ -1418,6 +1688,40 @@ def test_writer_serialize_with_content_encoding_unknown(
         writer.append("Time to Relax!", {CONTENT_ENCODING: "snappy"})
 
 
+@pytest.mark.parametrize("keeps_writing", (True, False))
+async def test_writer_compressed_part_write_cancelled(
+    keeps_writing: bool,
+    buf: bytearray,
+    stream: AbstractStreamWriter,
+    writer: aiohttp.MultipartWriter,
+    slow_executor: ThreadPoolExecutor,
+) -> None:
+    """Cancelling compress() loses its output, so the part must not continue."""
+
+    class CancelledWritePayload(payload.BytesPayload):
+        async def write(self, writer: AbstractStreamWriter) -> None:
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0):
+                    await writer.write(self._value)
+            if keeps_writing:
+                await writer.write(b"more")
+
+    asyncio.get_running_loop().set_default_executor(slow_executor)
+    writer.append_payload(
+        CancelledWritePayload(b"data" * 4096, headers={CONTENT_ENCODING: "deflate"})
+    )
+
+    with pytest.raises(
+        aiohttp.ClientConnectionResetError, match="compressed write was cancelled"
+    ):
+        await writer.write(stream)
+    assert bytes(buf) == (
+        b"--:\r\n"
+        b"Content-Type: application/octet-stream\r\n"
+        b"Content-Encoding: deflate\r\n\r\n"
+    )
+
+
 async def test_writer_with_content_transfer_encoding_base64(
     buf: bytearray, stream: AbstractStreamWriter, writer: aiohttp.MultipartWriter
 ) -> None:
@@ -1531,6 +1835,10 @@ class TestMultipartWriter:
         assert 1 == len(writer)
         part = writer._parts[0][0]
         assert part.headers[CONTENT_TYPE] == "test/passed"
+
+    def test_size_of_encoded_part(self, writer: aiohttp.MultipartWriter) -> None:
+        writer.append("hello", {CONTENT_TRANSFER_ENCODING: "base64"})
+        assert writer.size is None
 
     def test_append_multipart(self, writer: aiohttp.MultipartWriter) -> None:
         subwriter = aiohttp.MultipartWriter(boundary=":")

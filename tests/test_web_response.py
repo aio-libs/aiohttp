@@ -16,6 +16,7 @@ from multidict import CIMultiDict, CIMultiDictProxy, MultiDict
 
 from aiohttp import HttpVersion, HttpVersion10, HttpVersion11, hdrs, web
 from aiohttp.abc import AbstractStreamWriter
+from aiohttp.client_exceptions import ClientConnectionResetError
 from aiohttp.helpers import ETag, HeadersDictProxy
 from aiohttp.http_writer import StreamWriter, _serialize_headers
 from aiohttp.multipart import BodyPartReader, MultipartWriter
@@ -1027,6 +1028,58 @@ async def test_prepare_calls_signal() -> None:
     sig.assert_called_with(req, resp)
 
 
+async def test_prepare_failure_leaves_response_unprepared(
+    buf: bytearray, writer: AbstractStreamWriter
+) -> None:
+    app = mock.create_autospec(web.Application, spec_set=True)
+    sig = mock.AsyncMock(side_effect=(RuntimeError("boom"), None))
+    app.on_response_prepare = aiosignal.Signal(app)
+    app.on_response_prepare.append(sig)
+    req = make_request("GET", "/", app=app, writer=writer)
+    resp = web.StreamResponse()
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await resp.prepare(req)
+
+    assert not resp.prepared
+    assert resp.task is None
+    assert not buf
+    with pytest.raises(RuntimeError, match=r"Cannot call write\(\) before prepare\(\)"):
+        await resp.write(b"data")
+
+    assert await resp.prepare(req) is writer
+    assert buf.startswith(b"HTTP/1.1 200 OK\r\n")
+
+
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_prepare_cancelled_during_compression(
+    buf: bytearray, writer: AbstractStreamWriter, slow_executor: ThreadPoolExecutor
+) -> None:
+    req = make_request("GET", "/", writer=writer)
+    body_thread_size = 1024
+    body = b"answer" * body_thread_size
+    resp = web.Response(
+        body=body, zlib_executor_size=body_thread_size, zlib_executor=slow_executor
+    )
+    resp.enable_compression(web.ContentCoding.gzip)
+
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0):
+            await resp.prepare(req)
+
+    assert not resp.prepared
+    assert not buf
+
+    await resp.prepare(req)
+    await resp.write_eof()
+
+    headers, _, payload = bytes(buf).partition(b"\r\n\r\n")
+    assert headers.startswith(b"HTTP/1.1 200 OK\r\n")
+    assert b"Content-Encoding: gzip\r\n" in headers
+    assert f"Content-Length: {len(payload)}\r\n".encode() in headers
+    assert gzip.decompress(payload) == body
+
+
 # Response class
 
 
@@ -1746,6 +1799,49 @@ async def test_passing_cimultidict_to_web_response_not_mutated(
     await resp.prepare(req)
     assert resp.content_length == 6
     assert not headers
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "discarded"),
+    (
+        ("HEAD", 200, True),
+        ("GET", 103, True),
+        ("GET", 204, True),
+        ("GET", 304, True),
+        ("GET", 101, False),
+        ("CONNECT", 200, False),
+        ("CONNECT", 204, False),
+    ),
+)
+async def test_stream_response_write_discarded_for_empty_body(
+    method: str, status: int, discarded: bool
+) -> None:
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    req = make_request(method, "/", writer=writer)
+    resp = web.StreamResponse(status=status)
+    await resp.prepare(req)
+    await resp.write(b"data")
+    await resp.write_eof(b"tail")
+
+    if discarded:
+        writer.write.assert_not_called()
+        writer.write_eof.assert_awaited_once_with(b"")
+    else:
+        writer.write.assert_awaited_once_with(b"data")
+        writer.write_eof.assert_awaited_once_with(b"tail")
+
+
+async def test_stream_response_discarded_write_after_connection_lost() -> None:
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    req = make_request("HEAD", "/", writer=writer)
+    resp = web.StreamResponse()
+    await resp.prepare(req)
+    await resp.write(b"data")
+
+    req._protocol.transport = None
+    with pytest.raises(ClientConnectionResetError):
+        await resp.write(b"data")
+    writer.write.assert_not_called()
 
 
 async def test_stream_response_sends_headers_immediately() -> None:
