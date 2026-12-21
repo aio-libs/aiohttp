@@ -1,0 +1,3 @@
+Added raw traffic logging for protocol-level debugging, enabled by setting the
+``AIOHTTP_RAW_LOG`` environment variable and the ``'aiohttp.raw'`` logger
+-- by :user:`Pratricia`.
