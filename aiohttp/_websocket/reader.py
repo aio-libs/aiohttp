@@ -270,7 +270,7 @@ class WebSocketReader:
             >= self._max_msg_size - len(self._partial)
         ):
             self._set_msg_size_error(
-                self._frame_payload_len
+                int(self._frame_payload_len)
                 + int(self._payload_bytes_to_read)
                 + len(self._partial)
             )

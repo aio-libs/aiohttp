@@ -6,7 +6,7 @@ requires = [
     "setuptools >= 77.0",
     # Used for mypyc compilation.
     # Mobile platforms have no wheels for mypy's compiled dependencies.
-    "mypy >= 2.3 ; platform_python_implementation == 'CPython' and sys_platform != 'ios' and sys_platform != 'android'",
+    "mypy >= 2.5 ; platform_python_implementation == 'CPython' and sys_platform != 'ios' and sys_platform != 'android'",
 ]
 build-backend = "setuptools.build_meta"
 
