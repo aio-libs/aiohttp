@@ -116,14 +116,14 @@ jinja2==3.1.6
     #   towncrier
 librt==0.17.0
     # via mypy
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via
     #   mdit-py-plugins
     #   myst-parser
     #   rich
 markupsafe==3.0.4
     # via jinja2
-mdit-py-plugins==0.7.0
+mdit-py-plugins==0.8.0
     # via myst-parser
 mdurl==0.1.2
     # via markdown-it-py
@@ -141,7 +141,7 @@ mypy-extensions==1.2.0
     # via
     #   librt
     #   mypy
-myst-parser==5.2.0
+myst-parser==5.2.1
     # via -r requirements/doc.in
 nodeenv==1.12.0
     # via pre-commit
