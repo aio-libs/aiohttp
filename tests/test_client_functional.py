@@ -6061,7 +6061,15 @@ async def test_amazon_like_cookie_scenario(aiohttp_client: AiohttpClient) -> Non
 
     async with (
         aiohttp.TCPConnector(resolver=resolver, force_close=True) as connector,
-        aiohttp.ClientSession(connector=connector) as session,
+        aiohttp.ClientSession(
+            connector=connector,
+            # The real site is HTTPS; the test server is plain HTTP, so
+            # treat the origin as secure or its Secure cookies are
+            # rejected as they would be from an insecure origin.
+            cookie_jar=aiohttp.CookieJar(
+                treat_as_secure_origin=[f"http://www.amazon.it:{port}"]
+            ),
+        ) as session,
     ):
         # Make request to www.amazon.it which will resolve to
         # 127.0.0.1:port. This allows cookies for both .amazon.it

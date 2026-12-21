@@ -486,6 +486,15 @@ class CookieJar(AbstractCookieJar):
             # Don't accept cookies from IPs
             return
 
+        # Cookies supplied by the caller without a response URL are shared
+        # cookies and are trusted; the rules below only apply to cookies
+        # set by a server response (or scoped to one by the caller).
+        from_server = hostname is not None
+        secure_origin = response_url.scheme in ("https", "wss")
+        if not secure_origin and self._treat_as_secure_origin:
+            with contextlib.suppress(ValueError):
+                secure_origin = response_url.origin() in self._treat_as_secure_origin
+
         if isinstance(cookies, Mapping):
             cookies = cookies.items()
 
@@ -499,6 +508,10 @@ class CookieJar(AbstractCookieJar):
                 cookie = cast("Morsel[str]", cookie.copy())
 
             domain = cookie["domain"]
+            # The attributes as sent, before normalization, for the
+            # __Host- prefix check below.
+            raw_domain = domain
+            raw_path = cookie["path"]
 
             # ignore domains with trailing dots
             if domain and domain[-1] == ".":
@@ -531,6 +544,31 @@ class CookieJar(AbstractCookieJar):
                 domain = hostname
             else:
                 host_only = False
+
+            if from_server:
+                # Strict Secure cookies and cookie name prefixes
+                # (draft-ietf-httpbis-rfc6265bis): a Secure cookie may
+                # only be set from a secure origin, an insecure origin
+                # may not overwrite or delete an existing Secure cookie,
+                # and __Secure-/__Host- names carry attribute
+                # requirements that a weaker origin cannot satisfy.
+                # Prefix matching is case-insensitive so that a server
+                # which compares names case-insensitively cannot be
+                # confused by a differently-cased twin.
+                lower_name = name.lower()
+                if cookie["secure"] and not secure_origin:
+                    continue
+                if lower_name.startswith("__secure-") and not cookie["secure"]:
+                    continue
+                if lower_name.startswith("__host-") and (
+                    not cookie["secure"] or raw_domain or raw_path != "/"
+                ):
+                    continue
+                if not secure_origin:
+                    bucket = self._cookies.get((domain, path))
+                    existing = None if bucket is None else bucket.get(name)
+                    if existing is not None and existing["secure"]:
+                        continue
 
             deadline: float | None = None
             if expiration is not None:

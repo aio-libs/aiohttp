@@ -1,0 +1,1 @@
+Fixed :class:`CookieJar` accepting ``Secure`` cookies from insecure origins, letting an insecure origin overwrite or delete an existing ``Secure`` cookie, and accepting ``__Secure-``/``__Host-`` prefixed cookies that do not meet the prefix requirements -- by :user:`Antoniarliando1`.

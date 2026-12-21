@@ -1308,8 +1308,8 @@ def test_update_cookies_from_headers() -> None:
 
     jar.update_cookies_from_headers(headers, url)
 
-    # Verify all cookies were added to the jar
-    assert len(jar) == 3
+    # The Secure cookie is rejected: it was set over plain HTTP.
+    assert len(jar) == 2
 
     # Check cookies available for HTTP URL (secure cookie should be filtered out)
     filtered_http: BaseCookie[str] = jar.filter_cookies(url)
@@ -1320,12 +1320,69 @@ def test_update_cookies_from_headers() -> None:
     assert filtered_http["user-pref"].value == "dark-mode"
     assert "tracking" not in filtered_http  # Secure cookie not available on HTTP
 
-    # Check cookies available for HTTPS URL (all cookies should be available)
+    # The rejected Secure cookie is not available over HTTPS either.
     url_https: URL = URL("https://example.com/path")
     filtered_https: BaseCookie[str] = jar.filter_cookies(url_https)
-    assert len(filtered_https) == 3
-    assert "tracking" in filtered_https
-    assert filtered_https["tracking"].value == "xyz789"
+    assert len(filtered_https) == 2
+    assert "tracking" not in filtered_https
+
+
+def test_insecure_origin_cannot_overwrite_secure_cookie() -> None:
+    jar = CookieJar()
+    https = URL("https://example.com/")
+    jar.update_cookies_from_headers(
+        ["session=secret; Secure; Path=/", "__Host-token=secret2; Secure; Path=/"],
+        https,
+    )
+    # A plain-HTTP response for the same host must not fixate either cookie,
+    # including by deleting it.
+    jar.update_cookies_from_headers(
+        [
+            "session=attacker; Path=/",
+            "__Host-token=attacker2; Path=/",
+        ],
+        URL("http://example.com/"),
+    )
+    jar.update_cookies_from_headers(
+        ["session=; Path=/; Max-Age=0"], URL("http://example.com/")
+    )
+    filtered = jar.filter_cookies(https)
+    assert filtered["session"].value == "secret"
+    assert filtered["__Host-token"].value == "secret2"
+    # The HTTPS origin itself may still rotate the cookie.
+    jar.update_cookies_from_headers(["session=rotated; Secure; Path=/"], https)
+    assert jar.filter_cookies(https)["session"].value == "rotated"
+
+
+@pytest.mark.parametrize(
+    "header,set_url",
+    [
+        ("s=evil; Secure; Path=/", "http://example.com/"),
+        ("__Secure-s=evil; Path=/", "https://example.com/"),
+        ("__secure-s=evil; Path=/", "https://example.com/"),
+        (
+            "__Host-s=evil; Secure; Domain=example.com; Path=/",
+            "https://sub.example.com/",
+        ),
+        ("__Host-s=evil; Secure; Path=/app", "https://example.com/app"),
+        ("__Host-s=evil; Secure", "https://example.com/"),
+        ("__Host-s=evil; Path=/", "https://example.com/"),
+    ],
+)
+def test_cookie_prefix_and_strict_secure_rejections(header: str, set_url: str) -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers([header], URL(set_url))
+    assert len(jar) == 0
+
+
+def test_valid_host_prefix_cookie_accepted() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(
+        ["__Host-token=ok; Secure; Path=/"], URL("https://example.com/")
+    )
+    assert jar.filter_cookies(URL("https://example.com/"))["__Host-token"].value == "ok"
+    # Host-only: not sent to a subdomain.
+    assert "__Host-token" not in jar.filter_cookies(URL("https://sub.example.com/"))
 
 
 def test_update_cookies_from_headers_duplicate_names() -> None:
