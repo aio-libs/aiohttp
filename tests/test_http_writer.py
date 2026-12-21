@@ -346,7 +346,7 @@ async def test_write_large_payload_deflate_compression_data_in_eof_writelines_al
     assert transport.writelines.called != transport.write.called  # type: ignore[attr-defined]
     if transport.writelines.called:  # type: ignore[attr-defined]
         chunks.extend(transport.writelines.mock_calls[0][1][0])  # type: ignore[attr-defined]
-    else:  # transport.write.called:  # type: ignore[attr-defined]
+    else:
         chunks.extend([c[1][0] for c in list(transport.write.mock_calls)])  # type: ignore[attr-defined]
     content = b"".join(chunks)
     assert ZLibBackend.decompress(content) == (b"data" * 4096) + payload

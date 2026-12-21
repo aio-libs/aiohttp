@@ -25,7 +25,10 @@ else:
     _MultiDict = MultiDict
     _MultiDictProxy = MultiDictProxy
 
-Byteish = Union[bytes, bytearray, memoryview]
+if TYPE_CHECKING:
+    Byteish = Union[bytes, bytearray, "memoryview[int] | memoryview[bytes]"]
+else:
+    Byteish = Union[bytes, bytearray, memoryview]
 JSONEncoder = Callable[[Any], str]
 JSONBytesEncoder = Callable[[Any], bytes]
 JSONDecoder = Callable[[str], Any]

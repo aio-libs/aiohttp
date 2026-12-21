@@ -13,7 +13,7 @@ from http import HTTPStatus
 from itertools import chain, cycle, islice
 from time import monotonic
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
+from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 
 import aiohappyeyeballs
 from aiohappyeyeballs import AddrInfoType, SocketFactoryType
@@ -54,12 +54,6 @@ try:
     import aiofastnet
 except ImportError:
     aiofastnet = None  # type: ignore[assignment]
-
-
-if sys.version_info >= (3, 12):
-    from collections.abc import Buffer
-else:
-    Buffer = Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
 
 if TYPE_CHECKING:
     import ssl
