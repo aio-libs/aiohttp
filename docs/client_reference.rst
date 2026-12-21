@@ -190,6 +190,8 @@ The client session supports the context manager protocol for self closing.
       is ``True`` (``False`` by default). See :ref:`aiohttp-client-proxy-support` for
       more information.
 
+      Both ``http://`` and ``https://`` proxy URLs are used.
+
       Get proxy credentials from ``~/.netrc`` file if present.
 
       Get HTTP Basic Auth credentials from :file:`~/.netrc` file if present.
