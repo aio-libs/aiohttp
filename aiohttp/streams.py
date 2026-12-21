@@ -396,14 +396,25 @@ class StreamReader:
         while not_enough:
             while self._buffer and not_enough:
                 offset = self._buffer_offset
-                ichar = self._buffer[0].find(separator, offset) + 1
+                n = -1
+                if chunk and seplen > 1:
+                    # The separator may straddle data already read and this chunk.
+                    # tail and head are each shorter than the separator, so a match
+                    # in tail + head must span both; n counts its bytes in head.
+                    tail = chunk[1 - seplen :]
+                    head = self._buffer[0][offset : offset + seplen - 1]
+                    ichar = (tail + head).find(separator)
+                    if ichar != -1:
+                        n = ichar + seplen - len(tail)
+                if n == -1:
+                    ichar = self._buffer[0].find(separator, offset)
+                    if ichar != -1:
+                        n = ichar - offset + seplen
                 # Read from current offset to found separator or to the end.
-                data = self._read_nowait_chunk(
-                    ichar - offset + seplen - 1 if ichar else -1
-                )
+                data = self._read_nowait_chunk(n)
                 chunk += data
                 chunk_size += len(data)
-                if ichar:
+                if n != -1:
                     not_enough = False
 
                 if chunk_size > max_size:
@@ -602,6 +613,7 @@ class EmptyStreamReader(StreamReader):  # lgtm [py/missing-call-to-init]
     def __init__(self) -> None:
         self._read_eof_chunk = False
         self.total_bytes = 0
+        self.total_compressed_bytes: int | None = None
 
     # Shadow the inherited slot with a property so the EMPTY_PAYLOAD singleton
     # can't be polluted with a per-response hook that would leak across
@@ -659,7 +671,12 @@ class EmptyStreamReader(StreamReader):  # lgtm [py/missing-call-to-init]
     async def read(self, n: int = -1) -> bytes:
         return b""
 
-    # TODO add async def readuntil
+    async def readuntil(
+        self, separator: bytes = b"\n", *, max_size: int | None = None
+    ) -> bytes:
+        if len(separator) == 0:
+            raise ValueError("Separator should be at least one-byte string")
+        return b""
 
     async def readany(self) -> bytes:
         return b""
@@ -732,7 +749,7 @@ class DataQueue(Generic[_T]):
             self._waiter = self._loop.create_future()
             try:
                 await self._waiter
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (asyncio.CancelledError, TimeoutError):
                 self._waiter = None
                 raise
         if self._buffer:

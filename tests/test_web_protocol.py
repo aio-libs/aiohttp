@@ -1,4 +1,6 @@
 import asyncio
+import sys
+from typing import NoReturn
 from unittest import mock
 
 import pytest
@@ -51,7 +53,7 @@ def test_data_received_calls_data_received_cb(
     dummy_reader[1].feed_data.assert_called_once_with(b"x")
 
 
-def test_pause_msg_queue_reading_without_transport(
+def test_pause_reading_for_buffer_without_transport(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -59,12 +61,12 @@ def test_pause_msg_queue_reading_without_transport(
     handler = RequestHandler(dummy_manager, loop=event_loop)
     handler.transport = None
 
-    handler._pause_msg_queue_reading()
+    handler._pause_reading_for_buffer()
 
-    assert handler._msg_queue_paused is True
+    assert handler._buffer_paused is True
 
 
-def test_resume_msg_queue_reading_after_upgrade_skips_reparse(
+def test_resume_reading_if_drained_after_upgrade_skips_reparse(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -73,18 +75,18 @@ def test_resume_msg_queue_reading_after_upgrade_skips_reparse(
     transport = mock.Mock()
     handler.transport = transport
     handler._upgraded = True
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
     handler._reading_paused = False
 
     with mock.patch.object(RequestHandler, "data_received") as data_received:
-        handler._resume_msg_queue_reading()
+        handler._resume_reading_if_drained()
 
     data_received.assert_not_called()
-    assert handler._msg_queue_paused is False
+    assert handler._buffer_paused is False
     transport.resume_reading.assert_called_once_with()
 
 
-def test_resume_msg_queue_reading_without_transport(
+def test_resume_reading_if_drained_without_transport(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -92,14 +94,14 @@ def test_resume_msg_queue_reading_without_transport(
     handler = RequestHandler(dummy_manager, loop=event_loop)
     handler.transport = None
     handler._upgraded = True  # skip the reparse branch
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
 
-    handler._resume_msg_queue_reading()
+    handler._resume_reading_if_drained()
 
-    assert handler._msg_queue_paused is False
+    assert handler._buffer_paused is False
 
 
-def test_resume_msg_queue_reading_stays_paused_for_full_tail(
+def test_resume_reading_if_drained_stays_paused_for_full_tail(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -112,16 +114,16 @@ def test_resume_msg_queue_reading_stays_paused_for_full_tail(
     transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
     handler.transport = transport
     handler._upgraded = True
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
     handler._message_tail = b"x" * 1024
 
-    handler._resume_msg_queue_reading()
+    handler._resume_reading_if_drained()
 
-    assert handler._msg_queue_paused is True
+    assert handler._buffer_paused is True
     transport.resume_reading.assert_not_called()
 
 
-def test_resume_msg_queue_reading_with_room_left_in_tail(
+def test_resume_reading_if_drained_with_room_left_in_tail(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -130,16 +132,16 @@ def test_resume_msg_queue_reading_with_room_left_in_tail(
     transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
     handler.transport = transport
     handler._upgraded = True
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
     handler._message_tail = b"x" * 1023
 
-    handler._resume_msg_queue_reading()
+    handler._resume_reading_if_drained()
 
-    assert handler._msg_queue_paused is False
+    assert handler._buffer_paused is False
     transport.resume_reading.assert_called_once_with()
 
 
-def test_resume_msg_queue_reading_with_zero_read_bufsize(
+def test_resume_reading_if_drained_with_zero_read_bufsize(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -152,11 +154,11 @@ def test_resume_msg_queue_reading_with_zero_read_bufsize(
     transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
     handler.transport = transport
     handler._upgraded = True
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
 
-    handler._resume_msg_queue_reading()
+    handler._resume_reading_if_drained()
 
-    assert handler._msg_queue_paused is False
+    assert handler._buffer_paused is False
     transport.resume_reading.assert_called_once_with()
 
 
@@ -170,14 +172,14 @@ def test_set_parser_resumes_reading_paused_for_tail(
     transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
     handler.transport = transport
     handler._upgraded = True
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
     handler._message_tail = b"x" * 1024
 
     handler.set_parser(dummy_reader[0])
 
     dummy_reader[1].feed_data.assert_called_once_with(b"x" * 1024)
     assert handler._message_tail == b""
-    assert handler._msg_queue_paused is False
+    assert handler._buffer_paused is False
     transport.resume_reading.assert_called_once_with()
 
 
@@ -189,14 +191,14 @@ def test_resume_reading_stays_paused_for_msg_queue(
     handler = RequestHandler(dummy_manager, loop=event_loop)
     transport = mock.Mock()
     handler.transport = transport
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
 
     handler.resume_reading()
 
     transport.resume_reading.assert_not_called()
 
 
-def test_pause_msg_queue_reading_ignores_unsupported_transport(
+def test_pause_reading_for_buffer_ignores_unsupported_transport(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -205,12 +207,12 @@ def test_pause_msg_queue_reading_ignores_unsupported_transport(
     # Bare asyncio.Transport.pause_reading() raises NotImplementedError.
     handler.transport = asyncio.Transport()
 
-    handler._pause_msg_queue_reading()
+    handler._pause_reading_for_buffer()
 
-    assert handler._msg_queue_paused is True
+    assert handler._buffer_paused is True
 
 
-def test_resume_msg_queue_reading_ignores_unsupported_transport(
+def test_resume_reading_if_drained_ignores_unsupported_transport(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
 ) -> None:
@@ -219,8 +221,31 @@ def test_resume_msg_queue_reading_ignores_unsupported_transport(
     # Bare asyncio.Transport.resume_reading() raises NotImplementedError.
     handler.transport = asyncio.Transport()
     handler._upgraded = True  # skip the reparse branch
-    handler._msg_queue_paused = True
+    handler._buffer_paused = True
 
-    handler._resume_msg_queue_reading()
+    handler._resume_reading_if_drained()
 
-    assert handler._msg_queue_paused is False
+    assert handler._buffer_paused is False
+
+
+async def test_start_ignores_message_queued_before_connection_lost() -> None:
+    async def handler(request: BaseRequest) -> NoReturn:
+        assert False
+
+    request_handler = mock.create_autospec(handler, spec_set=True)
+    proto = Server(request_handler)()
+    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    proto.connection_made(transport)
+    task = proto._task_handler
+    assert task is not None
+    if sys.version_info < (3, 12):
+        # Without eager tasks, start() needs a loop iteration to reach the waiter.
+        await asyncio.sleep(0)
+
+    # Same event-loop iteration: a request arrives, then the peer
+    # disconnects before start() resumes.
+    proto.data_received(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    proto.connection_lost(None)
+
+    await task
+    request_handler.assert_not_called()

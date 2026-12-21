@@ -7,10 +7,10 @@ from struct import Struct
 from typing import TYPE_CHECKING, Final
 
 from ..helpers import NO_EXTENSIONS
-from .models import WSHandshakeError
+from .models import WebSocketError, WSCloseCode, WSHandshakeError
 
 UNPACK_LEN3 = Struct("!Q").unpack_from
-UNPACK_CLOSE_CODE = Struct("!H").unpack
+UNPACK_CLOSE_CODE = Struct("!H").unpack_from
 PACK_LEN1 = Struct("!BB").pack
 PACK_LEN2 = Struct("!BBH").pack
 PACK_LEN3 = Struct("!BBQ").pack
@@ -20,6 +20,38 @@ MSG_SIZE: Final[int] = 2**14
 MASK_LEN: Final[int] = 4
 
 WS_KEY: Final[bytes] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+# ABNORMAL_CLOSURE is used internally, should never be accepted from a client.
+# https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.1
+ALLOWED_CLOSE_CODES: Final = {int(i) for i in WSCloseCode} - {
+    int(WSCloseCode.ABNORMAL_CLOSURE)
+}
+
+
+def validate_close(code: int, message: bytes | bytearray) -> str:
+    """Validate a close code and return the decoded reason."""
+    # https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.2
+    if code > 4999 or (code < 3000 and code not in ALLOWED_CLOSE_CODES):
+        raise WebSocketError(WSCloseCode.PROTOCOL_ERROR, f"Invalid close code: {code}")
+    try:
+        return message.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise WebSocketError(
+            WSCloseCode.INVALID_TEXT, "Invalid UTF-8 text message"
+        ) from exc
+
+
+def validate_close_args(code: int, message: bytes | str) -> None:
+    """Validate a close frame before starting the closing handshake."""
+    if isinstance(message, str):
+        message = message.encode("utf-8")
+    # The status code takes up two of the 125 bytes allowed by RFC 6455 §5.5.
+    if len(message) > 123:
+        raise ValueError("Close reason cannot be larger than 123 bytes")
+    try:
+        validate_close(code, message)
+    except WebSocketError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 # Used by _websocket_mask_python

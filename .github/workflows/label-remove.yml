@@ -12,16 +12,21 @@ jobs:
     runs-on: ubuntu-latest
     if: >-
       github.event_name != 'issue_comment' ||
-      !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+      (github.event.comment.user.login != 'github-actions[bot]' &&
+       !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
     permissions:
-      id-token: write
       issues: write
       pull-requests: write
 
     steps:
-      - name: Remove label
-        uses: actions-ecosystem/action-remove-labels@v1
-        with:
-          labels: |
-            needs-info
-            pr-unfinished
+      - name: Remove labels
+        run: |
+          labels_url="repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels"
+          gh api --method DELETE --silent "$labels_url/needs-info" || true
+          # The stale workflow stops checking PRs once pr-unfinished is gone.
+          if gh api --method DELETE --silent "$labels_url/pr-unfinished"; then
+            gh api --method DELETE --silent "$labels_url/Stale" || true
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}

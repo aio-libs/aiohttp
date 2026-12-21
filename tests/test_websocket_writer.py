@@ -43,6 +43,39 @@ async def test_ping(writer: WebSocketWriter) -> None:
     writer.transport.write.assert_called_with(b"\x89\x00")  # type: ignore[attr-defined]
 
 
+@pytest.mark.dev_mode
+@pytest.mark.parametrize(
+    ("opcode", "payload", "error"),
+    (
+        (WSMsgType.PING, b"x" * 126, "125 bytes"),
+        (WSMsgType.PONG, b"x" * 126, "125 bytes"),
+        (WSMsgType.CLOSE, b"\x03\xe8" + b"x" * 124, "125 bytes"),
+        (WSMsgType.CLOSE, b"\x03", "Invalid close frame"),
+        (WSMsgType.CLOSE, b"\x03\xee", "Invalid close code: 1006"),
+        (WSMsgType.CLOSE, b"\x03\xe8\xff", "UTF-8"),
+    ),
+)
+async def test_invalid_control_frame(
+    writer: WebSocketWriter,
+    transport: mock.Mock,
+    opcode: WSMsgType,
+    payload: bytes,
+    error: str,
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        await writer.send_frame(payload, opcode)
+    transport.write.assert_not_called()
+
+
+@pytest.mark.dev_mode
+async def test_close_reason_too_long(
+    writer: WebSocketWriter, transport: mock.Mock
+) -> None:
+    with pytest.raises(ValueError, match="123 bytes"):
+        await writer.close(message="é" * 62)
+    transport.write.assert_not_called()
+
+
 async def test_send_text(writer: WebSocketWriter) -> None:
     await writer.send_frame(b"text", WSMsgType.TEXT)
     writer.transport.write.assert_called_with(b"\x81\x04text")  # type: ignore[attr-defined]

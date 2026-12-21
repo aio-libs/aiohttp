@@ -1,6 +1,7 @@
 import errno
 import pickle
-import sys
+import ssl
+from typing import assert_type
 
 import pytest
 from multidict import CIMultiDict, CIMultiDictProxy
@@ -10,9 +11,6 @@ from aiohttp import client, client_reqrep
 from aiohttp.helpers import HeadersDictProxy
 from aiohttp.http_parser import RawResponseMessage
 from aiohttp.typedefs import StrOrURL
-
-if sys.version_info >= (3, 11):
-    from typing import assert_type
 
 
 class TestClientResponseError:
@@ -26,10 +24,9 @@ class TestClientResponseError:
     def test_default_status(self) -> None:
         err = client.ClientResponseError(history=(), request_info=self.request_info)
         assert err.status == 0
-        if sys.version_info >= (3, 11):
-            assert_type(
-                err.args, tuple[client.RequestInfo, tuple[client.ClientResponse, ...]]
-            )
+        assert_type(
+            err.args, tuple[client.RequestInfo, tuple[client.ClientResponse, ...]]
+        )
 
     def test_status(self) -> None:
         err = client.ClientResponseError(
@@ -118,8 +115,7 @@ class TestClientConnectorError:
         assert err.host == "example.com"
         assert err.port == 8080
         assert err.ssl is True
-        if sys.version_info >= (3, 11):
-            assert_type(err.args, tuple[client_reqrep.ConnectionKey, OSError])
+        assert_type(err.args, tuple[client_reqrep.ConnectionKey, OSError])
 
     def test_pickle(self) -> None:
         err = client.ClientConnectorError(
@@ -176,9 +172,8 @@ class TestClientConnectorCertificateError:
         assert err.certificate_error == certificate_error
         assert err.host == "example.com"
         assert err.port == 8080
-        assert err.ssl is False
-        if sys.version_info >= (3, 11):
-            assert_type(err.args, tuple[client_reqrep.ConnectionKey, Exception])
+        assert err.ssl is True
+        assert_type(err.args, tuple[client_reqrep.ConnectionKey, Exception])
 
     def test_pickle(self) -> None:
         certificate_error = Exception("Bad certificate")
@@ -192,7 +187,7 @@ class TestClientConnectorCertificateError:
             assert err2.certificate_error.args == ("Bad certificate",)
             assert err2.host == "example.com"
             assert err2.port == 8080
-            assert err2.ssl is False
+            assert err2.ssl is True
             assert err2.foo == "bar"
 
     def test_repr(self) -> None:
@@ -211,7 +206,7 @@ class TestClientConnectorCertificateError:
             connection_key=self.connection_key, certificate_error=certificate_error
         )
         assert str(err) == (
-            "Cannot connect to host example.com:8080 ssl:False"
+            "Cannot connect to host example.com:8080 ssl:default"
             " [Exception: ('Bad certificate',)]"
         )
 
@@ -224,6 +219,21 @@ class TestClientConnectorCertificateError:
         assert err.errno == 1
         assert err.strerror == "Bad certificate"
 
+    def test_ssl_is_the_same_as_on_the_base_class(self) -> None:
+        context = ssl.create_default_context()
+        connection_key = self.connection_key._replace(is_ssl=True, ssl=context)
+        certificate_error = Exception("Bad certificate")
+
+        err = client.ClientConnectorCertificateError(
+            connection_key=connection_key, certificate_error=certificate_error
+        )
+        base_err = client.ClientConnectorError(
+            connection_key=connection_key, os_error=OSError(1, "Bad certificate")
+        )
+
+        assert err.ssl is context
+        assert err.ssl is base_err.ssl
+
 
 class TestServerDisconnectedError:
     def test_ctor(self) -> None:
@@ -232,8 +242,7 @@ class TestServerDisconnectedError:
 
         err = client.ServerDisconnectedError(message="No connection")
         assert err.message == "No connection"
-        if sys.version_info >= (3, 11):
-            assert_type(err.args, tuple[RawResponseMessage | str])
+        assert_type(err.args, tuple[RawResponseMessage | str])
 
     def test_pickle(self) -> None:
         err = client.ServerDisconnectedError(message="No connection")
@@ -268,8 +277,7 @@ class TestServerFingerprintMismatch:
         assert err.got == b"got"
         assert err.host == "example.com"
         assert err.port == 8080
-        if sys.version_info >= (3, 11):
-            assert_type(err.args, tuple[bytes, bytes, str, int])
+        assert_type(err.args, tuple[bytes, bytes, str, int])
 
     def test_pickle(self) -> None:
         err = client.ServerFingerprintMismatch(
@@ -298,8 +306,7 @@ class TestInvalidURL:
         err = client.InvalidURL(url=":wrong:url:", description=":description:")
         assert err.url == ":wrong:url:"
         assert err.description == ":description:"
-        if sys.version_info >= (3, 11):
-            assert_type(err.args, tuple[StrOrURL] | tuple[StrOrURL, str])
+        assert_type(err.args, tuple[StrOrURL] | tuple[StrOrURL, str])
 
     def test_pickle(self) -> None:
         err = client.InvalidURL(url=":wrong:url:")

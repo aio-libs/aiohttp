@@ -1,5 +1,6 @@
 import asyncio
 import io
+import math
 import os
 import pathlib
 import sys
@@ -9,7 +10,7 @@ from enum import Enum, auto
 from mimetypes import MimeTypes
 from stat import S_ISREG
 from types import MappingProxyType
-from typing import TYPE_CHECKING, BinaryIO, Final, Optional
+from typing import TYPE_CHECKING, BinaryIO, Final
 
 from . import hdrs
 from .abc import AbstractStreamWriter
@@ -36,7 +37,7 @@ except ImportError:
     aiofastnet = None  # type: ignore[assignment]
 
 
-_T_OnChunkSent = Optional[Callable[[bytes], Awaitable[None]]]
+_T_OnChunkSent = Callable[[bytes], Awaitable[None]] | None
 
 
 NOSENDFILE: Final[bool] = bool(os.environ.get("AIOHTTP_NOSENDFILE"))
@@ -84,6 +85,9 @@ _CLOSE_FUTURES: set[asyncio.Future[None]] = set()
 class FileResponse(StreamResponse):
     """A response object can be used to send files."""
 
+    _preparing = False
+    _started = False
+
     def __init__(
         self,
         path: PathLike,
@@ -91,11 +95,15 @@ class FileResponse(StreamResponse):
         status: int = 200,
         reason: str | None = None,
         headers: LooseHeaders | None = None,
+        text_charset: str | None = None,
     ) -> None:
         super().__init__(status=status, reason=reason, headers=headers)
 
         self._path = pathlib.Path(path)
         self._chunk_size = chunk_size
+        if text_charset == "":
+            raise ValueError("text_charset must not be an empty string")
+        self._text_charset = text_charset
 
     def _seek_and_read(self, fobj: BinaryIO, offset: int, chunk_size: int) -> bytes:
         fobj.seek(offset)
@@ -143,6 +151,10 @@ class FileResponse(StreamResponse):
                 await loop.sendfile(transport, fobj, offset, count)  # type: ignore[unreachable]
         except NotImplementedError:
             return await self._sendfile_fallback(writer, fobj, offset, count)
+        except BaseException:
+            # An aiofastnet transport keeps sending from fobj after a cancellation.
+            transport.abort()
+            raise
 
         await super().write_eof()
         return writer
@@ -249,6 +261,28 @@ class FileResponse(StreamResponse):
         return file_path if S_ISREG(st.st_mode) else None, st, None
 
     async def prepare(self, request: "BaseRequest") -> AbstractStreamWriter | None:
+        if self._started:
+            if self._preparing:
+                # The earlier call was interrupted after starting the response.
+                transport = request.transport
+                if transport is not None:
+                    transport.close()
+                raise ConnectionResetError(
+                    "Cannot prepare after an earlier prepare() was interrupted"
+                )
+            return await super().prepare(request)
+        self._preparing = True
+        writer = await self._prepare(request)
+        self._preparing = False
+        return writer
+
+    async def _start(self, request: "BaseRequest") -> AbstractStreamWriter:
+        # prepare() has set the status and headers for the file as it is now, and
+        # a second attempt would build on them, so this can only be tried once.
+        self._started = True
+        return await super()._start(request)
+
+    async def _prepare(self, request: "BaseRequest") -> AbstractStreamWriter | None:
         loop = asyncio.get_running_loop()
         # Encoding comparisons should be case-insensitive
         # https://www.rfc-editor.org/rfc/rfc9110#section-8.4.1
@@ -305,15 +339,26 @@ class FileResponse(StreamResponse):
         file_mtime: float = st.st_mtime
         count: int = file_size
         start: int | None = None
+        etag_value = f"{st.st_mtime_ns:x}-{st.st_size:x}"
 
-        if (ifrange := request.if_range) is None or file_mtime <= ifrange.timestamp():
-            # If-Range header check:
-            # condition = cached date >= last modification date
-            # return 206 if True else 200.
-            # if False:
-            #   Range header would not be processed, return 200
-            # if True but Range header missing
-            #   return 200
+        # https://www.rfc-editor.org/info/rfc9110/#name-if-range
+        if_range = request.if_range
+        if isinstance(if_range, ETag):
+            # https://www.rfc-editor.org/info/rfc9110/#section-13.1.5-12.1
+            range_applies = not if_range.is_weak and if_range.value == etag_value
+        elif if_range is not None:
+            # https://www.rfc-editor.org/info/rfc9110/#section-13.1.5-10.2
+            # Last-Modified is emitted as math.ceil(mtime), so the strong
+            # comparison is against that same rounded value.
+            range_applies = math.ceil(file_mtime) == if_range.timestamp()
+        else:
+            # A malformed validator can't match the current representation,
+            # so only an absent header lets the Range through.
+            range_applies = hdrs.IF_RANGE not in request.headers
+
+        # We only serve single ranges.
+        # https://www.rfc-editor.org/info/rfc9110/#section-14.2-3
+        if range_applies and "," not in request.headers.get(hdrs.RANGE, ""):
             try:
                 rng = request.http_range
                 start = rng.start
@@ -381,7 +426,10 @@ class FileResponse(StreamResponse):
                 guesser = CONTENT_TYPES.guess_file_type
             else:
                 guesser = CONTENT_TYPES.guess_type
-            self.content_type = guesser(self._path)[0] or FALLBACK_CONTENT_TYPE
+            content_type = guesser(self._path)[0] or FALLBACK_CONTENT_TYPE
+            self.content_type = content_type
+            if self._text_charset is not None and content_type.startswith("text/"):
+                self.charset = self._text_charset
 
         if file_encoding:
             self._headers[hdrs.CONTENT_ENCODING] = file_encoding
@@ -391,7 +439,7 @@ class FileResponse(StreamResponse):
             # compress.
             self._compression = False
 
-        self.etag = f"{st.st_mtime_ns:x}-{st.st_size:x}"
+        self.etag = etag_value
         self.last_modified = file_mtime
         self.content_length = count
 

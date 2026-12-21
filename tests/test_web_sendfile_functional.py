@@ -261,6 +261,122 @@ async def test_static_file_with_content_type(
     await client.close()
 
 
+@pytest.mark.parametrize(
+    ("filename", "charset", "expected_type"),
+    (
+        ("hello.txt", "utf-8", "text/plain; charset=utf-8"),
+        ("hello.html", "UTF-8", "text/html; charset=utf-8"),
+        ("hello.txt", "koi8-r", "text/plain; charset=koi8-r"),
+    ),
+)
+async def test_static_file_charset(
+    aiohttp_client: AiohttpClient,
+    tmp_path: pathlib.Path,
+    filename: str,
+    charset: str,
+    expected_type: str,
+) -> None:
+    """Test that the charset is appended to guessed text/* content types."""
+    file_path = tmp_path / filename
+    file_path.write_bytes(b"Hello")
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return web.FileResponse(file_path, text_charset=charset)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        assert resp.headers["Content-Type"] == expected_type
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected_type"),
+    (
+        ("data.bin", "application/octet-stream"),
+        ("data.json", "application/json"),
+    ),
+)
+async def test_static_file_charset_not_applied_to_non_text(
+    aiohttp_client: AiohttpClient,
+    tmp_path: pathlib.Path,
+    filename: str,
+    expected_type: str,
+) -> None:
+    """Test that the charset is not appended to non-text content types."""
+    file_path = tmp_path / filename
+    file_path.write_bytes(b"data")
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return web.FileResponse(file_path, text_charset="utf-8")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        assert resp.headers["Content-Type"] == expected_type
+
+
+async def test_static_file_charset_keeps_explicit_content_type(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+) -> None:
+    """Test that the charset never modifies a user-supplied Content-Type header."""
+    file_path = tmp_path / "hello.txt"
+    file_path.write_bytes(b"Hello")
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return web.FileResponse(
+            file_path,
+            headers={"Content-Type": "text/plain; charset=latin-1"},
+            text_charset="utf-8",
+        )
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        assert resp.headers["Content-Type"] == "text/plain; charset=latin-1"
+
+
+async def test_static_route_charset(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+) -> None:
+    """Test that add_static passes the charset through to file responses."""
+    (tmp_path / "hello.txt").write_bytes(b"Hello")
+    (tmp_path / "data.bin").write_bytes(b"\x00\x01\x02")
+
+    app = web.Application()
+    app.router.add_static("/static", tmp_path, text_charset="utf-8")
+    client = await aiohttp_client(app)
+
+    async with client.get("/static/hello.txt") as resp:
+        assert resp.status == 200
+        assert resp.headers["Content-Type"] == "text/plain; charset=utf-8"
+
+    async with client.get("/static/data.bin") as resp:
+        assert resp.status == 200
+        assert resp.headers["Content-Type"] == "application/octet-stream"
+
+
+def test_static_file_text_charset_empty() -> None:
+    """Test that an empty text_charset is rejected at construction time."""
+    with pytest.raises(ValueError, match="text_charset"):
+        web.FileResponse(pathlib.Path("hello.txt"), text_charset="")
+
+
+def test_static_route_text_charset_empty(tmp_path: pathlib.Path) -> None:
+    """Test that an empty text_charset is rejected when the route is set up."""
+    app = web.Application()
+    with pytest.raises(ValueError, match="text_charset"):
+        app.router.add_static("/static", tmp_path, text_charset="")
+
+
 @pytest.mark.parametrize("hello_txt", ["gzip", "br"], indirect=True)
 async def test_static_file_custom_content_type(
     hello_txt: pathlib.Path, aiohttp_client: AiohttpClient, sender: _Sender
@@ -626,8 +742,7 @@ async def test_static_file_ssl(
     app = web.Application()
     app.router.add_static("/static", dirname)
     server = await aiohttp_server(app, ssl=ssl_ctx)
-    conn = aiohttp.TCPConnector(ssl=client_ssl_ctx)
-    client = await aiohttp_client(server, connector=conn)  # type: ignore[var-annotated]
+    client = await aiohttp_client(server, ssl=client_ssl_ctx)  # type: ignore[var-annotated]
 
     resp = await client.get("/static/" + filename)
     assert 200 == resp.status
@@ -639,7 +754,6 @@ async def test_static_file_ssl(
 
     resp.release()
     await client.close()
-    await conn.close()
 
 
 async def test_static_file_directory_traversal_attack(
@@ -867,6 +981,29 @@ async def test_static_file_range_tail(
     await client.close()
 
 
+@pytest.mark.parametrize(
+    "range_header",
+    (
+        "bytes=0-1,4-5",
+        "bytes=100-, -2",
+        "bytes=100-,200-",
+        "bytes=0-1,invalid",
+    ),
+)
+async def test_static_file_ignores_range_list(
+    aiohttp_client: AiohttpClient,
+    app_with_static_route: web.Application,
+    range_header: str,
+) -> None:
+    client = await aiohttp_client(app_with_static_route)
+
+    async with client.get("/", headers={"Range": range_header}) as resp:
+        assert resp.status == 200
+        assert "Content-Range" not in resp.headers
+        assert resp.headers["Content-Length"] == "13"
+        assert await resp.read() == b"file content\n"
+
+
 async def test_static_file_invalid_range(
     aiohttp_client: AiohttpClient, sender: _Sender
 ) -> None:
@@ -969,21 +1106,73 @@ async def test_static_file_if_range_past_with_range(
     await client.close()
 
 
-async def test_static_file_if_range_future_with_range(
+async def test_static_file_if_range_matching_date_with_range(
     aiohttp_client: AiohttpClient, app_with_static_route: web.Application
 ) -> None:
     client = await aiohttp_client(app_with_static_route)
 
-    lastmod = "Fri, 31 Dec 9999 23:59:59 GMT"
+    async with client.get("/") as resp:
+        assert 200 == resp.status
+        last_modified = resp.headers["Last-Modified"]
 
-    resp = await client.get("/", headers={"If-Range": lastmod, "Range": "bytes=2-"})
-    assert 206 == resp.status
-    assert resp.headers["Content-Range"] == "bytes 2-12/13"
-    assert resp.headers["Content-Length"] == "11"
-    resp.close()
+    async with client.get(
+        "/", headers={"If-Range": last_modified, "Range": "bytes=2-"}
+    ) as resp:
+        assert 206 == resp.status
+        assert resp.headers["Content-Range"] == "bytes 2-12/13"
+        assert resp.headers["Content-Length"] == "11"
 
-    resp.release()
-    await client.close()
+
+async def test_static_file_if_range_etag_match_with_range(
+    aiohttp_client: AiohttpClient, app_with_static_route: web.Application
+) -> None:
+    client = await aiohttp_client(app_with_static_route)
+
+    async with client.get("/") as resp:
+        assert 200 == resp.status
+        etag = resp.headers["ETag"]
+
+    async with client.get("/", headers={"If-Range": etag, "Range": "bytes=2-"}) as resp:
+        assert 206 == resp.status
+        assert resp.headers["Content-Range"] == "bytes 2-12/13"
+        assert resp.headers["Content-Length"] == "11"
+
+
+async def test_static_file_if_range_stale_etag_with_range(
+    aiohttp_client: AiohttpClient, app_with_static_route: web.Application
+) -> None:
+    client = await aiohttp_client(app_with_static_route)
+
+    async with client.get(
+        "/", headers={"If-Range": '"stale-etag"', "Range": "bytes=2-"}
+    ) as resp:
+        assert 200 == resp.status
+        assert resp.headers["Content-Length"] == "13"
+        assert "Content-Range" not in resp.headers
+
+
+@pytest.mark.parametrize(
+    "if_range",
+    ("{etag}", '"{etag}', '"{etag}", "{etag}"', "not a valid HTTP-date"),
+    ids=("unquoted", "unterminated", "list", "date"),
+)
+async def test_static_file_if_range_malformed_with_range(
+    aiohttp_client: AiohttpClient,
+    app_with_static_route: web.Application,
+    if_range: str,
+) -> None:
+    client = await aiohttp_client(app_with_static_route)
+
+    async with client.get("/") as resp:
+        assert 200 == resp.status
+        etag = resp.headers["ETag"].strip('"')
+
+    async with client.get(
+        "/", headers={"If-Range": if_range.format(etag=etag), "Range": "bytes=2-"}
+    ) as resp:
+        assert 200 == resp.status
+        assert resp.headers["Content-Length"] == "13"
+        assert "Content-Range" not in resp.headers
 
 
 async def test_static_file_if_unmodified_since_past_without_range(
@@ -1105,6 +1294,48 @@ async def test_static_file_compression(
     resp.release()
 
     await client.close()
+
+
+@pytest.mark.parametrize("not_modified", (False, True))
+async def test_static_file_compression_no_body_for_head_or_304(
+    aiohttp_server: AiohttpServer, sender: _Sender, not_modified: bool
+) -> None:
+    filepath = pathlib.Path(__file__).parent / "data.unknown_mime_type"
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        ret = sender(filepath)
+        ret.enable_compression()
+        return ret
+
+    async def other(request: web.Request) -> web.Response:
+        return web.Response(text="OTHER")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    app.router.add_get("/other", other)
+    server = await aiohttp_server(app)
+
+    first = b"GET / HTTP/1.1\r\nHost: localhost\r\nIf-None-Match: *\r\n"
+    if not not_modified:
+        first = b"HEAD / HTTP/1.1\r\nHost: localhost\r\n"
+    reader, writer = await asyncio.open_connection(server.host, server.port)
+    try:
+        writer.write(
+            first
+            + b"Accept-Encoding: deflate\r\n\r\n"
+            + b"GET /other HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        await writer.drain()
+        data = await reader.read()
+    finally:
+        writer.close()
+        with contextlib.suppress(ConnectionResetError, BrokenPipeError):
+            await writer.wait_closed()
+
+    head, _, rest = data.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 304 " if not_modified else b"HTTP/1.1 200 ")
+    assert rest.startswith(b"HTTP/1.1 200 OK\r\n")
+    assert rest.endswith(b"\r\n\r\nOTHER")
 
 
 @pytest.mark.skip_blockbuster

@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 from unittest import mock
 
 import pytest
@@ -8,11 +9,16 @@ from yarl import URL
 
 from aiohttp import http
 from aiohttp.abc import AbstractStreamWriter
-from aiohttp.client_exceptions import ClientOSError, ServerDisconnectedError
+from aiohttp.client_exceptions import (
+    ClientOSError,
+    ClientPayloadError,
+    ServerDisconnectedError,
+)
 from aiohttp.client_proto import ResponseHandler
 from aiohttp.client_reqrep import ClientResponse
-from aiohttp.helpers import TimerNoop
+from aiohttp.helpers import DEFAULT_CHUNK_SIZE, TimerNoop
 from aiohttp.http_parser import HttpParser, RawResponseMessage
+from aiohttp.streams import StreamReader
 
 
 async def test_force_close() -> None:
@@ -129,7 +135,7 @@ async def test_multiple_responses_one_byte_at_a_time() -> None:
                 ),
             )
             await response.start(conn)
-            await response.read() == payload
+            assert await response.read() == payload
 
 
 async def test_unexpected_exception_during_data_received() -> None:
@@ -163,7 +169,7 @@ async def test_unexpected_exception_during_data_received() -> None:
             ),
         )
         await response.start(conn)
-        await response.read() == b"ab"
+        assert await response.read() == b"ab"
         with mock.patch.object(proto._parser, "feed_data", side_effect=ValueError):
             proto.data_received(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\ncd")
 
@@ -274,6 +280,61 @@ async def test_reschedule_timeout() -> None:
     proto._reschedule_timeout()
     assert proto._read_timeout_handle is not None
     assert proto._read_timeout_handle is not h
+
+
+@pytest.mark.parametrize("has_payload", (False, True))
+async def test_resume_reading_restarts_timeout_for_incomplete_response(
+    has_payload: bool,
+) -> None:
+    loop = asyncio.get_running_loop()
+    proto = ResponseHandler(loop=loop)
+    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    proto.connection_made(transport)
+    proto.set_response_params(read_timeout=30)
+    parser = mock.create_autospec(HttpParser, spec_set=True, instance=True)
+    parser.feed_data.return_value = ([], False, b"")
+    proto._parser = parser
+    if has_payload:
+        proto._payload = StreamReader(proto, limit=100, loop=loop)
+    try:
+        proto.start_timeout()
+        proto.pause_reading()
+        paused_handle = proto._read_timeout_handle
+        assert paused_handle is None
+
+        proto.resume_reading()
+
+        assert not proto._reading_paused
+        assert proto._read_timeout_handle is not None
+        assert not proto._read_timeout_handle.cancelled()
+    finally:
+        proto.close()
+
+
+async def test_reading_buffered_payload_preserves_active_timeout() -> None:
+    loop = asyncio.get_running_loop()
+    proto = ResponseHandler(loop=loop)
+    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    proto.connection_made(transport)
+    proto.set_response_params(read_timeout=30)
+    try:
+        proto.start_timeout()
+        # Half of the body has arrived; the peer still owes the rest.
+        proto.data_received(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nbody")
+        _, payload = await proto.read()
+        handle = proto._read_timeout_handle
+        assert handle is not None
+        deadline = handle.when()
+
+        # Consuming buffered data is not progress by the peer.
+        assert await payload.read(4) == b"body"
+
+        assert not payload.is_eof()
+        assert proto._read_timeout_handle is handle
+        assert not handle.cancelled()
+        assert handle.when() == deadline
+    finally:
+        proto.close()
 
 
 async def test_eof_received() -> None:
@@ -427,3 +488,264 @@ async def test_response_start_records_upgrade(
     await response.start(conn)
     assert response._upgraded is expected
     response.close()
+
+
+def _upgraded_proto(
+    loop: asyncio.AbstractEventLoop,
+    transport: mock.Mock,
+    read_bufsize: int = DEFAULT_CHUNK_SIZE,
+) -> ResponseHandler:
+    """A protocol that has completed the upgrade but has no parser installed."""
+    proto = ResponseHandler(loop=loop)
+    proto.connection_made(transport)
+    proto.set_response_params(read_bufsize=read_bufsize)
+    proto._upgraded = True
+    return proto
+
+
+def _failed_proto(
+    loop: asyncio.AbstractEventLoop, transport: mock.Mock
+) -> ResponseHandler:
+    """An upgraded protocol whose reader has reported a protocol error."""
+    proto = _upgraded_proto(loop, transport)
+    parser = mock.Mock()
+    parser.feed_data.return_value = (False, b"")
+    proto.set_parser(parser, mock.Mock())
+    parser.feed_data.return_value = (True, b"")
+    proto.data_received(b"bad frame")
+    return proto
+
+
+async def test_websocket_parser_error_discards_later_data() -> None:
+    """A WebSocket protocol error drops what follows instead of buffering it.
+
+    EOF is only ever reported for a protocol error, and the connection stays
+    upgraded, so without this the peer can stream unbounded data into ``_tail``.
+    """
+    transport = mock.Mock()
+    proto = _failed_proto(asyncio.get_running_loop(), transport)
+
+    assert proto._payload_parser_failed
+
+    # The peer keeps streaming; none of it is kept.
+    proto.data_received(b"x" * 65536)
+    assert proto._tail == b""
+    transport.close.assert_not_called()
+    transport.pause_reading.assert_not_called()
+
+
+async def test_parser_error_while_draining_tail_discards_data() -> None:
+    """A parser that errors on the drained tail still discards what follows.
+
+    The bad frame usually arrives with the handshake, so it is already in
+    ``_tail`` when ``set_parser()`` runs and the error fires during the drain
+    rather than on a later read.
+    """
+    transport = mock.Mock()
+    proto = _upgraded_proto(asyncio.get_running_loop(), transport)
+    proto._tail = b"bad frame"
+
+    parser = mock.Mock()
+    parser.feed_data.return_value = (True, b"")
+    proto.set_parser(parser, mock.Mock())
+
+    assert proto.should_close
+    assert proto._payload_parser_failed
+    proto.data_received(b"y" * 65536)
+    assert proto._tail == b""
+    transport.close.assert_not_called()
+
+
+@pytest.mark.parametrize("parser_eof", [False, True])
+async def test_tail_bounded_until_parser_is_installed(parser_eof: bool) -> None:
+    """Data buffered before ``set_parser()`` pauses reading, and always resumes.
+
+    An await after the 101, such as a tracing callback doing I/O, holds off
+    ``set_parser()`` while the peer keeps sending, so this buffer needs a bound.
+    The resume must happen whether the parser then accepts the drained bytes or
+    fails on them, or the transport is left paused with nothing to restart it.
+    """
+    transport = mock.Mock()
+    proto = _upgraded_proto(asyncio.get_running_loop(), transport, read_bufsize=1024)
+
+    proto.data_received(b"x" * 2048)
+    transport.pause_reading.assert_called_once_with()
+
+    parser = mock.Mock()
+    parser.feed_data.return_value = (parser_eof, b"")
+    proto.set_parser(parser, mock.Mock())
+
+    assert not proto._buffer_paused
+    transport.resume_reading.assert_called_once_with()
+    # Whatever arrives next is parsed or discarded, never accumulated.
+    proto.data_received(b"z" * 65536)
+    assert proto._tail == b""
+
+
+async def test_drain_elsewhere_does_not_lift_the_tail_pause() -> None:
+    """A resume from elsewhere must not lift the pause the tail bound took.
+
+    ``WebSocketDataQueue`` and ``StreamReader`` both call ``resume_reading()``
+    as they drain. Nothing would re-arm the bound afterwards, since it checks
+    ``_buffer_paused``, so the peer could refill the buffer it paused for.
+    """
+    transport = mock.Mock()
+    proto = _upgraded_proto(asyncio.get_running_loop(), transport, read_bufsize=1024)
+    proto.read_timeout = 30
+    proto.data_received(b"x" * 2048)
+    transport.pause_reading.assert_called_once_with()
+
+    proto.pause_reading()
+    proto.resume_reading()
+
+    assert proto._buffer_paused
+    assert not proto._reading_paused
+    transport.resume_reading.assert_not_called()
+    assert proto._read_timeout_handle is None
+    proto.close()
+
+
+async def test_discarded_data_does_not_hold_off_the_read_timeout() -> None:
+    """Bytes dropped after a protocol error are not progress.
+
+    Rescheduling on them would let a peer flood a dead connection forever
+    without ``sock_read`` ever reaping it.
+    """
+    transport = mock.Mock()
+    proto = _upgraded_proto(asyncio.get_running_loop(), transport)
+    parser = mock.Mock()
+    parser.feed_data.return_value = (False, b"")
+    proto.set_parser(parser, mock.Mock())
+    parser.feed_data.return_value = (True, b"")
+    proto.data_received(b"bad frame")
+    assert proto._payload_parser_failed
+
+    with mock.patch.object(proto, "_reschedule_timeout") as reschedule:
+        proto.data_received(b"x" * 65536)
+
+    reschedule.assert_not_called()
+
+
+async def test_tail_resume_leaves_the_timeout_stopped_for_another_pause() -> None:
+    """Draining the tail must not restart sock_read for someone else's pause.
+
+    The drain runs through ``data_received()``, which reschedules, so the
+    resume has to undo that while the queue still holds the transport.
+    """
+    transport = mock.Mock()
+    proto = _upgraded_proto(asyncio.get_running_loop(), transport, read_bufsize=1024)
+    proto.read_timeout = 30
+    proto.data_received(b"x" * 2048)
+    transport.pause_reading.assert_called_once_with()
+
+    # What WebSocketDataQueue does when it hits its high-water mark.
+    proto.pause_reading()
+
+    parser = mock.Mock()
+    parser.feed_data.return_value = (False, b"")
+    proto.set_parser(parser, mock.Mock())
+
+    assert proto._reading_paused
+    assert proto._read_timeout_handle is None
+    transport.resume_reading.assert_not_called()
+
+
+async def test_drain_that_refills_the_tail_stays_paused() -> None:
+    """A drain that cannot empty the buffer must leave the bound in force.
+
+    ``set_response_params()`` drains through ``data_received()``, which can
+    hand an upgraded tail straight back to the buffer it came from.
+    """
+    transport = mock.Mock()
+    proto = _upgraded_proto(asyncio.get_running_loop(), transport, read_bufsize=1024)
+    proto.read_timeout = 30
+    proto.data_received(b"x" * 2048)
+    transport.pause_reading.assert_called_once_with()
+
+    # No parser is installed, so the drain feeds the tail back to itself.
+    proto._drain_tail()
+
+    assert proto._tail == b"x" * 2048
+    assert proto._buffer_paused
+    transport.resume_reading.assert_not_called()
+    # The drain restarted sock_read on the way through; the pause is ours.
+    assert proto._read_timeout_handle is None
+
+
+async def test_drain_that_completes_a_response_leaves_the_clock_stopped() -> None:
+    """Resuming must not revive a timeout the drain deliberately dropped.
+
+    ``data_received()`` owns the read clock: it stops it when a response
+    completes with no body. Re-arming here would leave ``sock_read`` running
+    against a connection with nothing outstanding.
+    """
+    transport = mock.Mock()
+    proto = ResponseHandler(loop=asyncio.get_running_loop())
+    proto.connection_made(transport)
+    # A peer that speaks before the request fills the tail past the bound.
+    proto._read_bufsize = 64
+    proto.data_received(b"z" * 128)
+    assert proto._buffer_paused
+
+    # The drain then parses a complete, body-less response out of that tail.
+    proto._tail = b"HTTP/1.1 204 No Content\r\n\r\n"
+    proto.set_response_params(read_timeout=30)
+
+    assert proto._read_timeout_handle is None
+
+
+async def test_drain_leaves_the_clock_stopped_for_a_flow_control_pause() -> None:
+    """The drain restarts sock_read; any hold on the transport must stop it.
+
+    The tail bound is not the only reason reading can be held, so the rule is
+    about the transport rather than about which pause the drain just lifted.
+    """
+    transport = mock.Mock()
+    proto = _upgraded_proto(asyncio.get_running_loop(), transport)
+    proto.read_timeout = 30
+    proto._tail = b"frames"
+    # Held by flow control rather than the bound, so nothing here lifts it.
+    proto._reading_paused = True
+
+    parser = mock.Mock()
+    parser.feed_data.return_value = (False, b"")
+    proto.set_parser(parser, mock.Mock())
+
+    assert proto._read_timeout_handle is None
+
+
+async def test_truncated_compressed_body_fails_a_waiting_reader() -> None:
+    """A reader parked on the body is failed when the terminating chunk errors.
+
+    The final chunk arrives on its own, so the body's truncated-stream check
+    fires while a reader waits in ``readany()``. The parser drops its payload
+    reference there and ``connection_lost()`` then has nothing left to
+    complete, so unless the error reaches the body first that reader waits
+    for the whole read timeout, or forever when timeouts are disabled.
+    """
+    proto = ResponseHandler(loop=asyncio.get_running_loop())
+    proto.connection_made(
+        mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    )
+    proto.set_response_params()
+
+    # Cutting the gzip trailer leaves the data decodable but the stream short.
+    truncated = gzip.compress(b"Hello, world! " * 4)[:-8]
+    proto.data_received(
+        b"HTTP/1.1 200 OK\r\n"
+        b"Transfer-Encoding: chunked\r\n"
+        b"Content-Encoding: gzip\r\n"
+        b"\r\n" + b"%x\r\n" % len(truncated) + truncated + b"\r\n"
+    )
+    _, payload = await proto.read()
+    assert await payload.readany() == b"Hello, world! " * 4
+
+    reader = asyncio.create_task(payload.readany())
+    await asyncio.sleep(0)
+    assert not reader.done()
+
+    proto.data_received(b"0\r\n\r\n")
+    proto.connection_lost(None)
+
+    with pytest.raises(ClientPayloadError):
+        await asyncio.wait_for(reader, 1)

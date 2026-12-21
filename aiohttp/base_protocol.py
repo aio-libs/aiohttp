@@ -21,9 +21,10 @@ class BaseProtocol(asyncio.Protocol):
         "_loop",
         "_paused",
         "_parser",
-        "_drain_waiter",
+        "_drain_waiters",
         "_connection_lost",
         "_reading_paused",
+        "_buffer_paused",
         "_upgraded",
         "transport",
     )
@@ -33,8 +34,10 @@ class BaseProtocol(asyncio.Protocol):
     ) -> None:
         self._loop: asyncio.AbstractEventLoop = loop
         self._paused = False
-        self._drain_waiter: asyncio.Future[None] | None = None
+        # Dict used as an ordered set.
+        self._drain_waiters: dict[asyncio.Future[None], None] = {}
         self._reading_paused = False
+        self._buffer_paused = False
         self._parser = parser
         self._upgraded = False
 
@@ -57,9 +60,7 @@ class BaseProtocol(asyncio.Protocol):
         assert self._paused
         self._paused = False
 
-        waiter = self._drain_waiter
-        if waiter is not None:
-            self._drain_waiter = None
+        for waiter in self._drain_waiters:
             if not waiter.done():
                 waiter.set_result(None)
 
@@ -69,6 +70,25 @@ class BaseProtocol(asyncio.Protocol):
         if not self._upgraded:
             assert self._parser is not None
             self._parser.pause_reading()
+        self._pause_transport_reading()
+
+    def _pause_reading_for_buffer(self) -> None:
+        """Hold the transport for a buffer this protocol cannot drain yet.
+
+        One flag covers every buffer a protocol owns; the server already
+        multiplexes its message queue and its tail through it. Re-check the
+        conditions on resume rather than adding another flag.
+        """
+        self._buffer_paused = True
+        self._pause_transport_reading()
+
+    def _resume_reading_for_buffer(self) -> None:
+        """Release that hold, unless flow control is still holding it too."""
+        self._buffer_paused = False
+        if not self._reading_paused:
+            self._resume_transport_reading()
+
+    def _pause_transport_reading(self) -> None:
         if self.transport is not None:
             try:
                 self.transport.pause_reading()
@@ -77,9 +97,14 @@ class BaseProtocol(asyncio.Protocol):
                 # ignored (see PAUSE_RESUME_READING_ERRORS; do not use suppress).
                 pass
 
-    def _reading_paused_for_msg_queue(self) -> bool:
-        """Keep the transport paused for protocol-specific reasons (overridden)."""
-        return False
+    def _resume_transport_reading(self) -> None:
+        if self.transport is not None:
+            try:
+                self.transport.resume_reading()
+            except PAUSE_RESUME_READING_ERRORS:
+                # Transport lacks flow control; nothing to resume. Intentionally
+                # ignored (see PAUSE_RESUME_READING_ERRORS; do not use suppress).
+                pass
 
     def resume_reading(self, resume_parser: bool = True) -> None:
         self._reading_paused = False
@@ -90,18 +115,8 @@ class BaseProtocol(asyncio.Protocol):
 
         # Reading may have been paused again in the above call if there was a lot of
         # compressed data still pending.
-        if (
-            not self._reading_paused
-            and not self._reading_paused_for_msg_queue()
-            and self.transport is not None
-        ):
-            try:
-                self.transport.resume_reading()
-            except PAUSE_RESUME_READING_ERRORS:
-                # Transport lacks flow control; nothing to resume. Intentionally
-                # ignored (see PAUSE_RESUME_READING_ERRORS; do not use suppress).
-                pass
-            self._reading_paused = False
+        if not self._reading_paused and not self._buffer_paused:
+            self._resume_transport_reading()
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         tr = cast(asyncio.Transport, transport)
@@ -109,32 +124,30 @@ class BaseProtocol(asyncio.Protocol):
         self.transport = tr
 
     def connection_lost(self, exc: BaseException | None) -> None:
-        # Wake up the writer if currently paused.
+        # Wake up the writers if currently paused.
         self.transport = None
         if not self._paused:
             return
-        waiter = self._drain_waiter
-        if waiter is None:
-            return
-        self._drain_waiter = None
-        if waiter.done():
-            return
-        if exc is None:
-            waiter.set_result(None)
-        else:
-            set_exception(
-                waiter,
-                ConnectionError("Connection lost"),
-                exc,
-            )
+        for waiter in self._drain_waiters:
+            if waiter.done():
+                continue
+            if exc is None:
+                waiter.set_result(None)
+            else:
+                set_exception(
+                    waiter,
+                    ConnectionError("Connection lost"),
+                    exc,
+                )
 
     async def _drain_helper(self) -> None:
         if self.transport is None:
             raise ClientConnectionResetError("Connection lost")
         if not self._paused:
             return
-        waiter = self._drain_waiter
-        if waiter is None:
-            waiter = self._loop.create_future()
-            self._drain_waiter = waiter
-        await waiter
+        waiter = self._loop.create_future()
+        self._drain_waiters[waiter] = None
+        try:
+            await waiter
+        finally:
+            del self._drain_waiters[waiter]
