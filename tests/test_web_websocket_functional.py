@@ -701,6 +701,31 @@ async def test_close_timeout(aiohttp_client: AiohttpClient) -> None:
     await ws.close()
 
 
+@pytest.mark.dev_mode
+async def test_invalid_close_keeps_connection_open(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    server_ws = web.WebSocketResponse()
+
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        await server_ws.prepare(request)
+        await server_ws.receive()
+        return server_ws
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+    async with client.ws_connect("/", autoping=False) as client_ws:
+        for ws in (client_ws, server_ws):
+            with pytest.raises(ValueError, match="Invalid close code"):
+                await ws.close(code=WSCloseCode.ABNORMAL_CLOSURE)
+            assert not ws.closed
+
+        await client_ws.ping(b"x" * 125)
+        msg = await client_ws.receive()
+        assert msg.type is WSMsgType.PONG
+
+
 async def test_concurrent_close(aiohttp_client: AiohttpClient) -> None:
     srv_ws = None
 

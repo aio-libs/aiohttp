@@ -67,6 +67,15 @@ async def test_invalid_control_frame(
     transport.write.assert_not_called()
 
 
+@pytest.mark.dev_mode
+async def test_close_reason_too_long(
+    writer: WebSocketWriter, transport: mock.Mock
+) -> None:
+    with pytest.raises(ValueError, match="123 bytes"):
+        await writer.close(message="é" * 62)
+    transport.write.assert_not_called()
+
+
 async def test_send_text(writer: WebSocketWriter) -> None:
     await writer.send_frame(b"text", WSMsgType.TEXT)
     writer.transport.write.assert_called_with(b"\x81\x04text")  # type: ignore[attr-defined]
