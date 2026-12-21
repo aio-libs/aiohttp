@@ -46,14 +46,14 @@ async def test_ping(writer: WebSocketWriter) -> None:
 @pytest.mark.dev_mode
 @pytest.mark.parametrize(
     ("opcode", "payload", "error"),
-    [
+    (
         (WSMsgType.PING, b"x" * 126, "125 bytes"),
         (WSMsgType.PONG, b"x" * 126, "125 bytes"),
         (WSMsgType.CLOSE, b"\x03\xe8" + b"x" * 124, "125 bytes"),
         (WSMsgType.CLOSE, b"\x03", "Invalid close frame"),
         (WSMsgType.CLOSE, b"\x03\xee", "Invalid close code: 1006"),
         (WSMsgType.CLOSE, b"\x03\xe8\xff", "UTF-8"),
-    ],
+    ),
 )
 async def test_invalid_control_frame(
     writer: WebSocketWriter,

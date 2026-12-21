@@ -860,7 +860,7 @@ async def test_ping(aiohttp_client: AiohttpClient) -> None:
 
 
 @pytest.mark.parametrize(
-    "payload", [b"data", pytest.param(b"x" * 125, marks=pytest.mark.dev_mode)]
+    "payload", (b"data", pytest.param(b"x" * 125, marks=pytest.mark.dev_mode))
 )
 async def test_client_ping(aiohttp_client: AiohttpClient, payload: bytes) -> None:
     closed = asyncio.get_running_loop().create_future()
