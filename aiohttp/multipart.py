@@ -864,10 +864,10 @@ class MultipartReader:
             self._at_bof = False
         else:
             await self._read_boundary()
+        # The closing boundary costs bytes as well, so check the total one last
+        # time before the end of the body is reported just below.
+        self._check_total_size()
         if self._at_eof:  # we just read the last boundary, nothing to do there
-            # The closing boundary costs bytes as well, so check the total one
-            # last time before reporting the end of the body.
-            self._check_total_size()
             # https://github.com/python/mypy/issues/17537
             return None  # type: ignore[unreachable]
 

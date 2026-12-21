@@ -805,27 +805,35 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
                         # rolled means the temp file now uses the disk, at
                         # which point we want to run in the executor.
                         rolled = False
-                        while chunk := await field.read_chunk(size=DEFAULT_CHUNK_SIZE):
-                            # Bounds one part, mid-read.
-                            if 0 < max_size < payload.total_bytes:
-                                if rolled:
-                                    await self._loop.run_in_executor(None, tmp.close)
-                                else:
-                                    tmp.close()
-                                raise HTTPRequestEntityTooLarge(max_size)
-                            async for decoded_chunk in field.decode_iter(chunk):
-                                # Update before writing, so we know if next
-                                # write is going to hit the disk.
-                                rolled = rolled or (
-                                    tmp.tell() + len(decoded_chunk)
-                                    > _FILE_SPOOL_MAX_SIZE
-                                )
-                                if rolled:
-                                    await self._loop.run_in_executor(
-                                        None, tmp.write, decoded_chunk
+                        try:
+                            while chunk := await field.read_chunk(
+                                size=DEFAULT_CHUNK_SIZE
+                            ):
+                                # Bounds one part, mid-read.
+                                if 0 < max_size < payload.total_bytes:
+                                    raise HTTPRequestEntityTooLarge(max_size)
+                                async for decoded_chunk in field.decode_iter(chunk):
+                                    # Update before writing, so we know if next
+                                    # write is going to hit the disk.
+                                    rolled = rolled or (
+                                        tmp.tell() + len(decoded_chunk)
+                                        > _FILE_SPOOL_MAX_SIZE
                                     )
-                                else:
-                                    tmp.write(decoded_chunk)
+                                    if rolled:
+                                        await self._loop.run_in_executor(
+                                            None, tmp.write, decoded_chunk
+                                        )
+                                    else:
+                                        tmp.write(decoded_chunk)
+                        except BaseException:
+                            # The multipart reader raises as soon as the body
+                            # passes the limit, mid-part, before the FileField
+                            # that would own the file is built: close it here.
+                            if rolled:
+                                await self._loop.run_in_executor(None, tmp.close)
+                            else:
+                                tmp.close()
+                            raise
                         if rolled:
                             await self._loop.run_in_executor(None, tmp.seek, 0)
                         else:
