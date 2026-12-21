@@ -1735,12 +1735,6 @@ manually.
 
    Class for handling client-side websockets.
 
-   With ``python -X dev`` or ``PYTHONASYNCIODEBUG=1``, :meth:`ping`, :meth:`pong`,
-   :meth:`close` and :meth:`send_frame` reject invalid control frames with
-   :exc:`ValueError` and leave the connection open. Control frames can carry
-   up to 125 bytes. A non-empty close payload must start with a valid two-byte
-   status code followed by up to 123 bytes of UTF-8 text.
-
    .. attribute:: closed
 
       Read-only property, ``True`` if :meth:`close` has been called or

@@ -11,7 +11,7 @@ from ..compression_utils import TooManyMembersError, ZLibDecompressor
 from ..helpers import _EXC_SENTINEL, set_exception
 from ..log import ws_logger
 from ..streams import EofStream
-from .helpers import ALLOWED_CLOSE_CODES, UNPACK_CLOSE_CODE, UNPACK_LEN3, websocket_mask
+from .helpers import UNPACK_CLOSE_CODE, UNPACK_LEN3, validate_close, websocket_mask
 from .models import (
     WS_DEFLATE_TRAILING,
     WebSocketError,
@@ -398,21 +398,8 @@ class WebSocketReader:
         elif opcode == OP_CODE_CLOSE:
             payload_len = len(payload)
             if payload_len >= 2:
-                close_code = UNPACK_CLOSE_CODE(payload[:2])[0]
-                # https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.2
-                if close_code > 4999 or (
-                    close_code < 3000 and close_code not in ALLOWED_CLOSE_CODES
-                ):
-                    raise WebSocketError(
-                        WSCloseCode.PROTOCOL_ERROR,
-                        f"Invalid close code: {close_code}",
-                    )
-                try:
-                    close_message = payload[2:].decode("utf-8")
-                except UnicodeDecodeError as exc:
-                    raise WebSocketError(
-                        WSCloseCode.INVALID_TEXT, "Invalid UTF-8 text message"
-                    ) from exc
+                close_code = UNPACK_CLOSE_CODE(payload)[0]
+                close_message = validate_close(close_code, payload[2:])
                 msg = WSMessageClose(
                     data=close_code, size=payload_len, extra=close_message
                 )

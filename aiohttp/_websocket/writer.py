@@ -20,7 +20,7 @@ from .helpers import (
     PACK_LEN3,
     PACK_RANDBITS,
     UNPACK_CLOSE_CODE,
-    validate_close,
+    validate_close_args,
     websocket_mask,
 )
 from .models import WS_DEFLATE_TRAILING, WSMsgType
@@ -148,7 +148,7 @@ class WebSocketWriter:
             if opcode == WSMsgType.CLOSE and msg_length:
                 if msg_length == 1:
                     raise ValueError("Invalid close frame: incomplete status code")
-                validate_close(UNPACK_CLOSE_CODE(message[:2])[0], message[2:])
+                validate_close_args(UNPACK_CLOSE_CODE(message)[0], message[2:])
 
         use_mask = self.use_mask
         mask_bit = 0x80 if use_mask else 0
@@ -272,7 +272,7 @@ class WebSocketWriter:
     async def close(self, code: int = 1000, message: bytes | str = b"") -> None:
         """Close the websocket, sending the specified code and message."""
         if DEBUG:
-            validate_close(code, message)
+            validate_close_args(code, message)
         if isinstance(message, str):
             message = message.encode("utf-8")
         try:

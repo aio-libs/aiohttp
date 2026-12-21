@@ -7,7 +7,7 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import Any, Final, Generic, Literal, Self, overload
 
-from ._websocket.helpers import validate_close
+from ._websocket.helpers import validate_close_args
 from ._websocket.reader import WebSocketDataQueue, WebSocketReader
 from .client_exceptions import ClientError, ServerTimeoutError, WSMessageTypeError
 from .client_reqrep import ClientResponse
@@ -329,7 +329,7 @@ class ClientWebSocketResponse(Generic[_DecodeText]):
 
     async def close(self, *, code: int = WSCloseCode.OK, message: bytes = b"") -> bool:
         if DEBUG and not self._closed:
-            validate_close(code, message)
+            validate_close_args(code, message)
 
         # we need to break `receive()` cycle first,
         # `close()` may be called from different task
