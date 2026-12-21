@@ -1,5 +1,6 @@
 """Tests for compression utils."""
 
+import array
 import asyncio
 import gzip
 import os
@@ -86,14 +87,14 @@ async def test_executor_threshold_counts_bytes(mocker: MockerFixture) -> None:
     """A buffer can have a single element or row but exceed the byte limit."""
     offload = mocker.spy(asyncio.get_running_loop(), "run_in_executor")
     compressor = ZLibCompressor(max_sync_chunk_size=1)
-    data = memoryview(b"abcd").cast("I")
+    data = array.array("I", [1])
     compressed = await compressor.compress(data) + compressor.flush()
     offload.assert_called_once()
 
     offload.reset_mock()
     decompressor = ZLibDecompressor(max_sync_chunk_size=1)
     row = memoryview(compressed).cast("B", (1, len(compressed)))
-    assert await decompressor.decompress(row) == b"abcd"
+    assert await decompressor.decompress(row) == data.tobytes()
     offload.assert_called_once()
 
 

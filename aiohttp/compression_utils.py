@@ -5,7 +5,13 @@ from abc import ABC, abstractmethod
 from concurrent.futures import Executor
 from typing import Any, Final, Generic, Protocol, TypedDict, TypeVar, cast
 
-from .typedefs import Byteish
+if sys.version_info >= (3, 12):
+    from collections.abc import Buffer
+else:
+    try:
+        from typing_extensions import Buffer
+    except ImportError:  # typing_extensions < 4.6
+        from .typedefs import Byteish as Buffer
 
 try:
     try:
@@ -48,7 +54,7 @@ MAX_DECOMPRESS_MEMBERS = 1024
 MAX_MEMBER_CREDIT = MAX_DECOMPRESS_MEMBERS * MEMBER_COST
 
 
-def _buffer_nbytes(data: Byteish) -> int:
+def _buffer_nbytes(data: Buffer) -> int:
     return len(data) if type(data) is bytes else memoryview(data).nbytes
 
 
@@ -57,12 +63,12 @@ class TooManyMembersError(ValueError):
 
 
 class ZLibCompressObjProtocol(Protocol):
-    def compress(self, data: Byteish) -> bytes: ...
+    def compress(self, data: Buffer) -> bytes: ...
     def flush(self, mode: int = ..., /) -> bytes: ...
 
 
 class ZLibDecompressObjProtocol(Protocol):
-    def decompress(self, data: Byteish, max_length: int = ...) -> bytes: ...
+    def decompress(self, data: Buffer, max_length: int = ...) -> bytes: ...
     def flush(self, length: int = ..., /) -> bytes: ...
 
     @property
@@ -89,17 +95,17 @@ class ZLibBackendProtocol(Protocol):
         wbits: int = ...,
         memLevel: int = ...,
         strategy: int = ...,
-        zdict: Byteish | None = ...,
+        zdict: Buffer | None = ...,
     ) -> ZLibCompressObjProtocol: ...
     def decompressobj(
-        self, wbits: int = ..., zdict: Byteish = ...
+        self, wbits: int = ..., zdict: Buffer = ...
     ) -> ZLibDecompressObjProtocol: ...
 
     def compress(
-        self, data: Byteish, /, level: int = ..., wbits: int = ...
+        self, data: Buffer, /, level: int = ..., wbits: int = ...
     ) -> bytes: ...
     def decompress(
-        self, data: Byteish, /, wbits: int = ..., bufsize: int = ...
+        self, data: Buffer, /, wbits: int = ..., bufsize: int = ...
     ) -> bytes: ...
 
 
@@ -143,10 +149,10 @@ class ZLibBackendWrapper:
     def decompressobj(self, *args: Any, **kwargs: Any) -> ZLibDecompressObjProtocol:
         return self._zlib_backend.decompressobj(*args, **kwargs)
 
-    def compress(self, data: Byteish, *args: Any, **kwargs: Any) -> bytes:
+    def compress(self, data: Buffer, *args: Any, **kwargs: Any) -> bytes:
         return self._zlib_backend.compress(data, *args, **kwargs)
 
-    def decompress(self, data: Byteish, *args: Any, **kwargs: Any) -> bytes:
+    def decompress(self, data: Buffer, *args: Any, **kwargs: Any) -> bytes:
         return self._zlib_backend.decompress(data, *args, **kwargs)
 
     # Everything not explicitly listed in the Protocol we just pass through
@@ -172,7 +178,7 @@ def encoding_to_mode(
 
 
 class MemberDecompressObjProtocol(Protocol):
-    def decompress(self, data: Byteish, max_length: int = ...) -> bytes: ...
+    def decompress(self, data: Buffer, max_length: int = ...) -> bytes: ...
 
     @property
     def eof(self) -> bool: ...
@@ -196,12 +202,12 @@ class DecompressionBaseHandler(ABC):
 
     @abstractmethod
     def decompress_sync(
-        self, data: Byteish, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         """Decompress the given data."""
 
     async def decompress(
-        self, data: Byteish, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         """Decompress the given data."""
         if (
@@ -341,10 +347,10 @@ class ZLibCompressor:
             kwargs["level"] = level
         self._compressor = self._zlib_backend.compressobj(**kwargs)
 
-    def compress_sync(self, data: Byteish) -> bytes:
+    def compress_sync(self, data: Buffer) -> bytes:
         return self._compressor.compress(data)
 
-    async def compress(self, data: Byteish) -> bytes:
+    async def compress(self, data: Buffer) -> bytes:
         """Compress the data and returned the compressed bytes.
 
         Note that flush() must be called after the last call to compress()
@@ -412,7 +418,7 @@ class ZLibDecompressor(ConcatDecompressionHandler[ZLibDecompressObjProtocol]):
         return self._zlib_backend.decompressobj(wbits=self._mode)
 
     def decompress_sync(
-        self, data: Byteish, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         tail = self._decompressor.unconsumed_tail
         if self._pending_unused_data is not None:
@@ -487,7 +493,7 @@ class BrotliDecompressor(DecompressionBaseHandler):
         super().__init__(executor=executor, max_sync_chunk_size=max_sync_chunk_size)
 
     def decompress_sync(
-        self, data: Byteish, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         """Decompress the given data."""
         if hasattr(self._obj, "decompress"):
@@ -540,7 +546,7 @@ class ZSTDDecompressor(ConcatDecompressionHandler["ZstdDecompressor"]):
         return ZstdDecompressor()
 
     def decompress_sync(
-        self, data: Byteish, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
+        self, data: Buffer, max_length: int = ZLIB_MAX_LENGTH_UNLIMITED
     ) -> bytes:
         # zstd uses -1 for unlimited, while zlib uses 0 for unlimited
         # Convert the zlib convention (0=unlimited) to zstd convention (-1=unlimited)
