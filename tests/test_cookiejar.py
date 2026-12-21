@@ -1354,6 +1354,73 @@ def test_insecure_origin_cannot_overwrite_secure_cookie() -> None:
     assert jar.filter_cookies(https)["session"].value == "rotated"
 
 
+def test_insecure_origin_cannot_shadow_secure_cookie_with_other_path() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(
+        ["session=secret; Secure; Path=/"], URL("https://example.com/")
+    )
+    # A more specific Path would win filter_cookies() for /app requests,
+    # including HTTPS ones, so the insecure cookie must be rejected.
+    jar.update_cookies_from_headers(
+        ["session=attacker; Path=/app"], URL("http://example.com/app")
+    )
+    # The same applies from a subdomain of a Domain cookie's scope.
+    jar.update_cookies_from_headers(
+        ["token=secret; Secure; Domain=example.com; Path=/"],
+        URL("https://example.com/"),
+    )
+    jar.update_cookies_from_headers(
+        ["token=attacker; Path=/app"], URL("http://sub.example.com/app")
+    )
+    assert (
+        jar.filter_cookies(URL("https://example.com/app"))["session"].value == "secret"
+    )
+    assert (
+        jar.filter_cookies(URL("https://sub.example.com/app"))["token"].value
+        == "secret"
+    )
+    # A non-overlapping path does not shadow the Secure cookie.
+    jar.update_cookies_from_headers(
+        ["scoped=secret; Secure; Path=/app"], URL("https://example.com/app")
+    )
+    jar.update_cookies_from_headers(
+        ["scoped=plain; Path=/other"], URL("http://example.com/other")
+    )
+    assert (
+        jar.filter_cookies(URL("http://example.com/other"))["scoped"].value == "plain"
+    )
+
+
+def test_expired_secure_cookie_does_not_block_insecure_replacement() -> None:
+    jar = CookieJar()
+    with freeze_time("2026-01-01 00:00:00"):
+        jar.update_cookies_from_headers(
+            ["sid=old; Secure; Max-Age=1; Path=/"], URL("https://example.com/")
+        )
+    with freeze_time("2026-01-01 00:00:02"):
+        # No filter_cookies() call first: the update itself must notice
+        # the Secure cookie has expired instead of blocking on it.
+        jar.update_cookies_from_headers(["sid=new; Path=/"], URL("http://example.com/"))
+        assert jar.filter_cookies(URL("http://example.com/"))["sid"].value == "new"
+
+
+def test_cookie_prefix_rules_use_morsel_key_not_mapping_alias() -> None:
+    https = URL("https://example.com/")
+    # An alias that looks like a prefix must not reject an ordinary cookie.
+    jar = CookieJar()
+    cookies: SimpleCookie = SimpleCookie()
+    cookies["sid"] = "value"
+    jar.update_cookies({"__Host-alias": cookies["sid"]}, https)
+    assert jar.filter_cookies(https).output(header="", sep=";").strip() == "sid=value"
+    # An ordinary alias must not smuggle an invalid prefixed cookie past
+    # the check: the name sent is the morsel key.
+    jar = CookieJar()
+    cookies = SimpleCookie()
+    cookies["__Host-sid"] = "value"
+    jar.update_cookies({"alias": cookies["__Host-sid"]}, https)
+    assert len(jar) == 0
+
+
 @pytest.mark.parametrize(
     "header,set_url",
     [

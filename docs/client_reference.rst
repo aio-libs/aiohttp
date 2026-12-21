@@ -2548,6 +2548,19 @@ Utilities
    The limits do not apply to an explicit ``Cookie`` header or to the
    per-request ``cookies`` argument.
 
+   Cookies set by a server response follow the strict ``Secure`` cookie
+   and cookie name prefix rules: a ``Secure`` cookie is only accepted
+   from a secure origin (``https``/``wss``, or an origin listed in
+   *treat_as_secure_origin*), an insecure origin cannot overwrite,
+   delete, or shadow an existing ``Secure`` cookie with a same-name
+   cookie whose domain and path scope overlaps it, a ``__Secure-``
+   prefixed cookie must have the ``Secure`` attribute, and a
+   ``__Host-`` prefixed cookie must have the ``Secure`` attribute, no
+   ``Domain`` attribute, and ``Path=/``. Prefix matching is
+   case-insensitive. Code that relies on accepting ``Secure`` cookies
+   from a trusted plain-HTTP origin, for example in local development
+   or tests, can pass that origin via *treat_as_secure_origin*.
+
    :param bool unsafe: (optional) Whether to accept cookies from IPs.
 
    :param bool quote_cookie: (optional) Whether to quote cookies according to

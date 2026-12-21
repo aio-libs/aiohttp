@@ -448,6 +448,53 @@ class CookieJar(AbstractCookieJar):
         heapq.heappush(self._expire_heap, (when, cookie_key))
         self._expirations[cookie_key] = when
 
+    def _insecure_cookie_shadows_secure(
+        self, domain: str, path: str, host_only: bool, name: str
+    ) -> bool:
+        """Whether an insecure cookie would shadow a stored Secure cookie.
+
+        Shadowing is not limited to the exact (domain, path) identity:
+        a same-name cookie with a more specific path, or a subdomain
+        scope, is the one sent for matching requests, so an insecure
+        origin must not set a cookie whose scope overlaps a Secure
+        cookie with the same name.
+        """
+        for (stored_domain, stored_path), bucket in self._cookies.items():
+            # Paths overlap when one is the root or an ancestor of the
+            # other; "/app" and "/apple" do not overlap.
+            if not (
+                not stored_path
+                or not path
+                or stored_path == path
+                or stored_path.startswith(path + "/")
+                or path.startswith(stored_path + "/")
+            ):
+                continue
+            for stored_name, stored in bucket.items():
+                if not stored["secure"] or stored.key != name:
+                    continue
+                stored_host_only = (
+                    stored_domain,
+                    stored_path,
+                    stored_name,
+                ) in self._host_only_cookies
+                if not stored_domain or not domain:
+                    # A shared cookie is sent to every host.
+                    return True
+                if stored_host_only and host_only:
+                    overlaps = stored_domain == domain
+                elif stored_host_only:
+                    overlaps = self._is_domain_match(domain, stored_domain)
+                elif host_only:
+                    overlaps = self._is_domain_match(stored_domain, domain)
+                else:
+                    overlaps = self._is_domain_match(
+                        stored_domain, domain
+                    ) or self._is_domain_match(domain, stored_domain)
+                if overlaps:
+                    return True
+        return False
+
     def update_cookies(self, cookies: LooseCookies, response_url: URL = URL()) -> None:
         """Update cookies."""
         self._update_cookies(cookies, response_url, copy_morsels=True)
@@ -494,6 +541,11 @@ class CookieJar(AbstractCookieJar):
         if not secure_origin and self._treat_as_secure_origin:
             with contextlib.suppress(ValueError):
                 secure_origin = response_url.origin() in self._treat_as_secure_origin
+
+        if from_server and not secure_origin:
+            # An expired Secure cookie must not block its replacement
+            # from an insecure origin below.
+            self._do_expiration()
 
         if isinstance(cookies, Mapping):
             cookies = cookies.items()
@@ -554,8 +606,10 @@ class CookieJar(AbstractCookieJar):
                 # requirements that a weaker origin cannot satisfy.
                 # Prefix matching is case-insensitive so that a server
                 # which compares names case-insensitively cannot be
-                # confused by a differently-cased twin.
-                lower_name = name.lower()
+                # confused by a differently-cased twin. The rules apply
+                # to cookie.key, the name actually sent, which can
+                # differ from the mapping key the caller stored it under.
+                lower_name = cookie.key.lower()
                 if cookie["secure"] and not secure_origin:
                     continue
                 if lower_name.startswith("__secure-") and not cookie["secure"]:
@@ -564,11 +618,10 @@ class CookieJar(AbstractCookieJar):
                     not cookie["secure"] or raw_domain or raw_path != "/"
                 ):
                     continue
-                if not secure_origin:
-                    bucket = self._cookies.get((domain, path))
-                    existing = None if bucket is None else bucket.get(name)
-                    if existing is not None and existing["secure"]:
-                        continue
+                if not secure_origin and self._insecure_cookie_shadows_secure(
+                    domain, path, host_only, cookie.key
+                ):
+                    continue
 
             deadline: float | None = None
             if expiration is not None:
