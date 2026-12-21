@@ -675,4 +675,5 @@ class WebSocketReader:
                 self._frame_payload_len = 0
                 self._state = READ_HEADER
 
-        self._tail = data[start_pos:] if start_pos < data_len else b""
+        if start_pos < data_len:
+            self._tail = data[start_pos:]
