@@ -8,10 +8,9 @@ from typing import Any, Final, Generic, Protocol, TypedDict, TypeVar, cast
 if sys.version_info >= (3, 12):
     from collections.abc import Buffer
 else:
-    try:
-        from typing_extensions import Buffer
-    except ImportError:  # typing_extensions < 4.6
-        from .typedefs import Byteish as Buffer
+    from typing import Union
+
+    Buffer = Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
 
 try:
     try:

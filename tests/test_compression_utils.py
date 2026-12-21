@@ -87,7 +87,7 @@ async def test_executor_threshold_counts_bytes(mocker: MockerFixture) -> None:
     """A buffer can have a single element or row but exceed the byte limit."""
     offload = mocker.spy(asyncio.get_running_loop(), "run_in_executor")
     compressor = ZLibCompressor(max_sync_chunk_size=1)
-    data = array.array("I", [1])
+    data = memoryview(array.array("I", [1]))
     compressed = await compressor.compress(data) + compressor.flush()
     offload.assert_called_once()
 
