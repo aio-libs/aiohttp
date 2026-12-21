@@ -709,7 +709,8 @@ async def test_invalid_close_keeps_connection_open(
 
     async def handler(request: web.Request) -> web.WebSocketResponse:
         await server_ws.prepare(request)
-        await server_ws.send_str(await server_ws.receive_str())
+        message = await server_ws.receive_str()
+        await server_ws.send_str(message)
         await server_ws.close()
         return server_ws
 
@@ -730,7 +731,8 @@ async def test_invalid_close_keeps_connection_open(
         assert not ws.closed
 
     await client_ws.send_str("still open")
-    assert await receive == "still open"
+    reply = await receive
+    assert reply == "still open"
     msg = await client_ws.receive()
     assert msg.type is WSMsgType.CLOSE
     assert msg.data == WSCloseCode.OK
