@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager, suppress
 
 import valkey.asyncio as valkey
 
-from aiohttp import web
+from aiohttp import WSCloseCode, web
 
 valkey_listener = web.AppKey("valkey_listener", asyncio.Task[None])
 websockets = web.AppKey("websockets", list[web.WebSocketResponse])
@@ -26,8 +26,8 @@ async def websocket_handler(request):
 
 
 async def on_shutdown(app: web.Application) -> None:
-    for ws in app[websockets]:
-        await ws.close(code=999, message=b"Server shutdown")
+    for ws in app[websockets].copy():
+        await ws.close(code=WSCloseCode.GOING_AWAY, message=b"Server shutdown")
 
 
 async def listen_to_valkey(app: web.Application) -> None:
