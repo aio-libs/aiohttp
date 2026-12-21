@@ -17,7 +17,7 @@ class _InterpretedReadMixin:
             q._waiter = waiter
             try:
                 await waiter
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (asyncio.CancelledError, TimeoutError):
                 q._waiter = None
                 raise
         return q._read_from_buffer()
