@@ -18,15 +18,15 @@ blockbuster==1.5.29
     # via -r requirements/test-common.in
 cffi==2.1.1
     # via cryptography
-coverage==7.17.5
+coverage==7.18.0
     # via
     #   -r requirements/test-common.in
     #   pytest-cov
-cryptography==50.0.2
+cryptography==51.0.1
     # via trustme
 execnet==2.1.2
     # via pytest-xdist
-forbiddenfruit==0.1.4
+forbiddenfruit==0.1.5
     # via blockbuster
 freezegun==1.5.5
     # via -r requirements/test-common-base.in
@@ -34,7 +34,7 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
-idna==3.20
+idna==3.22
     # via
     #   trustme
     #   yarl
@@ -44,7 +44,7 @@ isal==1.9.1 ; python_version < "3.14" and implementation_name == "cpython"
     # via -r requirements/test-common.in
 librt==0.17.0
     # via mypy
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via rich
 mdurl==0.1.2
     # via markdown-it-py
@@ -58,7 +58,7 @@ mypy-extensions==1.2.0
     # via
     #   librt
     #   mypy
-packaging==26.3
+packaging==26.4
     # via pytest
 pathspec==1.1.1
     # via mypy
@@ -68,6 +68,7 @@ pluggy==1.7.0
     # via
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 propcache==0.5.4
     # via
     #   aiohttp
@@ -98,7 +99,7 @@ pytest-aiohttp==1.1.1
     # via -r requirements/test-common-base.in
 pytest-asyncio==1.5.0
     # via pytest-aiohttp
-pytest-codspeed==5.0.4
+pytest-codspeed==5.1.0
     # via -r requirements/test-common.in
 pytest-cov==7.1.0
     # via -r requirements/test-common-base.in
@@ -106,7 +107,7 @@ pytest-mock==3.17.0
     # via -r requirements/test-common-base.in
 pytest-timeout==2.4.0
     # via -r requirements/test-common-base.in
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via -r requirements/test-common.in
 python-dateutil==4.0.0
     # via freezegun

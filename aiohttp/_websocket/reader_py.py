@@ -11,7 +11,7 @@ from ..compression_utils import TooManyMembersError, ZLibDecompressor
 from ..helpers import _EXC_SENTINEL, set_exception
 from ..log import ws_logger
 from ..streams import EofStream
-from .helpers import UNPACK_CLOSE_CODE, UNPACK_LEN3, websocket_mask
+from .helpers import UNPACK_CLOSE_CODE, UNPACK_LEN3, validate_close, websocket_mask
 from .models import (
     WS_DEFLATE_TRAILING,
     WebSocketError,
@@ -25,12 +25,6 @@ from .models import (
     WSMessageTextBytes,
     WSMsgType,
 )
-
-# ABNORMAL_CLOSURE is used internally, should never be accepted from a client.
-# https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.1
-ALLOWED_CLOSE_CODES = {int(i) for i in WSCloseCode} - {
-    int(WSCloseCode.ABNORMAL_CLOSURE)
-}
 
 # States for the reader, used to parse the WebSocket frame
 # integer values are used so they can be cythonized
@@ -229,26 +223,41 @@ class WebSocketReader:
         # Fold reads into _payload_buffer past this count to bound the object
         # count (bytes are bounded by max_msg_size).
         self._max_fragments = max(1024, max_msg_size // 256) if max_msg_size else 0
-        if (
-            not max_msg_size
-            or self._exc is not None
-            or self._state not in (READ_PAYLOAD_MASK, READ_PAYLOAD)
-            or self._frame_opcode
-            not in {OP_CODE_TEXT, OP_CODE_BINARY, OP_CODE_CONTINUATION}
-        ):
+        if not max_msg_size or self._exc is not None:
             return
-        # The header of this frame passed the previous, larger limit.
-        msg_size = (
-            self._frame_payload_len + self._payload_bytes_to_read + len(self._partial)
-        )
-        if msg_size >= max_msg_size:
-            self._exc = WebSocketError(
-                WSCloseCode.MESSAGE_TOO_BIG,
-                f"Message size {msg_size} exceeds limit {max_msg_size}",
+        if self._state not in {
+            READ_PAYLOAD_MASK,
+            READ_PAYLOAD,
+        } or self._frame_opcode not in {
+            OP_CODE_TEXT,
+            OP_CODE_BINARY,
+            OP_CODE_CONTINUATION,
+        }:
+            # Between data frames, only completed fragments count towards the limit.
+            if len(self._partial) >= self._max_msg_size:
+                self._set_msg_size_error(len(self._partial))
+            return
+        # The frame length fits in Py_ssize_t, but adding earlier fragments
+        # can overflow. Check them first to avoid unsigned underflow on 32-bit.
+        if len(self._partial) >= self._max_msg_size or (
+            self._frame_payload_len + self._payload_bytes_to_read
+            >= self._max_msg_size - len(self._partial)
+        ):
+            self._set_msg_size_error(
+                self._frame_payload_len
+                + int(self._payload_bytes_to_read)
+                + len(self._partial)
             )
-            set_exception(self.queue, self._exc)
-            self._payload_fragments.clear()
-            self._payload_buffer = bytearray()
+
+    def _set_msg_size_error(self, msg_size: int) -> None:
+        self._exc = WebSocketError(
+            WSCloseCode.MESSAGE_TOO_BIG,
+            f"Message size {msg_size} exceeds limit {self._max_msg_size}",
+        )
+        set_exception(self.queue, self._exc)
+        self._partial.clear()
+        self._payload_fragments.clear()
+        self._payload_buffer = bytearray()
 
     def feed_eof(self) -> None:
         self.queue.feed_eof()
@@ -389,21 +398,8 @@ class WebSocketReader:
         elif opcode == OP_CODE_CLOSE:
             payload_len = len(payload)
             if payload_len >= 2:
-                close_code = UNPACK_CLOSE_CODE(payload[:2])[0]
-                # https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.2
-                if close_code > 4999 or (
-                    close_code < 3000 and close_code not in ALLOWED_CLOSE_CODES
-                ):
-                    raise WebSocketError(
-                        WSCloseCode.PROTOCOL_ERROR,
-                        f"Invalid close code: {close_code}",
-                    )
-                try:
-                    close_message = payload[2:].decode("utf-8")
-                except UnicodeDecodeError as exc:
-                    raise WebSocketError(
-                        WSCloseCode.INVALID_TEXT, "Invalid UTF-8 text message"
-                    ) from exc
+                close_code = UNPACK_CLOSE_CODE(payload)[0]
+                close_message = validate_close(close_code, payload[2:])
                 msg = WSMessageClose(
                     data=close_code, size=payload_len, extra=close_message
                 )

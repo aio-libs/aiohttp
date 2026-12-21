@@ -1,4 +1,6 @@
 import asyncio
+import sys
+from typing import NoReturn
 from unittest import mock
 
 import pytest
@@ -224,3 +226,26 @@ def test_resume_reading_if_drained_ignores_unsupported_transport(
     handler._resume_reading_if_drained()
 
     assert handler._buffer_paused is False
+
+
+async def test_start_ignores_message_queued_before_connection_lost() -> None:
+    async def handler(request: BaseRequest) -> NoReturn:
+        assert False
+
+    request_handler = mock.create_autospec(handler, spec_set=True)
+    proto = Server(request_handler)()
+    transport = mock.create_autospec(asyncio.Transport, spec_set=True, instance=True)
+    proto.connection_made(transport)
+    task = proto._task_handler
+    assert task is not None
+    if sys.version_info < (3, 12):
+        # Without eager tasks, start() needs a loop iteration to reach the waiter.
+        await asyncio.sleep(0)
+
+    # Same event-loop iteration: a request arrives, then the peer
+    # disconnects before start() resumes.
+    proto.data_received(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    proto.connection_lost(None)
+
+    await task
+    request_handler.assert_not_called()
