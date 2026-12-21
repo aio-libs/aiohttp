@@ -1,13 +1,16 @@
 """Tests for compression utils."""
 
+import array
+import asyncio
 import gzip
 import os
 import sys
 import zlib
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 
 from aiohttp.compression_utils import (
     MAX_DECOMPRESS_MEMBERS,
@@ -78,6 +81,21 @@ async def test_compression_round_trip_in_executor() -> None:
     compressed_data = await compressor.compress(data) + compressor.flush()
     decompressed_data = await decompressor.decompress(compressed_data)
     assert data == decompressed_data
+
+
+async def test_executor_threshold_counts_bytes(mocker: MockerFixture) -> None:
+    """A buffer can have a single element or row but exceed the byte limit."""
+    offload = mocker.spy(asyncio.get_running_loop(), "run_in_executor")
+    compressor = ZLibCompressor(max_sync_chunk_size=1)
+    data = memoryview(array.array("I", [1]))
+    compressed = await compressor.compress(data) + compressor.flush()
+    offload.assert_called_once()
+
+    offload.reset_mock()
+    decompressor = ZLibDecompressor(max_sync_chunk_size=1)
+    row = memoryview(compressed).cast("B", (1, len(compressed)))
+    assert await decompressor.decompress(row) == data.tobytes()
+    offload.assert_called_once()
 
 
 @pytest.mark.usefixtures("parametrize_zlib_backend")
@@ -413,8 +431,7 @@ def test_member_limit_measures_buffers_in_bytes(
     # Four members a call, for a length that divides into four-byte items.
     group = make_member() * 4
     limit = _members_accepted(make(), group)
-    # Annotated as bytes for zstd, though it takes whatever its backend does.
-    view = cast(bytes, memoryview(group).cast("I"))
+    view = memoryview(group).cast("I")
 
     d = make()
     for _ in range(limit):

@@ -40,7 +40,7 @@ from .http import (
 from .http_websocket import _INTERNAL_RECEIVE_TYPES, WSMessageError
 from .log import ws_logger
 from .streams import EofStream
-from .typedefs import JSONBytesEncoder, JSONDecoder, JSONEncoder
+from .typedefs import Byteish, JSONBytesEncoder, JSONDecoder, JSONEncoder
 from .web_exceptions import HTTPBadRequest, HTTPException
 from .web_request import BaseRequest
 from .web_response import StreamResponse
@@ -764,9 +764,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
         data = await self.receive_str(timeout=timeout)
         return loads(data)  # type: ignore[arg-type]
 
-    async def write(
-        self, data: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
-    ) -> None:
+    async def write(self, data: Byteish) -> None:
         raise RuntimeError("Cannot call .write() for websocket")
 
     def __aiter__(self) -> Self:
