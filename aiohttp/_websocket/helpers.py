@@ -21,7 +21,8 @@ MASK_LEN: Final[int] = 4
 
 WS_KEY: Final[bytes] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-# ABNORMAL_CLOSURE is for local use only (RFC 6455 section 7.4.1).
+# ABNORMAL_CLOSURE is used internally, should never be accepted from a client.
+# https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.1
 ALLOWED_CLOSE_CODES = {int(i) for i in WSCloseCode} - {
     int(WSCloseCode.ABNORMAL_CLOSURE)
 }
