@@ -11,7 +11,7 @@ from multidict import CIMultiDict
 from yarl import URL
 
 from ._cookie_helpers import parse_set_cookie_headers
-from .typedefs import LooseCookies
+from .typedefs import Byteish, LooseCookies
 
 if TYPE_CHECKING:
     from .web_app import Application
@@ -237,7 +237,7 @@ class AbstractStreamWriter(ABC):
         return None
 
     @abstractmethod
-    async def write(self, chunk: bytes | bytearray | memoryview) -> None:
+    async def write(self, chunk: Byteish) -> None:
         """Write chunk into stream."""
 
     @abstractmethod
