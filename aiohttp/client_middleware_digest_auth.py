@@ -392,7 +392,12 @@ class DigestAuthMiddleware:
         """
         request_str = str(url)
         for space_str in self._protection_space:
-            if not space_str or space_str.endswith((":", "://")):
+            scheme_sep = space_str.find("://")
+            if (
+                scheme_sep <= 0
+                or len(space_str) <= scheme_sep + 3
+                or space_str[scheme_sep + 3] == "/"
+            ):
                 continue
             # Check if request starts with space URL
             if not request_str.startswith(space_str):
@@ -451,13 +456,11 @@ class DigestAuthMiddleware:
             # (begins with "/" but not "//") or an absolute-URI (no fragment).
             for uri in domain.split():
                 uri = uri.strip('"')
-                if not uri:
+                if not uri or "#" in uri:
                     continue
                 try:
                     parsed = URL(uri)
                 except ValueError:
-                    continue
-                if parsed.fragment:
                     continue
                 if uri.startswith("/"):
                     if uri.startswith("//"):

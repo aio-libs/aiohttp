@@ -1630,7 +1630,9 @@ async def test_double_quote_domain_does_not_break_future_requests(
         '"ftp://other.com/"',
         '"http://user:pass@other.com/"',
         '"http://other.com/app#frag"',
+        '"http://other.com/#"',
         '"/app#frag"',
+        '"/app#"',
         '"http://["',
     ),
     ids=(
@@ -1643,7 +1645,9 @@ async def test_double_quote_domain_does_not_break_future_requests(
         "non_http_scheme",
         "userinfo_in_uri",
         "fragment_in_absolute_uri",
+        "empty_fragment_in_absolute_uri",
         "fragment_in_path_absolute",
+        "empty_fragment_in_path_absolute",
         "malformed_ipv6",
     ),
 )
@@ -1669,9 +1673,45 @@ def test_in_protection_space_ignores_scheme_only_entries(
     digest_auth_mw: DigestAuthMiddleware,
 ) -> None:
     """Hostless scheme entries in ``_protection_space`` never match an origin."""
-    digest_auth_mw._protection_space = ["", "http:", "http://", "https://"]
+    digest_auth_mw._protection_space = [
+        "",
+        "://other.com",
+        "http:",
+        "http://",
+        "https://",
+        "http:///path",
+    ]
     assert digest_auth_mw._in_protection_space(URL("http://other.com/x")) is False
     assert digest_auth_mw._in_protection_space(URL("https://other.com/x")) is False
+
+
+def test_colon_ending_domain_path_matches_protection_space(
+    digest_auth_mw: DigestAuthMiddleware,
+) -> None:
+    """Valid ``domain`` paths ending with ``:`` remain active in ``_protection_space``."""
+    response = mock.create_autospec(ClientResponse, spec_set=True, instance=True)
+    response.status = 401
+    response.url = URL("https://example.com/resource")
+    response.headers = {
+        "www-authenticate": (
+            'Digest realm="test", nonce="abc", '
+            'domain="https://other.example/api: /local:"'
+        )
+    }
+
+    assert digest_auth_mw._authenticate(response) is True
+    assert digest_auth_mw._protection_space == [
+        "https://other.example/api:",
+        "https://example.com/local:",
+    ]
+    assert (
+        digest_auth_mw._in_protection_space(URL("https://other.example/api:/item"))
+        is True
+    )
+    assert (
+        digest_auth_mw._in_protection_space(URL("https://example.com/local:/item"))
+        is True
+    )
 
 
 async def test_hostless_or_network_path_domain_does_not_leak_cross_origin(
