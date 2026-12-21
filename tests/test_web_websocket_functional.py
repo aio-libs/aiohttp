@@ -863,9 +863,11 @@ async def test_ping(loop, aiohttp_client) -> None:
     await closed
 
 
-async def aiohttp_client_ping(loop, aiohttp_client):
-
-    closed = loop.create_future()
+@pytest.mark.parametrize(
+    "payload", (b"data", pytest.param(b"x" * 125, marks=pytest.mark.dev_mode))
+)
+async def test_client_ping(aiohttp_client: AiohttpClient, payload: bytes) -> None:
+    closed = asyncio.get_running_loop().create_future()
 
     async def handler(request):
         ws = web.WebSocketResponse()
@@ -881,10 +883,10 @@ async def aiohttp_client_ping(loop, aiohttp_client):
 
     ws = await client.ws_connect("/", autoping=False)
 
-    await ws.ping(b"data")
+    await ws.ping(payload)
     msg = await ws.receive()
     assert msg.type == WSMsgType.PONG
-    assert msg.data == b"data"
+    assert msg.data == payload
     await ws.pong()
     await ws.close()
 

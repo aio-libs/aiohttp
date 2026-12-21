@@ -499,7 +499,8 @@ async def test_close_idempotent(make_request) -> None:
     assert ws.closed
     assert len(ws._req.transport.close.mock_calls) == 1
 
-    assert not (await ws.close(code=2, message="message2"))
+    closed = await ws.close(code=1001, message="message2")
+    assert not closed
 
 
 async def test_prepare_post_method_ok(make_request) -> None:
