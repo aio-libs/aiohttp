@@ -114,6 +114,11 @@ Multipart reference
       Supports ``base64``, ``quoted-printable``, ``binary`` encodings for
       ``Content-Transfer-Encoding`` header.
 
+      .. versionchanged:: 4.0
+
+         The ``quoted-printable`` encoding is deprecated and scheduled for
+         removal in 5.0.
+
       :param bytearray data: Data to decode.
 
       :raises: :exc:`RuntimeError` - if encoding is unknown.
@@ -142,6 +147,11 @@ Multipart reference
 
       Supports ``base64``, ``quoted-printable``, ``binary`` encodings for
       ``Content-Transfer-Encoding`` header.
+
+      .. versionchanged:: 4.0
+
+         The ``quoted-printable`` encoding is deprecated and scheduled for
+         removal in 5.0.
 
       :param bytearray data: Data to decode.
 
@@ -210,6 +220,11 @@ Multipart reference
    Multipart body writer.
 
    ``boundary`` may be an ASCII-only string.
+
+   .. versionchanged:: 4.0
+
+      Appending a part with ``Content-Transfer-Encoding: quoted-printable`` is
+      deprecated and scheduled for removal in 5.0.
 
    .. attribute:: boundary
 

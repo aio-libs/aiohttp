@@ -67,8 +67,9 @@ to fetch popular content types in friendly way:
 Each of these methods automatically recognizes if content is compressed by
 using `gzip` and `deflate` encoding (while it respects `identity` one), or if
 transfer encoding is base64 or `quoted-printable` - in each case the result
-will get automatically decoded. But in case you need to access to raw binary
-data as it is, there are :meth:`BodyPartReader.read` and
+will get automatically decoded. The `quoted-printable` encoding is deprecated
+since 4.0 and scheduled for removal in 5.0. But in case you need to access to raw
+binary data as it is, there are :meth:`BodyPartReader.read` and
 :meth:`BodyPartReader.read_chunk` coroutine methods as well to read raw binary
 data as it is all-in-single-shot or by chunks respectively.
 
@@ -181,7 +182,9 @@ instance as :meth:`aiohttp.ClientSession.request` ``data`` argument::
 
 Behind the scenes :meth:`MultipartWriter.write` will yield chunks of every
 part and if body part has `Content-Encoding` or `Content-Transfer-Encoding`
-they will be applied on streaming content.
+they will be applied on streaming content. Appending a part with the
+`quoted-printable` transfer encoding, which is deprecated since 4.0 and
+scheduled for removal in 5.0, emits a :exc:`DeprecationWarning`.
 
 Please note, that on :meth:`MultipartWriter.write` all the file objects
 will be read until the end and there is no way to repeat a request without
