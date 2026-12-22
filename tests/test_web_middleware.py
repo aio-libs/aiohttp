@@ -7,7 +7,7 @@ import pytest
 from pytest_aiohttp import AiohttpClient, AiohttpServer
 from yarl import URL
 
-from aiohttp import web, web_app
+from aiohttp import web
 from aiohttp.test_utils import TestClient
 from aiohttp.typedefs import Handler, Middleware
 
@@ -602,9 +602,10 @@ async def test_middleware_does_not_leak(aiohttp_client: AiohttpClient) -> None:
     app.middlewares.append(Middleware().call)
 
     client = await aiohttp_client(app)
+    assert client.app is not None
 
-    web_app._cached_build_middleware.cache_clear()
+    client.app._middleware_cache.cache_clear()
     for _ in range(10):
         resp = await client.get("/any")
         assert resp.status == 405
-    assert web_app._cached_build_middleware.cache_info().currsize < 10
+    assert client.app._middleware_cache.cache_info().currsize < 10

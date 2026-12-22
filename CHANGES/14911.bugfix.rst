@@ -1,0 +1,1 @@
+Fixed ``Application`` instances with middleware remaining alive after cleanup because built middleware chains were stored in a process-wide cache -- by :user:`AyushRajSinghParihar`.

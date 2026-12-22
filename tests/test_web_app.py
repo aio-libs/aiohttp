@@ -1,5 +1,7 @@
 import asyncio
+import gc
 import logging
+import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from typing import NoReturn
@@ -8,7 +10,7 @@ from unittest import mock
 import pytest
 from pytest_aiohttp import AiohttpClient, AiohttpServer
 
-from aiohttp import hdrs, log, web
+from aiohttp import ClientSession, hdrs, log, web
 from aiohttp.http_exceptions import HttpProcessingError
 from aiohttp.typedefs import Handler
 
@@ -793,3 +795,41 @@ async def test_parser_error_on_response_prepare_fires(
     assert status_line.startswith(b"HTTP/1.0 400 ")
     assert fired
     assert headers["server"] == "from-signal"
+
+
+@pytest.mark.parametrize("use_subapp", (False, True))
+async def test_closed_app_with_middleware_is_collected(use_subapp: bool) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response()
+
+    async def middleware(request: web.Request, handler: Handler) -> web.StreamResponse:
+        return await handler(request)
+
+    async def serve_once() -> weakref.ReferenceType[web.Application]:
+        if use_subapp:
+            app = web.Application()
+            subapp = web.Application(middlewares=[middleware])
+            subapp.router.add_get("/", handler)
+            app.add_subapp("/sub", subapp)
+            path = "/sub/"
+        else:
+            app = web.Application(middlewares=[middleware])
+            app.router.add_get("/", handler)
+            path = "/"
+
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = runner.addresses[0][1]
+        async with ClientSession() as session:
+            async with session.get(f"http://127.0.0.1:{port}{path}") as resp:
+                assert resp.status == 200
+                await resp.read()
+        app_ref = weakref.ref(app)
+        await runner.cleanup()
+        return app_ref
+
+    app_ref = await serve_once()
+    gc.collect()
+    assert app_ref() is None

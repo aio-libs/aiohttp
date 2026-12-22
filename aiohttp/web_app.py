@@ -66,9 +66,6 @@ def _build_middlewares(
     return handler
 
 
-_cached_build_middleware = lru_cache(maxsize=1024)(_build_middlewares)
-
-
 @final
 class Application(MutableMapping[str | AppKey[Any], Any]):
     __slots__ = (
@@ -78,6 +75,7 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
         "_handler_args",
         "_middlewares",
         "_middlewares_handlers",
+        "_middleware_cache",
         "_run_middlewares",
         "_state",
         "_frozen",
@@ -90,6 +88,7 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
         "_client_max_size",
         "_client_max_fields",
         "_cleanup_ctx",
+        "__weakref__",
     )
 
     def __init__(
@@ -118,6 +117,7 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
         self._middlewares_handlers: _MiddlewaresHandlers = tuple()
         # initialized on freezing
         self._run_middlewares: bool | None = None
+        self._middleware_cache = lru_cache(maxsize=1024)(_build_middlewares)
 
         self._state: dict[AppKey[Any] | str, object] = {}
         self._frozen = False
@@ -358,11 +358,14 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
 
         Should be called after shutdown()
         """
-        if self.on_cleanup.frozen:
-            await self.on_cleanup.send(self)
-        else:
-            # If an exception occurs in startup, ensure cleanup contexts are completed.
-            await self._cleanup_ctx._on_cleanup(self)
+        try:
+            if self.on_cleanup.frozen:
+                await self.on_cleanup.send(self)
+            else:
+                # If an exception occurs in startup, ensure cleanup contexts are completed.
+                await self._cleanup_ctx._on_cleanup(self)
+        finally:
+            self._middleware_cache.cache_clear()
 
     def _prepare_middleware(self) -> Iterator[Middleware]:
         yield from reversed(self._middlewares)
@@ -394,7 +397,7 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
             if isinstance(match_info.route, SystemRoute):
                 handler = _build_middlewares(handler, match_info.apps)
             else:
-                handler = _cached_build_middleware(handler, match_info.apps)
+                handler = self._middleware_cache(handler, match_info.apps)
 
         return await handler(request)
 
