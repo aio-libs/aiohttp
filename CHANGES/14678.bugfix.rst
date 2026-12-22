@@ -1,0 +1,4 @@
+``StreamResponse.write()`` and ``StreamResponse.write_eof()`` now raise
+``TypeError`` when ``data`` is not ``bytes``, ``bytearray``, or
+``memoryview``, including when Python runs with ``-O``
+-- by :user:`AyushRajSinghParihar`.

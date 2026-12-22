@@ -5,6 +5,8 @@ import gzip
 import io
 import json
 import re
+import subprocess
+import sys
 import weakref
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -851,12 +853,54 @@ async def test_content_length_on_chunked() -> None:
     await resp.prepare(req)  # type: ignore[unreachable]
 
 
-async def test_write_non_byteish() -> None:
+@pytest.mark.parametrize("data", ["not bytes", 123])
+async def test_write_non_byteish(data: object) -> None:
     resp = web.StreamResponse()
     await resp.prepare(make_request("GET", "/"))
 
-    with pytest.raises(AssertionError):
-        await resp.write(123)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match=r"data argument must be byte-ish"):
+        await resp.write(data)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("data", ["not bytes", 123])
+async def test_write_eof_non_byteish(data: object) -> None:
+    resp = web.StreamResponse()
+    await resp.prepare(make_request("GET", "/"))
+
+    with pytest.raises(TypeError, match=r"data argument must be byte-ish"):
+        await resp.write_eof(data)  # type: ignore[arg-type]
+
+
+def test_write_non_byteish_raises_typeerror_under_optimize() -> None:
+    code = """
+import asyncio
+from aiohttp import web
+from aiohttp.test_utils import make_mocked_request
+
+async def main():
+    req = make_mocked_request("GET", "/")
+    resp = web.StreamResponse()
+    await resp.prepare(req)
+    for meth_name in ("write", "write_eof"):
+        meth = getattr(resp, meth_name)
+        for data in ("not bytes", 123):
+            try:
+                await meth(data)
+            except TypeError as exc:
+                if "byte-ish" not in str(exc):
+                    raise SystemExit(
+                        f"{meth_name} raised TypeError with unexpected message: {exc}"
+                    )
+            except Exception as exc:
+                raise SystemExit(
+                    f"{meth_name} raised {type(exc).__name__} for {data!r}: {exc}"
+                )
+            else:
+                raise SystemExit(f"{meth_name} accepted non-byte-ish data {data!r}")
+
+asyncio.run(main())
+"""
+    subprocess.check_call([sys.executable, "-O", "-c", code])
 
 
 async def test_write_before_start() -> None:
