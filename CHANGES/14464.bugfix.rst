@@ -1,0 +1,3 @@
+Fixed ``If-Match`` and ``If-None-Match`` parsing so empty list elements
+are ignored and a matching ETag later in the header is still recognized
+-- by :user:`AyushRajSinghParihar`.

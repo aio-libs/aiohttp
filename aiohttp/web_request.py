@@ -579,6 +579,9 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
                 # that the following sequence is invalid.
                 if garbage:
                     break
+                # Extra commas produce empty list elements; skip them.
+                if value is None:
+                    continue
 
                 yield ETag(
                     is_weak=bool(is_weak),

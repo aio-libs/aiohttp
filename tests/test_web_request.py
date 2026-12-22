@@ -1655,6 +1655,95 @@ def test_etag_headers(
 @pytest.mark.parametrize(
     ("header", "header_attr"),
     (
+        pytest.param("If-Match", "if_match"),
+        pytest.param("If-None-Match", "if_none_match"),
+    ),
+)
+@pytest.mark.parametrize(
+    ("header_val", "expected"),
+    (
+        pytest.param(
+            ', "abc"',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+        pytest.param(
+            ' , "abc"',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+        pytest.param(
+            '"abc",',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+        pytest.param(
+            '"abc",,',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+        pytest.param(
+            '"abc" , ',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+        pytest.param(
+            '"x",, "etag"',
+            (
+                ETag(is_weak=False, value="x"),
+                ETag(is_weak=False, value="etag"),
+            ),
+        ),
+        pytest.param(
+            '"a", , "b"',
+            (
+                ETag(is_weak=False, value="a"),
+                ETag(is_weak=False, value="b"),
+            ),
+        ),
+        pytest.param(
+            ', W/"weak",, "strong",',
+            (
+                ETag(is_weak=True, value="weak"),
+                ETag(is_weak=False, value="strong"),
+            ),
+        ),
+        pytest.param(
+            '"a",, W/"weak", "b"',
+            (
+                ETag(is_weak=False, value="a"),
+                ETag(is_weak=True, value="weak"),
+                ETag(is_weak=False, value="b"),
+            ),
+        ),
+        pytest.param(
+            '"7892,dd",, "b"',
+            (
+                ETag(is_weak=False, value="7892,dd"),
+                ETag(is_weak=False, value="b"),
+            ),
+        ),
+        pytest.param(
+            "*",
+            (ETag(is_weak=False, value="*"),),
+        ),
+        pytest.param(",,", ()),
+        pytest.param(", , ", ()),
+        pytest.param(
+            ', garbage, "abc"',
+            (),
+        ),
+        pytest.param(
+            '"abc",, garbage, "def"',
+            (ETag(is_weak=False, value="abc"),),
+        ),
+    ),
+)
+def test_etag_headers_empty_list_elements(
+    header: str, header_attr: str, header_val: str, expected: tuple[ETag, ...]
+) -> None:
+    req = make_mocked_request("GET", "/", headers={header: header_val})
+    assert getattr(req, header_attr) == expected
+
+
+@pytest.mark.parametrize(
+    ("header", "header_attr"),
+    (
         pytest.param("If-Modified-Since", "if_modified_since"),
         pytest.param("If-Unmodified-Since", "if_unmodified_since"),
         pytest.param("If-Range", "if_range"),

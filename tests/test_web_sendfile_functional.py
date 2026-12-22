@@ -730,6 +730,78 @@ async def test_static_file_if_none_match_weak(
     await client.close()
 
 
+@pytest.mark.parametrize(
+    "if_none_match_tmpl",
+    (
+        '"x", {etag}',
+        '"x",, {etag}',
+        ", {etag}",
+        '"x", , {etag}',
+        "{etag},",
+        'W/{etag},, "other"',
+    ),
+)
+async def test_static_file_if_none_match_empty_list_elements(
+    aiohttp_client: AiohttpClient,
+    app_with_static_route: web.Application,
+    if_none_match_tmpl: str,
+) -> None:
+    client = await aiohttp_client(app_with_static_route)
+
+    resp = await client.get("/")
+    assert 200 == resp.status
+    original_etag = resp.headers["ETag"]
+    resp.close()
+    resp.release()
+
+    resp = await client.get(
+        "/", headers={"If-None-Match": if_none_match_tmpl.format(etag=original_etag)}
+    )
+    body = await resp.read()
+    assert 304 == resp.status
+    assert resp.headers.get("ETag") == original_etag
+    assert b"" == body
+    resp.close()
+    resp.release()
+
+    await client.close()
+
+
+@pytest.mark.parametrize(
+    "if_match_tmpl",
+    (
+        '"x", {etag}',
+        '"x",, {etag}',
+        ", {etag}",
+        "{etag},",
+    ),
+)
+async def test_static_file_if_match_empty_list_elements(
+    aiohttp_client: AiohttpClient,
+    app_with_static_route: web.Application,
+    if_match_tmpl: str,
+) -> None:
+    client = await aiohttp_client(app_with_static_route)
+
+    resp = await client.get("/")
+    assert 200 == resp.status
+    original_etag = resp.headers["ETag"]
+    resp.close()
+    resp.release()
+
+    resp = await client.head(
+        "/", headers={"If-Match": if_match_tmpl.format(etag=original_etag)}
+    )
+    body = await resp.read()
+    assert 200 == resp.status
+    assert resp.headers.get("ETag") == original_etag
+    assert b"" == body
+    resp.close()
+    resp.release()
+
+    await client.close()
+
+
 @pytest.mark.skipif(ssl is None, reason="ssl not supported")
 async def test_static_file_ssl(
     aiohttp_server: AiohttpServer,
