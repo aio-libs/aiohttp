@@ -114,6 +114,10 @@ class CookieJar(AbstractCookieJar):
         )
         # Cookie identity is (domain, path, name).
         self._host_only_cookies: set[_CookieKey] = set()
+        # Secure cookies indexed by storage name and by morsel key, so
+        # the insecure-origin shadow check only visits same-name Secure
+        # cookies instead of scanning the whole jar.
+        self._secure_cookies_by_name: dict[str, set[_CookieKey]] = {}
         self._unsafe = unsafe
         self._quote_cookie = quote_cookie
         if treat_as_secure_origin is None:
@@ -286,6 +290,7 @@ class CookieJar(AbstractCookieJar):
             self._cookies.clear()
             self._morsel_cache.clear()
             self._host_only_cookies.clear()
+            self._secure_cookies_by_name.clear()
             self._expirations.clear()
             self._access_generations.clear()
             self._domain_counts.clear()
@@ -371,7 +376,8 @@ class CookieJar(AbstractCookieJar):
             jar_key = (domain, path)
             self._host_only_cookies.discard(cookie_key)
             if (cookies := self._cookies.get(jar_key)) is not None:
-                if cookies.pop(name, None) is not None:
+                if (removed := cookies.pop(name, None)) is not None:
+                    self._unindex_secure_cookie(cookie_key, removed)
                     self._cookie_count -= 1
                     if domain_count := self._domain_counts[domain] - 1:
                         self._domain_counts[domain] = domain_count
@@ -448,6 +454,25 @@ class CookieJar(AbstractCookieJar):
         heapq.heappush(self._expire_heap, (when, cookie_key))
         self._expirations[cookie_key] = when
 
+    def _index_secure_cookie(
+        self, cookie_key: _CookieKey, cookie: "Morsel[str]"
+    ) -> None:
+        if cookie["secure"]:
+            for index_name in {cookie_key[2], cookie.key}:
+                self._secure_cookies_by_name.setdefault(index_name, set()).add(
+                    cookie_key
+                )
+
+    def _unindex_secure_cookie(
+        self, cookie_key: _CookieKey, cookie: "Morsel[str]"
+    ) -> None:
+        if cookie["secure"]:
+            for index_name in {cookie_key[2], cookie.key}:
+                if keys := self._secure_cookies_by_name.get(index_name):
+                    keys.discard(cookie_key)
+                    if not keys:
+                        del self._secure_cookies_by_name[index_name]
+
     def _insecure_cookie_shadows_secure(
         self, domain: str, path: str, host_only: bool, name: str, storage_name: str
     ) -> bool:
@@ -462,19 +487,10 @@ class CookieJar(AbstractCookieJar):
         replaced and expired through that alias, even though the name
         sent is the morsel key.
         """
-        for (stored_domain, stored_path), bucket in self._cookies.items():
-            # Only buckets whose domain scope can overlap need scanning;
-            # unrelated hosts never hold a cookie this one can shadow.
-            if (
-                stored_domain
-                and domain
-                and stored_domain != domain
-                and not (
-                    self._is_domain_match(stored_domain, domain)
-                    or self._is_domain_match(domain, stored_domain)
-                )
-            ):
-                continue
+        candidates = self._secure_cookies_by_name.get(name, set()) | (
+            self._secure_cookies_by_name.get(storage_name, set())
+        )
+        for stored_domain, stored_path, stored_name in candidates:
             # Paths overlap when one is the root or an ancestor of the
             # other; "/app" and "/apple" do not overlap.
             if not (
@@ -485,31 +501,26 @@ class CookieJar(AbstractCookieJar):
                 or path.startswith(stored_path + "/")
             ):
                 continue
-            for stored_name, stored in bucket.items():
-                if stored_name != storage_name and stored.key != name:
-                    continue
-                if not stored["secure"]:
-                    continue
-                stored_host_only = (
-                    stored_domain,
-                    stored_path,
-                    stored_name,
-                ) in self._host_only_cookies
-                if not stored_domain or not domain:
-                    # A shared cookie is sent to every host.
-                    return True
-                if stored_host_only and host_only:
-                    overlaps = stored_domain == domain
-                elif stored_host_only:
-                    overlaps = self._is_domain_match(domain, stored_domain)
-                elif host_only:
-                    overlaps = self._is_domain_match(stored_domain, domain)
-                else:
-                    overlaps = self._is_domain_match(
-                        stored_domain, domain
-                    ) or self._is_domain_match(domain, stored_domain)
-                if overlaps:
-                    return True
+            if not stored_domain or not domain:
+                # A shared cookie is sent to every host.
+                return True
+            stored_host_only = (
+                stored_domain,
+                stored_path,
+                stored_name,
+            ) in self._host_only_cookies
+            if stored_host_only and host_only:
+                overlaps = stored_domain == domain
+            elif stored_host_only:
+                overlaps = self._is_domain_match(domain, stored_domain)
+            elif host_only:
+                overlaps = self._is_domain_match(stored_domain, domain)
+            else:
+                overlaps = self._is_domain_match(
+                    stored_domain, domain
+                ) or self._is_domain_match(domain, stored_domain)
+            if overlaps:
+                return True
         return False
 
     def update_cookies(self, cookies: LooseCookies, response_url: URL = URL()) -> None:
@@ -713,7 +724,10 @@ class CookieJar(AbstractCookieJar):
                 if stored is None:
                     self._cookie_count += 1
                     self._domain_counts[domain] = self._domain_counts.get(domain, 0) + 1
+                else:
+                    self._unindex_secure_cookie(cookie_key, stored)
                 self._cookies[key][name] = cookie
+                self._index_secure_cookie(cookie_key, cookie)
                 if (morsels := self._morsel_cache.get(key)) is not None:
                     morsels.pop(name, None)
             if self._limits_enabled:

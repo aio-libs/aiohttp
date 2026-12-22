@@ -1411,6 +1411,23 @@ def test_insecure_origin_cannot_erase_aliased_secure_cookie() -> None:
     assert jar.filter_cookies(https).output(header="", sep=";").strip() == "sid=secret"
 
 
+def test_insecure_replacement_allowed_after_secure_cookie_removed() -> None:
+    jar = CookieJar()
+    https = URL("https://example.com/")
+    http = URL("http://example.com/")
+    jar.update_cookies_from_headers(["sid=secret; Secure; Path=/"], https)
+    # The secure origin replaces it with a plain cookie, so the name is
+    # no longer protected from insecure origins.
+    jar.update_cookies_from_headers(["sid=plain; Path=/"], https)
+    jar.update_cookies_from_headers(["sid=new; Path=/"], http)
+    assert jar.filter_cookies(http)["sid"].value == "new"
+    # Clearing a Secure cookie also lifts the protection.
+    jar.update_cookies_from_headers(["token=secret; Secure; Path=/"], https)
+    jar.clear()
+    jar.update_cookies_from_headers(["token=new; Path=/"], http)
+    assert jar.filter_cookies(http)["token"].value == "new"
+
+
 def test_expired_secure_cookie_does_not_block_insecure_replacement() -> None:
     jar = CookieJar()
     with freeze_time("2026-01-01 00:00:00"):
