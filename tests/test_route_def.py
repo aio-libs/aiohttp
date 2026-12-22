@@ -4,7 +4,7 @@ from typing import NoReturn
 import pytest
 from yarl import URL
 
-from aiohttp import web
+from aiohttp import hdrs, web
 from aiohttp.web_urldispatcher import UrlDispatcher
 
 
@@ -131,6 +131,50 @@ def test_route(router: UrlDispatcher) -> None:
     assert route.handler is handler
     assert route.method == "OTHER"
     assert str(route.url_for()) == "/"
+
+
+@pytest.mark.parametrize("method", ("TRACE", "CONNECT"))
+def test_route_without_shortcut(router: UrlDispatcher, method: str) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes([web.route(method, "/", handler)])
+    assert len(router.routes()) == 1
+
+    route = list(router.routes())[0]
+    assert route.handler is handler
+    assert route.method == method
+    assert str(route.url_for()) == "/"
+
+
+@pytest.mark.parametrize("method", sorted(hdrs.METH_ALL))
+def test_route_meth_all(router: UrlDispatcher, method: str) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    registered = web.route(method, "/", handler).register(router)
+    methods = {route.method for route in router.routes()}
+    if method == hdrs.METH_GET:
+        assert methods == {hdrs.METH_GET, hdrs.METH_HEAD}
+        assert len(registered) == 1
+        assert registered[0].method == hdrs.METH_GET
+    else:
+        assert methods == {method}
+        assert len(registered) == 1
+        assert registered[0].method == method
+    assert registered[0].handler is handler
+
+
+def test_route_get_allow_head_false(router: UrlDispatcher) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes([web.route("GET", "/", handler, allow_head=False)])
+    assert len(router.routes()) == 1
+
+    route = list(router.routes())[0]
+    assert route.handler is handler
+    assert route.method == "GET"
 
 
 def test_static(router: UrlDispatcher) -> None:
@@ -291,6 +335,24 @@ def test_route_deco(router: UrlDispatcher) -> None:
 
     route = list(router.routes())[0]
     assert route.method == "OTHER"
+    assert str(route.url_for()) == "/path"
+
+
+@pytest.mark.parametrize("method", ("TRACE", "CONNECT"))
+def test_route_deco_without_shortcut(router: UrlDispatcher, method: str) -> None:
+    routes = web.RouteTableDef()
+
+    @routes.route(method, "/path")
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    router.add_routes(routes)
+
+    assert len(router.routes()) == 1
+
+    route = list(router.routes())[0]
+    assert route.handler is handler
+    assert route.method == method
     assert str(route.url_for()) == "/path"
 
 

@@ -1,0 +1,2 @@
+Fixed ``web.route()`` and ``RouteTableDef.route()`` raising ``AttributeError``
+for the ``CONNECT`` and ``TRACE`` methods -- by :user:`AyushRajSinghParihar`.
