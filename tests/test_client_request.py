@@ -5,7 +5,7 @@ import io
 import pathlib
 from collections.abc import AsyncIterator, Callable, Iterable
 from http.cookies import BaseCookie, SimpleCookie
-from typing import Protocol, Unpack
+from typing import Any, Protocol, Unpack
 from unittest import mock
 
 import pytest
