@@ -449,7 +449,7 @@ class CookieJar(AbstractCookieJar):
         self._expirations[cookie_key] = when
 
     def _insecure_cookie_shadows_secure(
-        self, domain: str, path: str, host_only: bool, name: str
+        self, domain: str, path: str, host_only: bool, name: str, storage_name: str
     ) -> bool:
         """Whether an insecure cookie would shadow a stored Secure cookie.
 
@@ -457,9 +457,24 @@ class CookieJar(AbstractCookieJar):
         a same-name cookie with a more specific path, or a subdomain
         scope, is the one sent for matching requests, so an insecure
         origin must not set a cookie whose scope overlaps a Secure
-        cookie with the same name.
+        cookie with the same name. A stored cookie also matches by its
+        storage name: a Secure morsel stored under a mapping alias is
+        replaced and expired through that alias, even though the name
+        sent is the morsel key.
         """
         for (stored_domain, stored_path), bucket in self._cookies.items():
+            # Only buckets whose domain scope can overlap need scanning;
+            # unrelated hosts never hold a cookie this one can shadow.
+            if (
+                stored_domain
+                and domain
+                and stored_domain != domain
+                and not (
+                    self._is_domain_match(stored_domain, domain)
+                    or self._is_domain_match(domain, stored_domain)
+                )
+            ):
+                continue
             # Paths overlap when one is the root or an ancestor of the
             # other; "/app" and "/apple" do not overlap.
             if not (
@@ -471,7 +486,9 @@ class CookieJar(AbstractCookieJar):
             ):
                 continue
             for stored_name, stored in bucket.items():
-                if not stored["secure"] or stored.key != name:
+                if stored_name != storage_name and stored.key != name:
+                    continue
+                if not stored["secure"]:
                     continue
                 stored_host_only = (
                     stored_domain,
@@ -619,7 +636,7 @@ class CookieJar(AbstractCookieJar):
                 ):
                     continue
                 if not secure_origin and self._insecure_cookie_shadows_secure(
-                    domain, path, host_only, cookie.key
+                    domain, path, host_only, cookie.key, name
                 ):
                     continue
 

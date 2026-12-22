@@ -1391,6 +1391,26 @@ def test_insecure_origin_cannot_shadow_secure_cookie_with_other_path() -> None:
     )
 
 
+def test_insecure_origin_cannot_erase_aliased_secure_cookie() -> None:
+    # A Secure morsel stored under a mapping alias is replaced and
+    # expired through the alias, so the alias is protected too, even
+    # though the name sent is the morsel key.
+    jar = CookieJar()
+    cookies: SimpleCookie = SimpleCookie()
+    cookies["sid"] = "secret"
+    cookies["sid"]["secure"] = True
+    cookies["sid"]["path"] = "/"
+    https = URL("https://example.com/")
+    jar.update_cookies({"alias": cookies["sid"]}, https)
+    jar.update_cookies_from_headers(
+        ["alias=attacker; Path=/app"], URL("http://example.com/app")
+    )
+    jar.update_cookies_from_headers(
+        ["alias=; Max-Age=0; Path=/"], URL("http://example.com/")
+    )
+    assert jar.filter_cookies(https).output(header="", sep=";").strip() == "sid=secret"
+
+
 def test_expired_secure_cookie_does_not_block_insecure_replacement() -> None:
     jar = CookieJar()
     with freeze_time("2026-01-01 00:00:00"):
