@@ -25,7 +25,6 @@ classifiers = [
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -33,11 +32,10 @@ classifiers = [
   "Programming Language :: Python :: 3.15",
   "Topic :: Internet :: WWW/HTTP",
 ]
-requires-python = ">= 3.10"
+requires-python = ">= 3.11"
 dependencies = [
   "aiohappyeyeballs >= 2.5.0",
   "aiosignal >= 1.4.0",
-  "async-timeout >= 4.0, < 6.0 ; python_version < '3.11'",
   "frozenlist >= 1.1.1",
   "multidict >= 4.5, < 8.0",
   "propcache >= 0.2.0",
@@ -153,26 +151,6 @@ include = [
     name = "Miscellaneous internal changes"
     showcontent = true
 
-
-[tool.cibuildwheel]
-# `build[uv]` makes cibuildwheel use `uv` for every venv it provisions,
-# both on the build side (passed to `python -m build` as `--installer=uv`)
-# and when materializing the build isolation environment. uv resolves and
-# installs the build requirements in roughly a second; the previous
-# pip-based path took noticeably longer per ABI and ran once per matrix
-# cell.
-build-frontend = "build[uv]"
-test-command = ""
-
-[tool.cibuildwheel.environment]
-PIP_BUILD_CONSTRAINT = "requirements/cython.txt"
-PIP_CONSTRAINT = "requirements/cython.txt"
-UV_BUILD_CONSTRAINT = "requirements/cython.txt"
-UV_CONSTRAINT = "requirements/cython.txt"
-
-[tool.cibuildwheel.ios]
-# iOS currently does not support build[uv]
-build-frontend = "build"
 
 [tool.codespell]
 skip = '.git,*.pdf,*.svg,Makefile,CONTRIBUTORS.txt,venvs,_build'

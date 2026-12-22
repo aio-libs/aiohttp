@@ -72,6 +72,25 @@ def make_request(
     return maker
 
 
+@pytest.mark.parametrize("max_msg_size", [-1, 2**32])
+def test_set_max_msg_size_out_of_range(max_msg_size: int) -> None:
+    ws = web.WebSocketResponse(max_msg_size=1024)
+
+    with pytest.raises(ValueError, match="max_msg_size must be between"):
+        ws.set_max_msg_size(max_msg_size)
+    assert ws.max_msg_size == 1024
+
+
+def test_set_max_msg_size_rejected_by_parser() -> None:
+    ws = web.WebSocketResponse(max_msg_size=1024)
+    ws._parser = mock.Mock()
+    ws._parser.set_max_msg_size.side_effect = RuntimeError
+
+    with pytest.raises(RuntimeError):
+        ws.set_max_msg_size(2048)
+    assert ws.max_msg_size == 1024
+
+
 async def test_nonstarted_ping() -> None:
     ws = web.WebSocketResponse()
     with pytest.raises(RuntimeError):
@@ -457,14 +476,14 @@ async def test_close_idempotent(make_request: _RequestMaker) -> None:
     await ws.prepare(req)
     assert ws._reader is not None
     ws._reader.feed_data(WS_CLOSED_MESSAGE)
-    close_code = await ws.close(code=1, message=b"message1")
-    assert close_code == 1
+    closed = await ws.close(code=1000, message=b"message1")
+    assert closed
     assert ws.closed
     assert req.transport is not None
     assert len(req.transport.close.mock_calls) == 1  # type: ignore[attr-defined]
 
-    close_code = await ws.close(code=2, message=b"message2")
-    assert close_code == 0
+    closed = await ws.close(code=1001, message=b"message2")
+    assert not closed
 
 
 async def test_prepare_post_method_ok(make_request: _RequestMaker) -> None:

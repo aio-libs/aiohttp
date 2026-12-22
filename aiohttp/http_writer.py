@@ -3,17 +3,8 @@
 import asyncio
 import re
 import sys
-from typing import (  # noqa
-    TYPE_CHECKING,
-    Any,
-    Awaitable,
-    Callable,
-    Iterable,
-    List,
-    NamedTuple,
-    Optional,
-    Union,
-)
+from collections.abc import Awaitable, Callable, Iterable
+from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
 from multidict import CIMultiDict
 
@@ -22,6 +13,7 @@ from .base_protocol import BaseProtocol
 from .client_exceptions import ClientConnectionResetError
 from .compression_utils import ZLibCompressor
 from .helpers import NO_EXTENSIONS
+from .typedefs import Byteish
 
 __all__ = ("StreamWriter", "HttpVersion", "HttpVersion10", "HttpVersion11")
 
@@ -46,13 +38,8 @@ HttpVersion10 = HttpVersion(1, 0)
 HttpVersion11 = HttpVersion(1, 1)
 
 
-_T_OnChunkSent = Optional[
-    Callable[
-        [Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]],
-        Awaitable[None],
-    ]
-]
-_T_OnHeadersSent = Optional[Callable[["CIMultiDict[str]"], Awaitable[None]]]
+_T_OnChunkSent = Callable[[Byteish], Awaitable[None]] | None
+_T_OnHeadersSent = Callable[["CIMultiDict[str]"], Awaitable[None]] | None
 
 
 class StreamWriter(AbstractStreamWriter):
@@ -61,6 +48,7 @@ class StreamWriter(AbstractStreamWriter):
     chunked: bool = False
     _eof: bool = False
     _compress: ZLibCompressor | None = None
+    _compress_cancelled: bool = False
 
     def __init__(
         self,
@@ -93,9 +81,20 @@ class StreamWriter(AbstractStreamWriter):
     ) -> None:
         self._compress = ZLibCompressor(encoding=encoding, strategy=strategy)
 
-    def _write(
-        self, chunk: Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
-    ) -> None:
+    def _raise_compress_cancelled(self) -> NoReturn:
+        # The executor can't be interrupted, so the compressor may have
+        # consumed a chunk whose output was dropped. Nothing written after
+        # that would decompress, so the message can't be completed. Callers
+        # that let the cancellation propagate close the connection themselves;
+        # this is only reached by one that carried on.
+        transport = self._protocol.transport
+        if transport is not None:
+            transport.close()
+        raise ClientConnectionResetError(
+            "Cannot write after a compressed write was cancelled"
+        )
+
+    def _write(self, chunk: Byteish) -> None:
         size = len(chunk)
         self.buffer_size += size
         self.output_size += size
@@ -104,12 +103,7 @@ class StreamWriter(AbstractStreamWriter):
             raise ClientConnectionResetError("Cannot write to closing transport")
         transport.write(chunk)
 
-    def _writelines(
-        self,
-        chunks: Iterable[
-            Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
-        ],
-    ) -> None:
+    def _writelines(self, chunks: Iterable[Byteish]) -> None:
         size = 0
         for chunk in chunks:
             size += len(chunk)
@@ -123,18 +117,12 @@ class StreamWriter(AbstractStreamWriter):
         else:
             transport.writelines(chunks)
 
-    def _write_chunked_payload(
-        self, chunk: Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
-    ) -> None:
+    def _write_chunked_payload(self, chunk: Byteish) -> None:
         """Write a chunk with proper chunked encoding."""
         chunk_len_pre = f"{len(chunk):x}\r\n".encode("ascii")
         self._writelines((chunk_len_pre, chunk, b"\r\n"))
 
-    def _send_headers_with_payload(
-        self,
-        chunk: Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"],
-        is_eof: bool,
-    ) -> None:
+    def _send_headers_with_payload(self, chunk: Byteish, is_eof: bool) -> None:
         """Send buffered headers with payload, coalescing into single write."""
         # Mark headers as written
         self._headers_written = True
@@ -167,11 +155,7 @@ class StreamWriter(AbstractStreamWriter):
             self._write(headers_buf)
 
     async def write(
-        self,
-        chunk: Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"],
-        *,
-        drain: bool = True,
-        LIMIT: int = 0x10000,
+        self, chunk: Byteish, *, drain: bool = True, LIMIT: int = 0x10000
     ) -> None:
         """
         Writes chunk of data to a stream.
@@ -193,7 +177,13 @@ class StreamWriter(AbstractStreamWriter):
             body_size = len(chunk) if notify is not None else 0
 
         if self._compress is not None:
-            chunk = await self._compress.compress(chunk)
+            if self._compress_cancelled:
+                self._raise_compress_cancelled()
+            try:
+                chunk = await self._compress.compress(chunk)
+            except asyncio.CancelledError:
+                self._compress_cancelled = True
+                raise
             if not chunk:
                 if notify is not None and body_size:
                     notify(body_size, self.output_size)
@@ -232,11 +222,12 @@ class StreamWriter(AbstractStreamWriter):
         self, status_line: str, headers: "CIMultiDict[str]"
     ) -> None:
         """Write headers to the stream."""
+        if self._headers_written:
+            raise RuntimeError("Headers have already been sent")
         if self._on_headers_sent is not None:
             await self._on_headers_sent(headers)
         # status + headers
         buf = _serialize_headers(status_line, headers)
-        self._headers_written = False
         self._headers_buf = buf
 
     def send_headers(self) -> None:
@@ -253,6 +244,11 @@ class StreamWriter(AbstractStreamWriter):
             assert headers_buf is not None
 
         self._write(headers_buf)
+
+    def reset(self) -> None:
+        self.length = None
+        self.chunked = False
+        self._compress = None
 
     def set_eof(self) -> None:
         """Indicate that the message is complete."""
@@ -290,12 +286,24 @@ class StreamWriter(AbstractStreamWriter):
 
         # Handle body/compression
         if self._compress:
+            if self._compress_cancelled:
+                self._raise_compress_cancelled()
             chunks: list[bytes] = []
             chunks_len = 0
-            if chunk and (compressed_chunk := await self._compress.compress(chunk)):
-                chunks_len = len(compressed_chunk)
-                chunks.append(compressed_chunk)
+            if chunk:
+                try:
+                    compressed_chunk = await self._compress.compress(chunk)
+                except asyncio.CancelledError:
+                    self._compress_cancelled = True
+                    raise
+                if compressed_chunk:
+                    chunks_len = len(compressed_chunk)
+                    chunks.append(compressed_chunk)
 
+            transport = self._protocol.transport
+            if transport is None or transport.is_closing():
+                # flush() can't be repeated, so fail before it rather than in the write.
+                raise ClientConnectionResetError("Cannot write to closing transport")
             flush_chunk = self._compress.flush()
             chunks_len += len(flush_chunk)
             chunks.append(flush_chunk)
@@ -345,8 +353,8 @@ class StreamWriter(AbstractStreamWriter):
 
         if chunk and (notify := self.on_body_write) is not None:
             notify(len(chunk), self.output_size)
-        await self.drain()
         self._eof = True
+        await self.drain()
 
     async def drain(self) -> None:
         """Flush the write buffer.

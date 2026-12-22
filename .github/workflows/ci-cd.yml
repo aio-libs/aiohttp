@@ -103,7 +103,7 @@ jobs:
       with:
         submodules: true
     - name: Setup Python
-      uses: actions/setup-python@v7.0.0
+      uses: actions/setup-python@v7.1.0
     - name: Install build tooling and cython
       run: >-
         python -m
@@ -143,9 +143,10 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v7
       with:
+        fetch-depth: 0  # get all commits for sphinxcontrib-spelling ref #14323
         submodules: true
     - name: Setup Python
-      uses: actions/setup-python@v7.0.0
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: 3.11
     - name: >-
@@ -190,7 +191,7 @@ jobs:
         name: dist-pure
         path: dist/
     - name: Setup Python
-      uses: actions/setup-python@v7.0.0
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: 3.11
     - name: Cache PyPI
@@ -265,26 +266,26 @@ jobs:
     - build-pure-python-dists
     strategy:
       matrix:
-        pyver: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+        pyver: ['3.11', '3.12', '3.13', '3.14', '3.15']
         no-extensions: ['', 'Y']
-        os: [ubuntu, macos, windows]
+        os: [ubuntu-24.04-firewall, macos-latest, windows-latest]
         experimental: [false]
         exclude:
-          - os: macos
+          - os: macos-latest
             no-extensions: 'Y'
-          - os: windows
+          - os: windows-latest
             no-extensions: 'Y'
         include:
           - pyver: pypy-3.12
             no-extensions: 'Y'
-            os: ubuntu
+            os: ubuntu-latest
             experimental: false
-          - os: ubuntu
+          - os: ubuntu-latest
             pyver: "3.15t"
             no-extensions: ''
             experimental: false
       fail-fast: true
-    runs-on: ${{ matrix.os }}-latest
+    runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental }}
     timeout-minutes: 15
     steps:
@@ -299,8 +300,10 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.2.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
+        # Later versions install PyPy 8.1.1: https://github.com/pypy/pypy/issues/5850
+        version: 0.13.14
         python-version: ${{ matrix.pyver }}
         activate-environment: true
         enable-cache: true
@@ -315,6 +318,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -351,6 +356,7 @@ jobs:
             steps.python-install.outputs.python-version
           }}
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
       uses: codecov/codecov-action@v7
@@ -358,6 +364,7 @@ jobs:
         files: ./junit.xml
         report_type: test_results
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
 
   test-mobile:
     name: Test (${{ matrix.config.platform }}, ${{ matrix.pyver }}, ${{ matrix.config.os }})
@@ -371,7 +378,7 @@ jobs:
           - os: ubuntu-latest
             platform: android
             archs: x86_64
-          - os: macos-14
+          - os: macos-latest
             platform: ios
             archs: arm64_iphonesimulator
     steps:
@@ -385,11 +392,19 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.2.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
         python-version: ${{ matrix.pyver }}
         activate-environment: true
         enable-cache: true
+    - name: Setup Java for Android Gradle build
+      # The Gradle version used by CPython's Android testbed cannot run
+      # on the JDK that newer runner images ship by default.
+      if: ${{ matrix.config.platform == 'android' }}
+      uses: actions/setup-java@v6.3.0
+      with:
+        distribution: temurin
+        java-version: 21
     - name: Free up disk space for Android emulator
       if: ${{ matrix.config.platform == 'android' }}
       uses: BRAINSia/free-disk-space@v2.1.3
@@ -407,7 +422,7 @@ jobs:
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
     - name: Install cibuildwheel
-      run: uv pip install cibuildwheel==3.4.1
+      run: uv pip install cibuildwheel==4.4.0
     - name: Build wheels and test
       # cibuildwheel normally uses grouping in its outputs for its build/test steps. But the loading time when
       # expanding large groups in GitHub Actions is very high. So by unsetting GITHUB_ACTIONS, cibuildwheel does
@@ -450,7 +465,7 @@ jobs:
       # important: do not use system python
       env:
         UV_PYTHON_PREFERENCE: only-managed
-      uses: astral-sh/setup-uv@v10.2.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
         python-version: ${{ matrix.pyver }}
         activate-environment: true
@@ -463,6 +478,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -478,6 +495,7 @@ jobs:
         files: ./coverage.xml
         flags: Autobahn
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
       uses: codecov/codecov-action@v7
@@ -485,6 +503,7 @@ jobs:
         files: ./junit.xml
         report_type: test_results
         token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true
 
   benchmark:
     name: Benchmark
@@ -509,11 +528,11 @@ jobs:
       with:
         name: dist-pure
         path: dist/
-    - name: Setup Python 3.13.2
+    - name: Setup Python 3.13.18
       id: python-install
-      uses: actions/setup-python@v7.0.0
+      uses: actions/setup-python@v7.1.0
       with:
-        python-version: 3.13.2
+        python-version: 3.13.18
         cache: pip
         cache-dependency-path: requirements/*.txt
     - name: Install dependencies
@@ -554,7 +573,7 @@ jobs:
         done
         exit 1
     - name: Run benchmarks
-      uses: CodSpeedHQ/action@v5.5.0
+      uses: CodSpeedHQ/action@v5.8.3
       with:
         mode: instrumentation
         run: >-
@@ -581,7 +600,7 @@ jobs:
         submodules: true
     - name: Setup Python
       id: python-install
-      uses: actions/setup-python@v7.0.0
+      uses: actions/setup-python@v7.1.0
       with:
         python-version: '3.12'
     - name: Install dependencies
@@ -832,7 +851,7 @@ jobs:
       # Confusingly, this action also supports updating releases, not
       # just creating them. This is what we want here, since we've manually
       # created the release above.
-      uses: softprops/action-gh-release@v3.0.3
+      uses: softprops/action-gh-release@v3.0.6
       with:
         # dist/ contains the built packages plus the Sigstore signatures
         # and certificates emitted alongside them by the signing step above.

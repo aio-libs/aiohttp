@@ -6,15 +6,17 @@ import json
 import sys
 from asyncio.base_events import BaseEventLoop
 from collections.abc import Callable, Iterable
-from typing import Any, Final, Generic, Literal, Union, overload
+from typing import Any, Final, Generic, Literal, Self, overload
 
 from multidict import CIMultiDict
 
 from . import hdrs
+from ._websocket.helpers import validate_close_args
 from ._websocket.reader import WebSocketDataQueue
 from .abc import AbstractStreamWriter
 from .client_exceptions import WSMessageTypeError
 from .helpers import (
+    DEBUG,
     DEFAULT_CHUNK_SIZE,
     calculate_timeout_when,
     frozen_dataclass_decorator,
@@ -38,7 +40,7 @@ from .http import (
 from .http_websocket import _INTERNAL_RECEIVE_TYPES, WSMessageError
 from .log import ws_logger
 from .streams import EofStream
-from .typedefs import JSONBytesEncoder, JSONDecoder, JSONEncoder
+from .typedefs import Byteish, JSONBytesEncoder, JSONDecoder, JSONEncoder
 from .web_exceptions import HTTPBadRequest, HTTPException
 from .web_request import BaseRequest
 from .web_response import StreamResponse
@@ -47,13 +49,6 @@ if sys.version_info >= (3, 13):
     from typing import TypeVar
 else:
     from typing_extensions import TypeVar
-
-if sys.version_info >= (3, 11):
-    import asyncio as async_timeout
-    from typing import Self
-else:
-    import async_timeout
-    from typing_extensions import Self
 
 __all__ = (
     "WebSocketResponse",
@@ -164,7 +159,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
         self._need_heartbeat_reset = False
 
     def _reset_heartbeat(self) -> None:
-        if self._heartbeat is None:
+        if self._heartbeat is None or self._closed:
             return
         self._cancel_pong_response_cb()
         req = self._req
@@ -437,6 +432,22 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
     def compress(self) -> int | bool:
         return self._compress
 
+    @property
+    def max_msg_size(self) -> int:
+        return self._max_msg_size
+
+    def set_max_msg_size(self, max_msg_size: int) -> None:
+        """Set the maximum size of a received message.
+
+        Can be called before or after prepare().
+        """
+        # The C reader stores the limit as an unsigned 32-bit int.
+        if not 0 <= max_msg_size < 2**32:
+            raise ValueError("max_msg_size must be between 0 and 2**32 - 1")
+        if self._parser is not None:
+            self._parser.set_max_msg_size(max_msg_size)
+        self._max_msg_size = max_msg_size
+
     def get_extra_info(self, name: str, default: Any = None) -> Any:
         """Get optional transport information.
 
@@ -526,6 +537,8 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
 
         if self._closed:
             return False
+        if DEBUG:
+            validate_close_args(code, message)
         self._set_closed()
 
         try:
@@ -535,7 +548,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
                 assert writer is not None
                 if drain:
                     await writer.drain()
-            except (asyncio.CancelledError, asyncio.TimeoutError):
+            except (asyncio.CancelledError, TimeoutError):
                 self._set_code_close_transport(WSCloseCode.ABNORMAL_CLOSURE)
                 raise
             except Exception as exc:
@@ -559,7 +572,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
                 return True
 
             try:
-                async with async_timeout.timeout(self._timeout):
+                async with asyncio.timeout(self._timeout):
                     while True:
                         msg = await reader.read()
                         if msg.type is WSMsgType.CLOSE:
@@ -635,7 +648,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
                         # Timeout() object can take almost 50% of the
                         # run time in this loop so we avoid it if
                         # there is no read timeout.
-                        async with async_timeout.timeout(receive_timeout):
+                        async with asyncio.timeout(receive_timeout):
                             msg = await self._reader.read()
                     else:
                         msg = await self._reader.read()
@@ -643,7 +656,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
                     self._waiting = False
                     if self._close_wait:
                         set_result(self._close_wait, None)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 raise
             except EofStream:
                 self._close_code = WSCloseCode.OK
@@ -751,9 +764,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
         data = await self.receive_str(timeout=timeout)
         return loads(data)  # type: ignore[arg-type]
 
-    async def write(
-        self, data: Union[bytes, bytearray, "memoryview[int]", "memoryview[bytes]"]
-    ) -> None:
+    async def write(self, data: Byteish) -> None:
         raise RuntimeError("Cannot call .write() for websocket")
 
     def __aiter__(self) -> Self:

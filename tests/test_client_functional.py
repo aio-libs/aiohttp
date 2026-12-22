@@ -1,9 +1,10 @@
 # HTTP client functional tests against aiohttp.web server
-from __future__ import annotations  # TODO(PY311): Remove
+from __future__ import annotations  # TODO(PY314): Remove
 
 import asyncio
 import datetime
 import gc
+import gzip
 import http.cookies
 import io
 import json
@@ -34,7 +35,10 @@ except ImportError:
     brotli = None
 
 try:
-    from backports.zstd import ZstdCompressor
+    if sys.version_info >= (3, 14):
+        from compression.zstd import ZstdCompressor  # noqa: I900
+    else:
+        from backports.zstd import ZstdCompressor
 except ImportError:
     ZstdCompressor = None  # type: ignore[assignment,misc]  # pragma: no cover
 
@@ -594,6 +598,38 @@ async def test_post_data_textio_encoding(aiohttp_client: AiohttpClient) -> None:
         assert 200 == resp.status
 
 
+@pytest.mark.parametrize("buffered", (False, True))
+@pytest.mark.parametrize("chunked", (None, True))
+@pytest.mark.parametrize("offset", (None, 0, 1), ids=("start", "at_size", "past_size"))
+async def test_post_gzip_file(
+    aiohttp_client: AiohttpClient,
+    tmp_path: pathlib.Path,
+    buffered: bool,
+    chunked: bool | None,
+    offset: int | None,
+) -> None:
+    """The compressed file size must never limit the decompressed upload."""
+    data = bytes(range(256)) * 2048
+    path = tmp_path / "body.gz"
+    path.write_bytes(gzip.compress(data))
+    position = 0 if offset is None else path.stat().st_size + offset
+
+    async def handler(request: web.Request) -> web.Response:
+        assert request.content_length is None
+        assert await request.read() == data[position:]
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    compressed = gzip.open(path, "rb")
+    with io.BufferedReader(compressed) if buffered else compressed as stream:
+        stream.seek(position)
+        async with client.post("/", data=stream, chunked=chunked) as response:
+            assert response.status == 200
+
+
 async def test_post_data_zipfile_filelike(aiohttp_client: AiohttpClient) -> None:
     data = b"This is a zip file payload text file."
 
@@ -755,9 +791,6 @@ async def test_server_hostname_override_not_reused(
             await session.get(url, server_hostname="second.example")
 
 
-@pytest.mark.skipif(
-    sys.version_info < (3, 11), reason="ssl_shutdown_timeout requires Python 3.11+"
-)
 async def test_ssl_client_shutdown_timeout(
     aiohttp_server: AiohttpServer,
     ssl_ctx: ssl.SSLContext,
@@ -1327,6 +1360,35 @@ async def test_sock_read_timeout_not_rearmed_on_pooled_connection(
         assert await resp.json() == {"ok": True}
 
     assert next(iter(client.session.connector._conns.values()))[0][0] is proto
+
+
+async def test_gzip_repause_and_eof_keep_timer_stopped(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    decoded = b"x" * 2_000_000
+    encoded = gzip.compress(decoded)
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(body=encoded, headers={"Content-Encoding": "gzip"})
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    timeout = aiohttp.ClientTimeout(total=30, sock_read=30)
+    client = await aiohttp_client(app, timeout=timeout)
+
+    async with client.get("/") as response:
+        proto = response._protocol
+        assert proto is not None
+        # Leave enough decompressed output pending to pause again while reading.
+        first = await response.content.readexactly(750_000)
+        assert proto._reading_paused
+        assert not response.content.is_eof()
+        assert response.content._size > 0
+        assert proto._read_timeout_handle is None
+        # Reading the rest resumes the parser again, which reaches EOF this time.
+        assert first + await response.content.read() == decoded
+        assert response.content.is_eof()
+        assert proto._read_timeout_handle is None
 
 
 async def test_request_exception_cleanup_with_no_total_timeout(
@@ -2660,6 +2722,113 @@ async def test_bad_payload_compression(aiohttp_client: AiohttpClient) -> None:
             await resp.read()
 
 
+async def test_multiple_content_codings(aiohttp_client: AiohttpClient) -> None:
+    """Chained Content-Encoding codings are decoded in reverse order.
+
+    Regression test for https://github.com/aio-libs/aiohttp/issues/13364:
+    some misconfigured servers compress twice, e.g. Content-Encoding: gzip,gzip.
+    """
+    body = gzip.compress(gzip.compress(b'{"hello": "world"}'))
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body, content_type="application/json")
+        resp.headers["Content-Encoding"] = "gzip,gzip"
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        assert await resp.json() == {"hello": "world"}
+
+
+def _zstd_compress(data: bytes) -> bytes:
+    assert ZstdCompressor is not None
+    compressor = ZstdCompressor()
+    return compressor.compress(data) + compressor.flush()
+
+
+@pytest.mark.parametrize(
+    ("encoding", "compress"),
+    (
+        pytest.param(
+            "deflate,br",
+            lambda data: brotli.compress(zlib.compress(data)),
+            marks=pytest.mark.skipif(brotli is None, reason="brotli is not installed"),
+            id="deflate,br",
+        ),
+        pytest.param(
+            "zstd,gzip",
+            lambda data: gzip.compress(_zstd_compress(data)),
+            marks=pytest.mark.skipif(
+                ZstdCompressor is None, reason="zstd is not installed"
+            ),
+            id="zstd,gzip",
+        ),
+    ),
+)
+async def test_mixed_content_codings(
+    aiohttp_client: AiohttpClient,
+    encoding: str,
+    compress: Callable[[bytes], bytes],
+) -> None:
+    body = compress(b'{"hello": "world"}')
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body, content_type="application/json")
+        resp.headers["Content-Encoding"] = encoding
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+        assert await resp.json() == {"hello": "world"}
+
+
+async def test_too_many_content_codings(aiohttp_client: AiohttpClient) -> None:
+    """More codings than the decoder accepts fail loudly, not with garbage."""
+    body = gzip.compress(gzip.compress(gzip.compress(b"text")))
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body)
+        resp.headers["Content-Encoding"] = "gzip,gzip,gzip"
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(aiohttp.ClientResponseError):
+        await client.get("/")
+
+
+async def test_truncated_compressed_response(aiohttp_client: AiohttpClient) -> None:
+    """A gzip body missing its 8-byte trailer must error, not decode silently.
+
+    The truncated stream inflates in full, so this previously returned the
+    complete plaintext with a 200 and no error.
+    """
+    body = gzip.compress(b"payload " * 4096)[:-8]
+
+    async def handler(request: web.Request) -> web.Response:
+        resp = web.Response(body=body)
+        resp.headers["Content-Encoding"] = "gzip"
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    with pytest.raises(aiohttp.ClientPayloadError):
+        async with client.get("/") as resp:
+            await resp.read()
+
+
 async def test_payload_decompress_size_limit(aiohttp_client: AiohttpClient) -> None:
     """Test that decompression size limit triggers DecompressSizeError.
 
@@ -3293,12 +3462,10 @@ async def test_set_cookies_max_age_overflow(aiohttp_client: AiohttpClient) -> No
         )
         return ret
 
-    overflow = int(
-        datetime.datetime.max.replace(tzinfo=datetime.timezone.utc).timestamp()
-    )
+    overflow = int(datetime.datetime.max.replace(tzinfo=datetime.UTC).timestamp())
     empty = None
     try:
-        empty = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+        empty = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
             seconds=overflow
         )
     except OverflowError as ex:
@@ -4160,7 +4327,6 @@ async def test_aiohttp_request_ctx_manager_close_sess_on_error(
 
     assert cm._session.closed
     # Allow event loop to process transport cleanup
-    # on Python < 3.11
     await asyncio.sleep(0)
 
 
