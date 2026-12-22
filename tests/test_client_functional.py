@@ -21,6 +21,7 @@ from contextlib import suppress
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NoReturn
 from unittest import mock
+from urllib.parse import urlencode
 
 if TYPE_CHECKING:
     import trustme
@@ -959,6 +960,81 @@ async def test_str_params(aiohttp_client: AiohttpClient) -> None:
 
     async with client.get("/", params="q=t+est") as resp:
         assert 200 == resp.status
+
+
+async def test_str_params_percent_escape_is_not_encoded_twice(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.rel_url.raw_query_string)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/", params="q=a%20b") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "q=a%20b"
+
+    encoded = urlencode({"q": "a&b"})
+    async with client.get("/", params=encoded) as resp:
+        assert resp.status == 200
+        assert await resp.text() == "q=a%26b"
+
+
+async def test_str_params_append_to_existing_query_string(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.rel_url.raw_query_string)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/?q=abc", params="q=a%20b&d=dog") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "q=abc&q=a%20b&d=dog"
+
+
+async def test_str_params_trace_url_matches_request_query(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.rel_url.raw_query_string)
+
+    seen: list[str] = []
+
+    async def on_request_start(
+        session: aiohttp.ClientSession,
+        ctx: SimpleNamespace,
+        params: aiohttp.TraceRequestStartParams,
+    ) -> None:
+        seen.append(params.url.raw_query_string)
+
+    trace = aiohttp.TraceConfig()
+    trace.on_request_start.append(on_request_start)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app, trace_configs=[trace])
+
+    async with client.get("/", params="q=a%20b") as resp:
+        wire = await resp.text()
+    assert seen[-1] == wire == "q=a%20b"
+
+    encoded = urlencode({"q": "a&b"})
+    async with client.get("/", params=encoded) as resp:
+        wire = await resp.text()
+    assert seen[-1] == wire == "q=a%26b"
+
+    async with client.get("/?q=abc", params="q=a%20b") as resp:
+        wire = await resp.text()
+    assert seen[-1] == wire == "q=abc&q=a%20b"
+
+    async with client.get("/?q=abc", params={"q": "test"}) as resp:
+        wire = await resp.text()
+    assert seen[-1] == wire == "q=abc&q=test"
 
 
 async def test_params_and_query_string(aiohttp_client: AiohttpClient) -> None:

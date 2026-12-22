@@ -1,0 +1,1 @@
+Fixed ``str`` ``params`` being percent-encoded a second time, so values such as ``q=a%20b`` are sent as given. ``TraceConfig`` request hooks now report the same query string as the outgoing request -- by :user:`AyushRajSinghParihar`.

@@ -14,6 +14,7 @@ from hashlib import md5, sha1, sha256
 from http.cookies import BaseCookie, SimpleCookie
 from types import MappingProxyType, TracebackType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
+from urllib.parse import quote
 
 from multidict import CIMultiDict, CIMultiDictProxy, MultiDict, MultiDictProxy
 from yarl import URL, Query
@@ -1232,6 +1233,37 @@ class ClientRequestArgs(TypedDict, total=False):
     server_hostname: str | None
 
 
+# yarl's query quoter leaves these characters unescaped. "%" is included so a
+# pre-encoded str is not quoted a second time.
+_STR_QUERY_SAFE = "!$&'()*+,/:;=?@%"
+
+
+def _merge_query_params(url: URL, params: Query) -> URL:
+    """Append *params* to *url* the same way for requests and traces.
+
+    A ``str`` is treated as an already encoded query string, matching the
+    client docs. Other query types keep using :meth:`URL.extend_query`.
+    """
+    if not params:
+        return url
+    if isinstance(params, str):
+        quoted = quote(params.replace(" ", "+"), safe=_STR_QUERY_SAFE)
+        query = url.raw_query_string
+        if query:
+            query += quoted if query[-1] == "&" else f"&{quoted}"
+        else:
+            query = quoted
+        return URL.build(
+            scheme=url.scheme,
+            authority=url.raw_authority,
+            path=url.raw_path,
+            query_string=query,
+            fragment=url.raw_fragment,
+            encoded=True,
+        )
+    return url.extend_query(params)
+
+
 class ClientRequest(ClientRequestBase):
     _EMPTY_BODY = payload.PAYLOAD_REGISTRY.get(b"", disposition=None)
     _body = _EMPTY_BODY
@@ -1286,8 +1318,7 @@ class ClientRequest(ClientRequestBase):
         # would indicate an argument has been named wrong or similar in the subclass.
         assert not kwargs, "Unexpected arguments to ClientRequest"
 
-        if params:
-            url = url.extend_query(params)
+        url = _merge_query_params(url, params)
         super().__init__(method, url, headers=headers, loop=loop, ssl=ssl)
 
         if proxy is not None:
