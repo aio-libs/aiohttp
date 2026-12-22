@@ -491,6 +491,16 @@ class CookieJar(AbstractCookieJar):
             self._secure_cookies_by_name.get(storage_name, set())
         )
         for stored_domain, stored_path, stored_name in candidates:
+            # The index mixes sent names with storage names, so confirm
+            # a like-for-like match: sent name against sent name (the
+            # shadowing case) or storage name against storage name (the
+            # replacement case). A cross match replaces and shadows
+            # nothing, so the cookie must not be dropped for it.
+            stored = self._cookies.get((stored_domain, stored_path), {}).get(
+                stored_name
+            )
+            if stored is None or (name != stored.key and storage_name != stored_name):
+                continue
             # Paths overlap when one is the root or an ancestor of the
             # other; "/app" and "/apple" do not overlap.
             if not (

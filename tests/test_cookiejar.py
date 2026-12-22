@@ -1411,6 +1411,34 @@ def test_insecure_origin_cannot_erase_aliased_secure_cookie() -> None:
     assert jar.filter_cookies(https).output(header="", sep=";").strip() == "sid=secret"
 
 
+def test_insecure_origin_may_set_cookie_crossing_alias_and_sent_name() -> None:
+    # A Secure sid morsel stored under the mapping key "slot" protects
+    # the sent name "sid" and the storage name "slot", but a cookie
+    # that only crosses the two (sent name theme under storage name
+    # sid, or sent name slot under another storage name) neither
+    # replaces nor shadows it, so it must not be dropped.
+    jar = CookieJar()
+    cookies: SimpleCookie = SimpleCookie()
+    cookies["sid"] = "secret"
+    cookies["sid"]["secure"] = True
+    cookies["sid"]["path"] = "/"
+    https = URL("https://example.com/")
+    http = URL("http://example.com/")
+    jar.update_cookies({"slot": cookies["sid"]}, https)
+    plain: SimpleCookie = SimpleCookie()
+    plain["theme"] = "dark"
+    plain["theme"]["path"] = "/"
+    jar.update_cookies({"sid": plain["theme"]}, http)
+    other: SimpleCookie = SimpleCookie()
+    other["slot"] = "plain"
+    other["slot"]["path"] = "/"
+    jar.update_cookies({"other": other["slot"]}, http)
+    sent_http = jar.filter_cookies(http).output(header="", sep=";")
+    assert "theme=dark" in sent_http
+    assert "slot=plain" in sent_http
+    assert "sid=secret" in jar.filter_cookies(https).output(header="", sep=";")
+
+
 def test_insecure_replacement_allowed_after_secure_cookie_removed() -> None:
     jar = CookieJar()
     https = URL("https://example.com/")
