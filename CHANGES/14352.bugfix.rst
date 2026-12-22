@@ -1,0 +1,4 @@
+Fixed a WebSocket message of exactly ``max_msg_size`` bytes being rejected with
+``MESSAGE_TOO_BIG`` when it arrived uncompressed. The header checks compared
+with ``>=`` while the decompressed path compared with ``>``, so the same payload
+was accepted with ``permessage-deflate`` and refused without it.

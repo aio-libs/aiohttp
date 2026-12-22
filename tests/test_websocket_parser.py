@@ -914,6 +914,36 @@ def test_msg_too_large_across_fragments(out: WebSocketDataQueue) -> None:
     assert ctx.value.code == WSCloseCode.MESSAGE_TOO_BIG
 
 
+@pytest.mark.parametrize(
+    ("sizes", "ids"),
+    [
+        ((256,), "single frame"),
+        ((128, 128), "two fragments"),
+        ((100, 100, 56), "three fragments"),
+    ],
+)
+def test_msg_exactly_at_limit_is_accepted(
+    out: WebSocketDataQueue, sizes: tuple[int, ...], ids: str
+) -> None:
+    # A message of exactly max_msg_size bytes is within the limit.
+    max_msg_size = 256
+    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=True)
+
+    for index, size in enumerate(sizes):
+        last = index == len(sizes) - 1
+        parser._feed_data(
+            build_frame(
+                b"a" * size,
+                WSMsgType.BINARY if index == 0 else WSMsgType.CONTINUATION,
+                is_fin=last,
+            )
+        )
+
+    assert out._buffer[0] == WSMessageBinary(
+        data=b"a" * max_msg_size, size=max_msg_size, extra=""
+    )
+
+
 def test_set_max_msg_size_lowers_limit(out: WebSocketDataQueue) -> None:
     parser = WebSocketReader(out, 4 * 1024 * 1024, compress=False, decode_text=True)
     parser.set_max_msg_size(256)
@@ -1000,7 +1030,9 @@ def test_set_max_msg_size_during_continuation(
 
     parser.set_max_msg_size(limit)
 
-    if limit > 7:
+    if limit >= 7:
+        # A message of exactly the limit is allowed, the same as for the limit
+        # the reader was created with.
         assert out.exception() is None
         parser._feed_data(frame[-1:])
         assert out._buffer[0] == WSMessageText(data="hello!!", size=7, extra="")
