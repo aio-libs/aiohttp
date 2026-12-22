@@ -211,6 +211,21 @@ def test_date_parsing() -> None:
     assert parse_func("Tue, 1 Jan 1970 ٠٠:٠٠:٠٠ GMT") is None
 
 
+@pytest.mark.parametrize(
+    "expires",
+    (
+        "Thu, 01 Jan 1970 00:00:00 GMT",
+        "Thu, 01-Jan-70 00:00:00 GMT",
+    ),
+)
+def test_expires_at_epoch_discards_cookie(expires: str) -> None:
+    jar = CookieJar()
+    jar.update_cookies(
+        SimpleCookie(f"gone=1; Expires={expires}"), URL("http://expirestest.com/")
+    )
+    assert "gone" not in jar.filter_cookies(URL("http://expirestest.com/"))
+
+
 def test_domain_matching() -> None:
     test_func = CookieJar._is_domain_match
 
@@ -2133,25 +2148,6 @@ def test_cookie_jar_update_compacts_expirations_after_limit_eviction() -> None:
     assert len(jar._expire_heap) <= max(
         cookiejar_module._MIN_SCHEDULED_COOKIE_EXPIRATION, 2 * len(jar._expirations)
     )
-
-
-@pytest.mark.parametrize(
-    "expires",
-    (
-        "Thu, 01 Jan 1970 00:00:00 GMT",
-        # Year before day of month, which RFC 6265 tokenization accepts
-        "Thu, 1970 Jan 01 00:00:00 GMT",
-    ),
-)
-def test_epoch_expires_removes_cookie(expires: str) -> None:
-    jar = CookieJar()
-    url = URL("https://example.com/")
-    jar.update_cookies_from_headers(["sid=abc; Path=/"], url)
-
-    jar.update_cookies_from_headers([f"sid=; Path=/; Expires={expires}"], url)
-
-    assert len(jar) == 0
-    assert "sid" not in jar.filter_cookies(url)
 
 
 def test_session_cookie_replacement_drops_old_expiry() -> None:

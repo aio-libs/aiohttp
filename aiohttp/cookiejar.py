@@ -550,8 +550,8 @@ class CookieJar(AbstractCookieJar):
                     cookie["max-age"] = ""
 
             elif expires := cookie["expires"]:
-                # The Unix epoch parses to 0, which is a valid (expired) date.
-                if (expire_time := self._parse_date(expires)) is not None:
+                expire_time = self._parse_date(expires)
+                if expire_time is not None:
                     deadline = expire_time
                 else:
                     cookie["expires"] = ""
