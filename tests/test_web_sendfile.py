@@ -304,3 +304,66 @@ async def test_interrupted_sendfile_aborts_transport(tmp_path: Path) -> None:
 
     sendfile.assert_called_once()
     transport.abort.assert_called_once_with()  # type: ignore[attr-defined]
+
+
+async def test_sendfile_ssl_restore_error_on_closed_transport(tmp_path: Path) -> None:
+    """TLS sendfile restore can raise AttributeError after the peer is gone."""
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    transport = request.transport
+    assert transport is not None
+    transport.is_closing.return_value = True  # type: ignore[attr-defined]
+    transport.set_protocol.side_effect = AttributeError(  # type: ignore[attr-defined]
+        "'NoneType' object has no attribute '_set_app_protocol'"
+    )
+    file_sender = FileResponse(filepath)
+
+    async def sendfile_restore_fails(
+        transp: asyncio.Transport,
+        fobj: object,
+        offset: int = 0,
+        count: int | None = None,
+    ) -> int:
+        transp.set_protocol(mock.Mock())
+        return 0
+
+    with (
+        mock.patch("aiohttp.web_fileresponse.aiofastnet", None),
+        mock.patch.object(
+            request._loop, "sendfile", autospec=True, spec_set=True
+        ) as sendfile,
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", False),
+    ):
+        sendfile.side_effect = sendfile_restore_fails
+        with pytest.raises(ConnectionResetError, match="Connection lost"):
+            await file_sender.prepare(request)
+
+    sendfile.assert_called_once()
+    transport.abort.assert_called_once_with()  # type: ignore[attr-defined]
+
+
+async def test_sendfile_unexpected_attribute_error_propagates(tmp_path: Path) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    transport = request.transport
+    assert transport is not None
+    transport.is_closing.return_value = False  # type: ignore[attr-defined]
+    file_sender = FileResponse(filepath)
+
+    with (
+        mock.patch("aiohttp.web_fileresponse.aiofastnet", None),
+        mock.patch.object(
+            request._loop, "sendfile", autospec=True, spec_set=True
+        ) as sendfile,
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", False),
+    ):
+        sendfile.side_effect = AttributeError("unexpected sendfile failure")
+        with pytest.raises(AttributeError, match="unexpected sendfile failure"):
+            await file_sender.prepare(request)
+
+    sendfile.assert_called_once()
+    transport.abort.assert_called_once_with()  # type: ignore[attr-defined]

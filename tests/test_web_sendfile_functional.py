@@ -2,8 +2,10 @@ import asyncio
 import bz2
 import contextlib
 import gzip
+import logging
 import pathlib
 import socket
+import struct
 from collections.abc import AsyncIterator, Iterable
 from typing import Protocol
 from unittest import mock
@@ -754,6 +756,49 @@ async def test_static_file_ssl(
 
     resp.release()
     await client.close()
+
+
+@pytest.mark.skipif(ssl is None, reason="ssl not supported")
+@pytest.mark.skipif(NOSENDFILE, reason="sendfile is disabled")
+async def test_file_response_tls_client_disconnect(
+    aiohttp_server: AiohttpServer,
+    ssl_ctx: ssl.SSLContext,
+    client_ssl_ctx: ssl.SSLContext,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    filepath = tmp_path / "big.bin"
+    filepath.write_bytes(b"x" * (8 * 1024 * 1024))
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return web.FileResponse(filepath)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+
+    with (
+        mock.patch("aiohttp.web_runner.aiofastnet", None),
+        mock.patch("aiohttp.web_fileresponse.aiofastnet", None),
+        caplog.at_level(logging.ERROR, logger="aiohttp.server"),
+    ):
+        server = await aiohttp_server(app, ssl=ssl_ctx)
+        reader, writer = await asyncio.open_connection(
+            server.host,
+            server.port,
+            ssl=client_ssl_ctx,
+            server_hostname="localhost",
+        )
+        writer.write(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        await writer.drain()
+        await reader.read(2048)
+        sock = writer.get_extra_info("socket")
+        assert sock is not None
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        writer.transport.abort()
+        await asyncio.sleep(0.3)
+
+    assert "Unhandled exception" not in caplog.text
+    assert "_set_app_protocol" not in caplog.text
 
 
 async def test_static_file_directory_traversal_attack(

@@ -1,0 +1,1 @@
+Fixed :exc:`AttributeError` being logged when a TLS client disconnects while :class:`~aiohttp.web.FileResponse` is sending a file -- by :user:`AyushRajSinghParihar`.
