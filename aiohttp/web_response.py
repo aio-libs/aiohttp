@@ -811,7 +811,7 @@ def json_response(
     dumps: JSONEncoder = json.dumps,
 ) -> Response:
     if data is not sentinel:
-        if text or body:
+        if text is not None or body is not None:
             raise ValueError("only one of data, text, or body should be specified")
         else:
             text = dumps(data)

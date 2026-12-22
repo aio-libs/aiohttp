@@ -1687,15 +1687,17 @@ class TestJSONResponse:
         resp = web.json_response(text=json.dumps("jaysawn"))
         assert resp.text == json.dumps("jaysawn")
 
-    def test_data_and_text_raises_value_error(self) -> None:
+    @pytest.mark.parametrize("text", ("bar", ""))
+    def test_data_and_text_raises_value_error(self, text: str) -> None:
         with pytest.raises(ValueError) as excinfo:
-            web.json_response(data="foo", text="bar")
+            web.json_response(data="foo", text=text)
         expected_message = "only one of data, text, or body should be specified"
         assert expected_message == excinfo.value.args[0]
 
-    def test_data_and_body_raises_value_error(self) -> None:
+    @pytest.mark.parametrize("body", (b"bar", b""))
+    def test_data_and_body_raises_value_error(self, body: bytes) -> None:
         with pytest.raises(ValueError) as excinfo:
-            web.json_response(data="foo", body=b"bar")
+            web.json_response(data="foo", body=body)
         expected_message = "only one of data, text, or body should be specified"
         assert expected_message == excinfo.value.args[0]
 
