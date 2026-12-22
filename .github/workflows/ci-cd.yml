@@ -575,7 +575,7 @@ jobs:
         done
         exit 1
     - name: Run benchmarks
-      uses: CodSpeedHQ/action@v5.8.2
+      uses: CodSpeedHQ/action@v5.8.3
       with:
         mode: instrumentation
         run: >-
