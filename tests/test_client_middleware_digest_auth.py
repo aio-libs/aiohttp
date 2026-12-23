@@ -1689,9 +1689,12 @@ def test_regex_performance() -> None:
     assert all(not quoted and not unquoted for _, quoted, unquoted in matches)
 
 
-
-def test_authenticate_rejects_malformed_utf8(digest_auth_mw: DigestAuthMiddleware) -> None:
+def test_authenticate_rejects_malformed_utf8(
+    digest_auth_mw: DigestAuthMiddleware,
+) -> None:
     response = mock.Mock()
-    response.headers = {"WWW-Authenticate": 'Digest realm="test\xff", nonce="abc", charset=UTF-8'}
+    response.headers = {
+        "WWW-Authenticate": 'Digest realm="test\xff", nonce="abc", charset=UTF-8'
+    }
     assert digest_auth_mw._authenticate(response) is False
     assert digest_auth_mw._challenge == {}
