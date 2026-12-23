@@ -20,12 +20,7 @@ from aiohttp._websocket.helpers import (
     websocket_mask,
 )
 from aiohttp._websocket.models import WS_DEFLATE_TRAILING
-from aiohttp._websocket.reader import WebSocketDataQueue
-from aiohttp._websocket.reader_py import (
-    MSG_SIZE_OVERHEAD,
-    WebSocketDataQueue as PyWebSocketDataQueue,
-    WebSocketReader as PyWebSocketReader,
-)
+from aiohttp._websocket.reader import MSG_SIZE_OVERHEAD, WebSocketDataQueue
 from aiohttp.base_protocol import BaseProtocol
 from aiohttp.compression_utils import ZLibBackend
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE
@@ -161,6 +156,16 @@ def test_feed_data_remembers_exception(parser: WebSocketReader) -> None:
     error, data = parser.feed_data(b"")
     assert error is True
     assert data == b""
+
+
+def test_feed_data_accepts_non_bytes_input(
+    out: WebSocketDataQueue, parser: WebSocketReader
+) -> None:
+    """Proactor event loops deliver bytearray; asyncio also allows memoryview."""
+    parser.feed_data(bytearray(build_frame(b"first", WSMsgType.TEXT)))
+    parser.feed_data(memoryview(build_frame(b"second", WSMsgType.TEXT)))
+    assert out._buffer[0].data == "first"
+    assert out._buffer[1].data == "second"
 
 
 def test_parse_frame(parser: PatchableWebSocketReader) -> None:
@@ -1207,14 +1212,11 @@ def test_flow_control_multi_byte_text(
 async def test_incomplete_frame_retained_objects_stay_bounded(
     protocol: BaseProtocol,
 ) -> None:
-    """Reads fold into one buffer past the cap, bounding the object count.
-
-    Uses the pure-Python reader so the internals are reachable.
-    """
+    """Reads fold into one buffer past the cap, bounding the object count."""
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
-    out = PyWebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = PyWebSocketReader(out, max_msg_size, compress=False, decode_text=False)
+    out = WebSocketDataQueue(protocol, 2**16, loop=loop)
+    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=False)
 
     payload_len = 32 * 1024
     parser.feed_data(PACK_LEN2(0x80 | WSMsgType.BINARY, 126, payload_len))
@@ -1231,13 +1233,6 @@ async def test_incomplete_frame_retained_objects_stay_bounded(
     assert len(parser._payload_buffer) == 0
 
 
-def _fold_cap(max_msg_size: int) -> int:
-    """The fragment count the reader folds at (single source of truth)."""
-    return PyWebSocketReader(
-        mock.Mock(), max_msg_size, compress=False, decode_text=False
-    )._max_fragments
-
-
 @pytest.mark.parametrize("mask", [False, True])
 async def test_frame_split_across_many_reads_is_delivered_intact(
     protocol: BaseProtocol, mask: bool
@@ -1252,7 +1247,7 @@ async def test_frame_split_across_many_reads_is_delivered_intact(
     frame = build_frame(payload, WSMsgType.BINARY, use_mask=mask)
 
     # Guard the reads stay past the fold cap even if the cap constants change.
-    assert len(frame) // 2 > _fold_cap(max_msg_size)
+    assert len(frame) // 2 > parser._max_fragments
     chunks = [frame[i : i + 2] for i in range(0, len(frame), 2)]
     for chunk in chunks[:-1]:
         parser.feed_data(chunk)
@@ -1278,7 +1273,7 @@ async def test_consecutive_folded_frames_do_not_bleed(
 
     for payload in (first, second):
         frame = build_frame(payload, WSMsgType.BINARY, use_mask=True)
-        assert len(frame) // 2 > _fold_cap(max_msg_size)  # reads exceed the cap
+        assert len(frame) // 2 > parser._max_fragments  # reads exceed the cap
         for i in range(0, len(frame), 2):
             parser.feed_data(frame[i : i + 2])
         # .clear() would deliver frame 1 empty; buffer reuse would corrupt frame 2.
@@ -1303,7 +1298,7 @@ async def test_fragmented_message_survives_fold(protocol: BaseProtocol) -> None:
         build_frame(second, WSMsgType.CONTINUATION, is_fin=True, use_mask=True),
     ]
     for frame in frames:
-        assert len(frame) // 2 > _fold_cap(max_msg_size)
+        assert len(frame) // 2 > parser._max_fragments
         for i in range(0, len(frame), 2):
             parser.feed_data(frame[i : i + 2])
 
@@ -1324,7 +1319,7 @@ async def test_compressed_frame_survives_fold(protocol: BaseProtocol) -> None:
     frame = build_frame(
         payload, WSMsgType.BINARY, ZLibBackend=ZLibBackend, use_mask=True
     )
-    assert len(frame) // 2 > _fold_cap(max_msg_size)
+    assert len(frame) // 2 > parser._max_fragments
 
     for i in range(0, len(frame), 2):
         parser.feed_data(frame[i : i + 2])
@@ -1338,8 +1333,8 @@ async def test_frame_split_under_cap_uses_list_without_folding(
     """A frame under the cap stays in the list, never folds, never pauses."""
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
-    out = PyWebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = PyWebSocketReader(out, max_msg_size, compress=False, decode_text=False)
+    out = WebSocketDataQueue(protocol, 2**16, loop=loop)
+    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=False)
 
     payload_len = 32 * 1024
     parser.feed_data(PACK_LEN2(0x80 | WSMsgType.BINARY, 126, payload_len))
@@ -1359,8 +1354,8 @@ async def test_max_msg_size_zero_opts_out_of_the_fold(
 ) -> None:
     """max_msg_size=0 disables every limit, including the fold."""
     loop = asyncio.get_running_loop()
-    out = PyWebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = PyWebSocketReader(out, 0, compress=False, decode_text=False)
+    out = WebSocketDataQueue(protocol, 2**16, loop=loop)
+    parser = WebSocketReader(out, 0, compress=False, decode_text=False)
     assert parser._max_fragments == 0
 
     payload_len = 4096  # well past the 1024 floor

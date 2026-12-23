@@ -347,6 +347,8 @@ async def test_close(loop, ws_key, key_data) -> None:
         hdrs.SEC_WEBSOCKET_ACCEPT: ws_key,
     }
     resp.connection.protocol.read_timeout = None
+    # The compiled reader unboxes this as bool when deciding to resume.
+    resp.connection.protocol._reading_paused = False
     with mock.patch("aiohttp.client.WebSocketWriter") as WebSocketWriter:
         with mock.patch("aiohttp.client.os") as m_os:
             with mock.patch("aiohttp.client.ClientSession.request") as m_req:
