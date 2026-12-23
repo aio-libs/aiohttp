@@ -193,7 +193,7 @@ jobs:
     - name: Setup Python
       uses: actions/setup-python@v7.1.0
       with:
-        python-version: 3.11
+        python-version: 3.12
     - name: Cache PyPI
       uses: actions/cache@v6.1.0
       with:
