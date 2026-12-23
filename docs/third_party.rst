@@ -311,5 +311,5 @@ ask to raise the status.
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
 
 - `aiohttp-paymos <https://github.com/Paymos-labs/aiohttp-paymos>`_
-  Async ``aiohttp`` client and ``aiohttp.web`` webhook verification middleware for
+  Async ``aiohttp`` client and ``aiohttp.web`` HMAC-SHA256 callback verification middleware for
   the `Paymos Merchant API <https://paymos.io/docs/server-sdks>`_.
