@@ -5,17 +5,16 @@ import sys
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
 
+HERE = pathlib.Path(__file__).parent
+sys.path.insert(0, str(HERE / "tools"))
+
+from _build_config import NO_EXTENSIONS, USE_MYPYC  # noqa: E402
+
 USE_SYSTEM_DEPS = bool(
     os.environ.get("AIOHTTP_USE_SYSTEM_DEPS", os.environ.get("USE_SYSTEM_DEPS"))
 )
-NO_EXTENSIONS: bool = bool(os.environ.get("AIOHTTP_NO_EXTENSIONS"))
 CYTHON_TRACING: bool = bool(os.environ.get("AIOHTTP_CYTHON_TRACE"))
-HERE = pathlib.Path(__file__).parent
 IS_GIT_REPO = (HERE / ".git").exists()
-
-
-if sys.implementation.name != "cpython":
-    NO_EXTENSIONS = True
 
 
 if (
@@ -78,8 +77,7 @@ extensions = [
     ),
 ]
 
-# Mobile platforms have no wheels for mypy's compiled dependencies.
-if not NO_EXTENSIONS and sys.platform not in {"ios", "android"}:
+if USE_MYPYC:
     from mypyc.build import mypycify
 
     # setuptools injects its vendored packages into sys.path inside PEP 517

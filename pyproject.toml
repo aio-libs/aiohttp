@@ -4,11 +4,11 @@ requires = [
     # setuptools >= 77.0 required for PEP 639 SPDX license metadata
     # (it also covers the >= 67.0 floor needed for Python 3.12+ support).
     "setuptools >= 77.0",
-    # Used for mypyc compilation.
-    # Mobile platforms have no wheels for mypy's compiled dependencies.
-    "mypy >= 2.5 ; platform_python_implementation == 'CPython' and sys_platform != 'ios' and sys_platform != 'android'",
 ]
-build-backend = "setuptools.build_meta"
+# Adds mypy to the requirements above, but only for builds that compile the
+# extensions (see AIOHTTP_NO_EXTENSIONS).
+build-backend = "_build_backend"
+backend-path = ["tools"]
 
 [project]
 name        = "aiohttp"
