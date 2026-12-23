@@ -438,7 +438,7 @@ class DigestAuthMiddleware:
         # subsequent requests fail when building the Authorization header.
         for value in header_pairs.values():
             try:
-                value.encode("latin-1").decode("utf-8")
+                value.encode("utf-8")
             except (UnicodeEncodeError, UnicodeDecodeError):
                 return False
 
