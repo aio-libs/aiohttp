@@ -1689,11 +1689,13 @@ def test_regex_performance() -> None:
     assert all(not quoted and not unquoted for _, quoted, unquoted in matches)
 
 
-def test_authenticate_rejects_malformed_utf8(digest_auth_mw: DigestAuthMiddleware) -> None:
+def test_authenticate_rejects_malformed_utf8(
+    digest_auth_mw: DigestAuthMiddleware,
+) -> None:
     response = mock.Mock()
     response.status = 401
     response.headers = {
-        "www-authenticate": b"Digest realm=\"test\xff\", nonce=\"abc\", charset=UTF-8".decode(
+        "www-authenticate": b'Digest realm="test\xff", nonce="abc", charset=UTF-8'.decode(
             "utf-8", "surrogateescape"
         )
     }
@@ -1705,7 +1707,7 @@ def test_authenticate_accepts_valid_utf8(digest_auth_mw: DigestAuthMiddleware) -
     response = mock.Mock()
     response.status = 401
     response.headers = {
-        "www-authenticate": "Digest realm=\"café\", nonce=\"abc\", charset=UTF-8"
+        "www-authenticate": 'Digest realm="café", nonce="abc", charset=UTF-8'
     }
     assert digest_auth_mw._authenticate(response) is True
     assert digest_auth_mw._challenge["realm"] == "café"
