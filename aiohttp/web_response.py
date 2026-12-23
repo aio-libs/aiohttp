@@ -471,7 +471,12 @@ class StreamResponse(
         writer = self._payload_writer
         assert writer is not None
         # status line
-        version = request.version
+        # https://www.rfc-editor.org/rfc/rfc9112#section-2.3-6
+        # The status line carries a version this server speaks, not the one the
+        # peer asked for. A peer can put HTTP/0.9 or HTTP/2.0 in a request line
+        # and llhttp accepts both, so echoing it back would announce framing
+        # rules other than the ones the response was written with.
+        version = HttpVersion10 if request.version <= HttpVersion10 else HttpVersion11
         status_line = f"HTTP/{version[0]}.{version[1]} {self._status} {self._reason}"
         await writer.write_headers(status_line, self._headers)
 
