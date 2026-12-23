@@ -372,17 +372,11 @@ class WebSocketReader:
                 # but internally buffer more data such that the payload is
                 # >max_length, so we return one extra byte and if we're able
                 # to do that, then the message is too big.
-                compressed_payload: bytes | bytearray
-                if type(assembled_payload) is bytearray:
-                    # Optimisation: bytearray is mutable, so append in place
-                    # to avoid a copy.
-                    assembled_payload += WS_DEFLATE_TRAILING
-                    compressed_payload = assembled_payload
-                else:
-                    compressed_payload = assembled_payload + WS_DEFLATE_TRAILING
+                # Optimisation: In-place concat for mutable bytearrays.
+                assembled_payload += WS_DEFLATE_TRAILING
                 try:
                     payload_merged = self._decompressobj.decompress_sync(
-                        compressed_payload,
+                        assembled_payload,
                         (
                             self._max_msg_size + 1
                             if self._max_msg_size
@@ -404,8 +398,7 @@ class WebSocketReader:
 
             if opcode == OP_CODE_TEXT and self._decode_text:
                 try:
-                    # Both branches are identical: mypyc only specializes
-                    # len()/decode() when the type is exactly bytes.
+                    # https://github.com/mypyc/mypyc/issues/1261
                     if type(payload_merged) is bytes:
                         size = len(payload_merged)
                         text = payload_merged.decode("utf-8")
