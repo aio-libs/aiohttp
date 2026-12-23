@@ -360,6 +360,7 @@ class WebSocketReader:
 
             # Decompress process must to be done after all packets
             # received.
+            payload_merged: bytes | bytearray
             if compressed:
                 if not self._decompressobj:
                     # https://www.rfc-editor.org/info/rfc7692/#section-7.2.3.4
@@ -390,35 +391,45 @@ class WebSocketReader:
                         WSCloseCode.MESSAGE_TOO_BIG,
                         f"Decompressed message exceeds size limit {self._max_msg_size}",
                     )
-            elif type(assembled_payload) is bytes:
-                payload_merged = assembled_payload
             else:
-                payload_merged = bytes(assembled_payload)
+                payload_merged = assembled_payload
 
-            size = len(payload_merged)
-            if opcode == OP_CODE_TEXT:
-                if self._decode_text:
-                    try:
+            if opcode == OP_CODE_TEXT and self._decode_text:
+                try:
+                    # Both branches are identical: mypyc only specializes
+                    # len()/decode() when the type is exactly bytes.
+                    if type(payload_merged) is bytes:
+                        size = len(payload_merged)
                         text = payload_merged.decode("utf-8")
-                    except UnicodeDecodeError as exc:
-                        raise WebSocketError(
-                            WSCloseCode.INVALID_TEXT, "Invalid UTF-8 text message"
-                        ) from exc
+                    else:
+                        size = len(payload_merged)
+                        text = payload_merged.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise WebSocketError(
+                        WSCloseCode.INVALID_TEXT, "Invalid UTF-8 text message"
+                    ) from exc
 
-                    # XXX: The Text and Binary messages here can be a performance
-                    # bottleneck, so we use tuple.__new__ to improve performance.
-                    # This is not type safe, but many tests should fail in
-                    # test_client_ws_functional.py if this is wrong.
-                    msg = TUPLE_NEW(WSMessageText, (text, size, "", WS_MSG_TYPE_TEXT))
-                else:
+                # XXX: The Text and Binary messages here can be a performance
+                # bottleneck, so we use tuple.__new__ to improve performance.
+                # This is not type safe, but many tests should fail in
+                # test_client_ws_functional.py if this is wrong.
+                msg = TUPLE_NEW(WSMessageText, (text, size, "", WS_MSG_TYPE_TEXT))
+            else:
+                payload_bytes = (
+                    payload_merged
+                    if type(payload_merged) is bytes
+                    else bytes(payload_merged)
+                )
+                size = len(payload_bytes)
+                if opcode == OP_CODE_TEXT:
                     # Return raw bytes for TEXT messages when decode_text=False
                     msg = TUPLE_NEW(
-                        WSMessageTextBytes, (payload_merged, size, "", WS_MSG_TYPE_TEXT)
+                        WSMessageTextBytes, (payload_bytes, size, "", WS_MSG_TYPE_TEXT)
                     )
-            else:
-                msg = TUPLE_NEW(
-                    WSMessageBinary, (payload_merged, size, "", WS_MSG_TYPE_BINARY)
-                )
+                else:
+                    msg = TUPLE_NEW(
+                        WSMessageBinary, (payload_bytes, size, "", WS_MSG_TYPE_BINARY)
+                    )
 
             self.queue.feed_data(msg)
         elif opcode == OP_CODE_CLOSE:
