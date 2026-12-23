@@ -3,6 +3,8 @@
 import os
 import sys
 
+__all__ = ("NO_EXTENSIONS", "USE_MYPYC")
+
 NO_EXTENSIONS: bool = (
     bool(os.environ.get("AIOHTTP_NO_EXTENSIONS"))
     or sys.implementation.name != "cpython"
