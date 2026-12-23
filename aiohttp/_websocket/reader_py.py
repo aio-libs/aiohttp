@@ -318,7 +318,7 @@ class WebSocketReader:
                 self._opcode = OP_CODE_NOT_SET
             # previous frame was non finished
             # we should get continuation opcode
-            elif has_partial:
+            elif self._opcode != OP_CODE_NOT_SET:
                 raise WebSocketError(
                     WSCloseCode.PROTOCOL_ERROR,
                     "The opcode in non-fin frame is expected "

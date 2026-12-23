@@ -1,0 +1,1 @@
+Fixed WebSocket reader accepting an interleaved ``FIN=1`` data frame after an empty initial fragment instead of raising a protocol error -- by :user:`erkekin`.
