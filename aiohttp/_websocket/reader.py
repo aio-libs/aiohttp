@@ -235,7 +235,7 @@ class WebSocketReader:
 
         self._tail: bytes = b""
         self._has_mask = False
-        self._frame_mask: bytes | None = None
+        self._frame_mask: bytes = b""
         self._payload_bytes_to_read: i64 = 0
         self._payload_len_flag: i64 = 0
         self._compressed: i64 = COMPRESSED_NOT_SET
@@ -660,12 +660,10 @@ class WebSocketReader:
                     if self._payload_buffer:  # folded prefix
                         self._payload_buffer += b"".join(self._payload_fragments)
                         if self._has_mask:
-                            assert self._frame_mask is not None
                             websocket_mask(self._frame_mask, self._payload_buffer)
                         payload = self._payload_buffer
                         self._payload_buffer = bytearray()  # detach; payload aliases it
                     elif self._has_mask:
-                        assert self._frame_mask is not None
                         payload_bytearray = bytearray(b"".join(self._payload_fragments))
                         websocket_mask(self._frame_mask, payload_bytearray)
                         payload = payload_bytearray
@@ -673,7 +671,6 @@ class WebSocketReader:
                         payload = b"".join(self._payload_fragments)
                     self._payload_fragments.clear()
                 elif self._has_mask:
-                    assert self._frame_mask is not None
                     payload_bytearray = bytearray(data[f_start_pos:f_end_pos])
                     websocket_mask(self._frame_mask, payload_bytearray)
                     payload = payload_bytearray
