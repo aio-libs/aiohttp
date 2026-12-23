@@ -26,11 +26,7 @@ from .models import (
     WebSocketError,
     WSCloseCode,
     WSMessage,
-    WSMessageBinary as _WSMessageBinary,
-    WSMessageClose as _WSMessageClose,
-    WSMessagePing as _WSMessagePing,
-    WSMessagePong as _WSMessagePong,
-    WSMessageText as _WSMessageText,
+    WSMessageNoDecodeText,
     WSMessageTextBytes as _WSMessageTextBytes,
     WSMsgType,
 )
@@ -42,11 +38,6 @@ UNPACK_LEN3: Final = _UNPACK_LEN3
 validate_close: Final = _validate_close
 websocket_mask: Final = _websocket_mask
 WS_DEFLATE_TRAILING: Final = _WS_DEFLATE_TRAILING
-WSMessageBinary: Final = _WSMessageBinary
-WSMessageClose: Final = _WSMessageClose
-WSMessagePing: Final = _WSMessagePing
-WSMessagePong: Final = _WSMessagePong
-WSMessageText: Final = _WSMessageText
 WSMessageTextBytes: Final = _WSMessageTextBytes
 
 # States for the reader, used to parse the WebSocket frame.
@@ -123,8 +114,8 @@ class WebSocketDataQueue(_InterpretedReadMixin):
         self._loop = loop
         self._eof = False
         self._waiter: asyncio.Future[None] | None = None
-        self._exception: type[BaseException] | BaseException | None = None
-        self._buffer: deque[WSMessage] = deque()
+        self._exception: BaseException | None = None
+        self._buffer: deque[tuple[WSMessageNoDecodeText, int]] = deque()
         self._get_buffer = self._buffer.popleft
         self._put_buffer = self._buffer.append
         self._stalled_reader: "weakref.ref[WebSocketReader] | None" = None
@@ -132,12 +123,12 @@ class WebSocketDataQueue(_InterpretedReadMixin):
     def is_eof(self) -> bool:
         return self._eof
 
-    def exception(self) -> type[BaseException] | BaseException | None:
+    def exception(self) -> BaseException | None:
         return self._exception
 
     def set_exception(
         self,
-        exc: type[BaseException] | BaseException,
+        exc: BaseException,
         exc_cause: builtins.BaseException = _EXC_SENTINEL,
     ) -> None:
         self._eof = True
@@ -158,20 +149,16 @@ class WebSocketDataQueue(_InterpretedReadMixin):
         self._release_waiter()
         self._exception = None  # Break cyclic references
 
-    def feed_data(self, data: "WSMessage") -> None:
-        # Unbox into the typed local before adding, so mypyc unboxes once
-        # and keeps the sum in C instead of a tagged-int add.
-        size: i64 = data.size
+    def feed_data(self, data: WSMessageNoDecodeText, size: i64) -> None:
         self._size += size + MSG_SIZE_OVERHEAD
-        self._put_buffer(data)
+        self._put_buffer((data, size))
         self._release_waiter()
         if self._size > self._limit and not self._protocol._reading_paused:
             self._protocol.pause_reading()
 
-    def _read_from_buffer(self) -> WSMessage:
+    def _read_from_buffer(self) -> WSMessageNoDecodeText:
         if self._buffer:
-            data = self._get_buffer()
-            size: i64 = data.size
+            data, size = self._get_buffer()
             self._size -= size + MSG_SIZE_OVERHEAD
             if self._stalled_reader is not None and self._size <= self._limit // 2:
                 # Resume parsing once the queue drains to the low-water mark.
@@ -395,7 +382,6 @@ class WebSocketReader:
             else:
                 payload_merged = bytes(assembled_payload)
 
-            size = len(payload_merged)
             if opcode == OP_CODE_TEXT:
                 if self._decode_text:
                     try:
@@ -409,43 +395,44 @@ class WebSocketReader:
                     # bottleneck, so we use tuple.__new__ to improve performance.
                     # This is not type safe, but many tests should fail in
                     # test_client_ws_functional.py if this is wrong.
-                    msg = TUPLE_NEW(WSMessageText, (text, size, "", WS_MSG_TYPE_TEXT))
+                    self.queue.feed_data(
+                        TUPLE_NEW(WSMessage, (WS_MSG_TYPE_TEXT, text, "")),
+                        len(payload_merged),
+                    )
                 else:
                     # Return raw bytes for TEXT messages when decode_text=False
-                    msg = TUPLE_NEW(
-                        WSMessageTextBytes, (payload_merged, size, "", WS_MSG_TYPE_TEXT)
+                    self.queue.feed_data(
+                        TUPLE_NEW(
+                            WSMessageTextBytes, (WS_MSG_TYPE_TEXT, payload_merged, "")
+                        ),
+                        len(payload_merged),
                     )
             else:
-                msg = TUPLE_NEW(
-                    WSMessageBinary, (payload_merged, size, "", WS_MSG_TYPE_BINARY)
+                self.queue.feed_data(
+                    TUPLE_NEW(WSMessage, (WS_MSG_TYPE_BINARY, payload_merged, "")),
+                    len(payload_merged),
                 )
-
-            self.queue.feed_data(msg)
         elif opcode == OP_CODE_CLOSE:
             payload_len = len(payload)
             if payload_len >= 2:
                 close_code = UNPACK_CLOSE_CODE(payload)[0]
                 close_message = validate_close(close_code, payload[2:])
-                msg = WSMessageClose(
-                    data=close_code, size=payload_len, extra=close_message
-                )
+                msg = TUPLE_NEW(WSMessage, (WSMsgType.CLOSE, close_code, close_message))
             elif payload:
                 raise WebSocketError(
                     WSCloseCode.PROTOCOL_ERROR,
                     f"Invalid close frame: {fin} {opcode} {payload!r}",
                 )
             else:
-                msg = WSMessageClose(data=0, size=payload_len, extra="")
+                msg = TUPLE_NEW(WSMessage, (WSMsgType.CLOSE, 0, ""))
 
-            self.queue.feed_data(msg)
+            self.queue.feed_data(msg, 0)
         elif opcode == OP_CODE_PING:
-            self.queue.feed_data(
-                WSMessagePing(data=bytes(payload), size=len(payload), extra="")
-            )
+            msg = TUPLE_NEW(WSMessage, (WSMsgType.PING, payload, ""))
+            self.queue.feed_data(msg, len(payload))
         elif opcode == OP_CODE_PONG:
-            self.queue.feed_data(
-                WSMessagePong(data=bytes(payload), size=len(payload), extra="")
-            )
+            msg = TUPLE_NEW(WSMessage, (WSMsgType.PONG, payload, ""))
+            self.queue.feed_data(msg, len(payload))
         else:
             raise WebSocketError(
                 WSCloseCode.PROTOCOL_ERROR, f"Unexpected opcode={opcode!r}"
@@ -530,17 +517,12 @@ class WebSocketReader:
                     )
 
                 # Control frames (opcode > 0x7) may be interleaved between the
-                # fragments of a data message and never carry the per-message
-                # compressed bit, so they must not touch the compression state.
+                # fragments of a data message, so they must not touch the
+                # compression state. RSV1 on them is ignored for interop:
+                # some clients set it, and they are never decompressed.
                 # https://datatracker.ietf.org/doc/html/rfc6455#section-5.4
                 # https://datatracker.ietf.org/doc/html/rfc7692#section-6.1
-                if opcode > 0x7:
-                    if rsv1:
-                        raise WebSocketError(
-                            WSCloseCode.PROTOCOL_ERROR,
-                            "Received frame with non-zero reserved bits",
-                        )
-                else:
+                if opcode <= 0x7:
                     # Set compress status if last package is FIN
                     # OR set compress status if this is first fragment
                     # Raise error if not first fragment with rsv1 = 0x1
