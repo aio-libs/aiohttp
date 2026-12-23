@@ -411,7 +411,6 @@ conditions that hard to reproduce on real server::
                                   closing=False, \
                                   app=None, \
                                   match_info=sentinel, \
-                                  reader=sentinel, \
                                   writer=sentinel, \
                                   transport=sentinel, \
                                   payload=sentinel, \

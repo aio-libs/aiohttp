@@ -1761,9 +1761,9 @@ Application and Router
          The host of an absolute-form request-target now takes
          precedence over the *Host* header when matching *domain*.
 
-   .. method:: add_routes(routes_table)
+   .. method:: add_routes(routes)
 
-      Register route definitions from *routes_table*.
+      Register route definitions from *routes*.
 
       The table is a :class:`list` of :class:`RouteDef` items or
       :class:`RouteTableDef`.
@@ -1771,7 +1771,7 @@ Application and Router
       :returns: :class:`list` of registered :class:`AbstractRoute` instances.
 
       The method is a shortcut for
-      ``app.router.add_routes(routes_table)``, see also
+      ``app.router.add_routes(routes)``, see also
       :meth:`UrlDispatcher.add_routes`.
 
       .. versionadded:: 3.1
@@ -1937,9 +1937,9 @@ Application and Router
 
       :returns: new :class:`AbstractRoute` instance.
 
-   .. method:: add_routes(routes_table)
+   .. method:: add_routes(routes)
 
-      Register route definitions from *routes_table*.
+      Register route definitions from *routes*.
 
       The table is a :class:`list` of :class:`RouteDef` items or
       :class:`RouteTableDef`.
