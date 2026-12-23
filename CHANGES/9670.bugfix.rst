@@ -1,0 +1,2 @@
+Fixed a stall in queued client requests when a request was cancelled
+after being woken for an available connection slot -- by :user:`myk-dol`.
