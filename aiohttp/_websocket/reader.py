@@ -372,9 +372,17 @@ class WebSocketReader:
                 # but internally buffer more data such that the payload is
                 # >max_length, so we return one extra byte and if we're able
                 # to do that, then the message is too big.
+                compressed_payload: bytes | bytearray
+                if type(assembled_payload) is bytearray:
+                    # Optimisation: bytearray is mutable, so append in place
+                    # to avoid a copy.
+                    assembled_payload += WS_DEFLATE_TRAILING
+                    compressed_payload = assembled_payload
+                else:
+                    compressed_payload = assembled_payload + WS_DEFLATE_TRAILING
                 try:
                     payload_merged = self._decompressobj.decompress_sync(
-                        assembled_payload + WS_DEFLATE_TRAILING,
+                        compressed_payload,
                         (
                             self._max_msg_size + 1
                             if self._max_msg_size
