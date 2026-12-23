@@ -164,8 +164,8 @@ def test_feed_data_accepts_non_bytes_input(
     """Proactor event loops deliver bytearray; asyncio also allows memoryview."""
     parser.feed_data(bytearray(build_frame(b"first", WSMsgType.TEXT)))
     parser.feed_data(memoryview(build_frame(b"second", WSMsgType.TEXT)))
-    assert out._buffer[0].data == "first"
-    assert out._buffer[1].data == "second"
+    assert out._buffer[0] == (WSMessage(WSMsgType.TEXT, "first", ""), 5)
+    assert out._buffer[1] == (WSMessage(WSMsgType.TEXT, "second", ""), 6)
 
 
 def test_parse_frame(parser: PatchableWebSocketReader) -> None:

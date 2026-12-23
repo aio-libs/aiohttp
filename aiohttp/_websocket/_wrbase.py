@@ -2,14 +2,14 @@ import asyncio
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from .models import WSMessage
+    from .models import WSMessageNoDecodeText
     from .reader import WebSocketDataQueue
 
 
 class _InterpretedReadMixin:
     """Hack for https://github.com/mypyc/mypyc/issues/1214"""
 
-    async def read(self) -> "WSMessage":
+    async def read(self) -> "WSMessageNoDecodeText":
         q = cast("WebSocketDataQueue", self)
         if not q._buffer and not q._eof:
             assert not q._waiter
