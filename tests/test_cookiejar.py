@@ -1308,8 +1308,8 @@ def test_update_cookies_from_headers() -> None:
 
     jar.update_cookies_from_headers(headers, url)
 
-    # Verify all cookies were added to the jar
-    assert len(jar) == 3
+    # The Secure cookie is rejected: it was set over plain HTTP.
+    assert len(jar) == 2
 
     # Check cookies available for HTTP URL (secure cookie should be filtered out)
     filtered_http: BaseCookie[str] = jar.filter_cookies(url)
@@ -1320,12 +1320,201 @@ def test_update_cookies_from_headers() -> None:
     assert filtered_http["user-pref"].value == "dark-mode"
     assert "tracking" not in filtered_http  # Secure cookie not available on HTTP
 
-    # Check cookies available for HTTPS URL (all cookies should be available)
+    # The rejected Secure cookie is not available over HTTPS either.
     url_https: URL = URL("https://example.com/path")
     filtered_https: BaseCookie[str] = jar.filter_cookies(url_https)
-    assert len(filtered_https) == 3
-    assert "tracking" in filtered_https
-    assert filtered_https["tracking"].value == "xyz789"
+    assert len(filtered_https) == 2
+    assert "tracking" not in filtered_https
+
+
+def test_insecure_origin_cannot_overwrite_secure_cookie() -> None:
+    jar = CookieJar()
+    https = URL("https://example.com/")
+    jar.update_cookies_from_headers(
+        ["session=secret; Secure; Path=/", "__Host-token=secret2; Secure; Path=/"],
+        https,
+    )
+    # A plain-HTTP response for the same host must not fixate either cookie,
+    # including by deleting it.
+    jar.update_cookies_from_headers(
+        [
+            "session=attacker; Path=/",
+            "__Host-token=attacker2; Path=/",
+        ],
+        URL("http://example.com/"),
+    )
+    jar.update_cookies_from_headers(
+        ["session=; Path=/; Max-Age=0"], URL("http://example.com/")
+    )
+    filtered = jar.filter_cookies(https)
+    assert filtered["session"].value == "secret"
+    assert filtered["__Host-token"].value == "secret2"
+    # The HTTPS origin itself may still rotate the cookie.
+    jar.update_cookies_from_headers(["session=rotated; Secure; Path=/"], https)
+    assert jar.filter_cookies(https)["session"].value == "rotated"
+
+
+def test_insecure_origin_cannot_shadow_secure_cookie_with_other_path() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(
+        ["session=secret; Secure; Path=/"], URL("https://example.com/")
+    )
+    # A more specific Path would win filter_cookies() for /app requests,
+    # including HTTPS ones, so the insecure cookie must be rejected.
+    jar.update_cookies_from_headers(
+        ["session=attacker; Path=/app"], URL("http://example.com/app")
+    )
+    # The same applies from a subdomain of a Domain cookie's scope.
+    jar.update_cookies_from_headers(
+        ["token=secret; Secure; Domain=example.com; Path=/"],
+        URL("https://example.com/"),
+    )
+    jar.update_cookies_from_headers(
+        ["token=attacker; Path=/app"], URL("http://sub.example.com/app")
+    )
+    assert (
+        jar.filter_cookies(URL("https://example.com/app"))["session"].value == "secret"
+    )
+    assert (
+        jar.filter_cookies(URL("https://sub.example.com/app"))["token"].value
+        == "secret"
+    )
+    # A non-overlapping path does not shadow the Secure cookie.
+    jar.update_cookies_from_headers(
+        ["scoped=secret; Secure; Path=/app"], URL("https://example.com/app")
+    )
+    jar.update_cookies_from_headers(
+        ["scoped=plain; Path=/other"], URL("http://example.com/other")
+    )
+    assert (
+        jar.filter_cookies(URL("http://example.com/other"))["scoped"].value == "plain"
+    )
+
+
+def test_insecure_origin_cannot_erase_aliased_secure_cookie() -> None:
+    # A Secure morsel stored under a mapping alias is replaced and
+    # expired through the alias, so the alias is protected too, even
+    # though the name sent is the morsel key.
+    jar = CookieJar()
+    cookies: SimpleCookie = SimpleCookie()
+    cookies["sid"] = "secret"
+    cookies["sid"]["secure"] = True
+    cookies["sid"]["path"] = "/"
+    https = URL("https://example.com/")
+    jar.update_cookies({"alias": cookies["sid"]}, https)
+    jar.update_cookies_from_headers(
+        ["alias=attacker; Path=/app"], URL("http://example.com/app")
+    )
+    jar.update_cookies_from_headers(
+        ["alias=; Max-Age=0; Path=/"], URL("http://example.com/")
+    )
+    assert jar.filter_cookies(https).output(header="", sep=";").strip() == "sid=secret"
+
+
+def test_insecure_origin_may_set_cookie_crossing_alias_and_sent_name() -> None:
+    # A Secure sid morsel stored under the mapping key "slot" protects
+    # the sent name "sid" and the storage name "slot", but a cookie
+    # that only crosses the two (sent name theme under storage name
+    # sid, or sent name slot under another storage name) neither
+    # replaces nor shadows it, so it must not be dropped.
+    jar = CookieJar()
+    cookies: SimpleCookie = SimpleCookie()
+    cookies["sid"] = "secret"
+    cookies["sid"]["secure"] = True
+    cookies["sid"]["path"] = "/"
+    https = URL("https://example.com/")
+    http = URL("http://example.com/")
+    jar.update_cookies({"slot": cookies["sid"]}, https)
+    plain: SimpleCookie = SimpleCookie()
+    plain["theme"] = "dark"
+    plain["theme"]["path"] = "/"
+    jar.update_cookies({"sid": plain["theme"]}, http)
+    other: SimpleCookie = SimpleCookie()
+    other["slot"] = "plain"
+    other["slot"]["path"] = "/"
+    jar.update_cookies({"other": other["slot"]}, http)
+    sent_http = jar.filter_cookies(http).output(header="", sep=";")
+    assert "theme=dark" in sent_http
+    assert "slot=plain" in sent_http
+    assert "sid=secret" in jar.filter_cookies(https).output(header="", sep=";")
+
+
+def test_insecure_replacement_allowed_after_secure_cookie_removed() -> None:
+    jar = CookieJar()
+    https = URL("https://example.com/")
+    http = URL("http://example.com/")
+    jar.update_cookies_from_headers(["sid=secret; Secure; Path=/"], https)
+    # The secure origin replaces it with a plain cookie, so the name is
+    # no longer protected from insecure origins.
+    jar.update_cookies_from_headers(["sid=plain; Path=/"], https)
+    jar.update_cookies_from_headers(["sid=new; Path=/"], http)
+    assert jar.filter_cookies(http)["sid"].value == "new"
+    # Clearing a Secure cookie also lifts the protection.
+    jar.update_cookies_from_headers(["token=secret; Secure; Path=/"], https)
+    jar.clear()
+    jar.update_cookies_from_headers(["token=new; Path=/"], http)
+    assert jar.filter_cookies(http)["token"].value == "new"
+
+
+def test_expired_secure_cookie_does_not_block_insecure_replacement() -> None:
+    jar = CookieJar()
+    with freeze_time("2026-01-01 00:00:00"):
+        jar.update_cookies_from_headers(
+            ["sid=old; Secure; Max-Age=1; Path=/"], URL("https://example.com/")
+        )
+    with freeze_time("2026-01-01 00:00:02"):
+        # No filter_cookies() call first: the update itself must notice
+        # the Secure cookie has expired instead of blocking on it.
+        jar.update_cookies_from_headers(["sid=new; Path=/"], URL("http://example.com/"))
+        assert jar.filter_cookies(URL("http://example.com/"))["sid"].value == "new"
+
+
+def test_cookie_prefix_rules_use_morsel_key_not_mapping_alias() -> None:
+    https = URL("https://example.com/")
+    # An alias that looks like a prefix must not reject an ordinary cookie.
+    jar = CookieJar()
+    cookies: SimpleCookie = SimpleCookie()
+    cookies["sid"] = "value"
+    jar.update_cookies({"__Host-alias": cookies["sid"]}, https)
+    assert jar.filter_cookies(https).output(header="", sep=";").strip() == "sid=value"
+    # An ordinary alias must not smuggle an invalid prefixed cookie past
+    # the check: the name sent is the morsel key.
+    jar = CookieJar()
+    cookies = SimpleCookie()
+    cookies["__Host-sid"] = "value"
+    jar.update_cookies({"alias": cookies["__Host-sid"]}, https)
+    assert len(jar) == 0
+
+
+@pytest.mark.parametrize(
+    "header,set_url",
+    [
+        ("s=evil; Secure; Path=/", "http://example.com/"),
+        ("__Secure-s=evil; Path=/", "https://example.com/"),
+        ("__secure-s=evil; Path=/", "https://example.com/"),
+        (
+            "__Host-s=evil; Secure; Domain=example.com; Path=/",
+            "https://sub.example.com/",
+        ),
+        ("__Host-s=evil; Secure; Path=/app", "https://example.com/app"),
+        ("__Host-s=evil; Secure", "https://example.com/"),
+        ("__Host-s=evil; Path=/", "https://example.com/"),
+    ],
+)
+def test_cookie_prefix_and_strict_secure_rejections(header: str, set_url: str) -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers([header], URL(set_url))
+    assert len(jar) == 0
+
+
+def test_valid_host_prefix_cookie_accepted() -> None:
+    jar = CookieJar()
+    jar.update_cookies_from_headers(
+        ["__Host-token=ok; Secure; Path=/"], URL("https://example.com/")
+    )
+    assert jar.filter_cookies(URL("https://example.com/"))["__Host-token"].value == "ok"
+    # Host-only: not sent to a subdomain.
+    assert "__Host-token" not in jar.filter_cookies(URL("https://sub.example.com/"))
 
 
 def test_update_cookies_from_headers_duplicate_names() -> None:
