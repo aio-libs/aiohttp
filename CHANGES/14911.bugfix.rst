@@ -1,0 +1,2 @@
+Fixed middleware caching retaining closed applications and their state.
+Cached handlers are now scoped to the application rather than the process -- by :user:`thegreatkashif`.

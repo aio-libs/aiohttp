@@ -66,9 +66,6 @@ def _build_middlewares(
     return handler
 
 
-_cached_build_middleware = lru_cache(maxsize=1024)(_build_middlewares)
-
-
 @final
 class Application(MutableMapping[str | AppKey[Any], Any]):
     __slots__ = (
@@ -78,6 +75,7 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
         "_handler_args",
         "_middlewares",
         "_middlewares_handlers",
+        "_cached_build_middleware",
         "_run_middlewares",
         "_state",
         "_frozen",
@@ -116,6 +114,9 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
 
         # initialized on freezing
         self._middlewares_handlers: _MiddlewaresHandlers = tuple()
+        # Keep the cache with the application so cached handlers and app
+        # references do not outlive an otherwise unreachable application.
+        self._cached_build_middleware = lru_cache(maxsize=1024)(_build_middlewares)
         # initialized on freezing
         self._run_middlewares: bool | None = None
 
@@ -394,7 +395,7 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
             if isinstance(match_info.route, SystemRoute):
                 handler = _build_middlewares(handler, match_info.apps)
             else:
-                handler = _cached_build_middleware(handler, match_info.apps)
+                handler = self._cached_build_middleware(handler, match_info.apps)
 
         return await handler(request)
 
