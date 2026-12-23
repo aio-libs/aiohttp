@@ -1,0 +1,1 @@
+Changed the compiled websockt parser from being built with ``Cython`` to being built with ``mypyc`` -- by :user:`Dreamsorcerer`.
