@@ -1,1 +1,1 @@
-Changed the compiled websockt parser from being built with ``Cython`` to being built with ``mypyc`` -- by :user:`Dreamsorcerer`.
+Building the compiled websocket parser now requires ``mypyc`` -- by :user:`Dreamsorcerer`.
