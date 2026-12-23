@@ -18,7 +18,7 @@ aiosignal==1.4.0
     #   aiohttp
 attrs==26.1.0
     # via aiohttp
-backports-zstd==1.8.1 ; platform_python_implementation == "CPython" and python_version < "3.14" and sys_platform != "android" and sys_platform != "ios"
+backports-zstd==1.9.0 ; platform_python_implementation == "CPython" and python_version < "3.14" and sys_platform != "android" and sys_platform != "ios"
     # via -r requirements/runtime-deps.in
 brotli==1.2.1 ; platform_python_implementation == "CPython" and sys_platform != "android" and sys_platform != "ios"
     # via -r requirements/runtime-deps.in
@@ -39,11 +39,11 @@ frozenlist==1.8.0
     #   aiosignal
 gunicorn==27.0.1
     # via -r requirements/base-ft.in
-idna==3.21
+idna==3.22
     # via yarl
 iniconfig==2.3.1
     # via pytest
-multidict==7.2.1
+multidict==7.3.0
     # via
     #   -r requirements/runtime-deps.in
     #   aiohttp
