@@ -1,0 +1,1 @@
+Fixed ``DigestAuthMiddleware`` storing a malformed UTF-8 challenge, which caused subsequent requests to fail -- by :user:`c990china`.

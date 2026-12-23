@@ -434,6 +434,14 @@ class DigestAuthMiddleware:
             # Failed to parse any key-value pairs
             return False  # Malformed digest header, no valid parameters
 
+        # Reject malformed UTF-8 before storing the challenge, otherwise
+        # subsequent requests fail when building the Authorization header.
+        for value in header_pairs.values():
+            try:
+                value.encode("latin-1").decode("utf-8")
+            except (UnicodeEncodeError, UnicodeDecodeError):
+                return False
+
         # Extract challenge parameters
         self._challenge = {}
         for field in CHALLENGE_FIELDS:

@@ -1687,3 +1687,11 @@ def test_regex_performance() -> None:
     # The lone run of word characters matches as a bare auth-scheme token
     # with empty value groups, so it never becomes a key=value pair.
     assert all(not quoted and not unquoted for _, quoted, unquoted in matches)
+
+
+
+def test_authenticate_rejects_malformed_utf8(digest_auth_mw: DigestAuthMiddleware) -> None:
+    response = mock.Mock()
+    response.headers = {"WWW-Authenticate": 'Digest realm="test\xff", nonce="abc", charset=UTF-8'}
+    assert digest_auth_mw._authenticate(response) is False
+    assert digest_auth_mw._challenge == {}
