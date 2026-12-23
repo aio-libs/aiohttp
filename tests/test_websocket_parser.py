@@ -1011,6 +1011,16 @@ def test_set_max_msg_size_during_continuation(
         assert str(exc) == f"Message size 7 exceeds limit {limit}"
 
 
+def test_interleaved_fin_data_frame_after_empty_fragment_rejected(
+    out: WebSocketDataQueue,
+) -> None:
+    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    parser._feed_data(build_frame(b"", WSMsgType.TEXT, is_fin=False))
+    with pytest.raises(WebSocketError) as ctx:
+        parser._feed_data(build_frame(b"hello", WSMsgType.BINARY, is_fin=True))
+    assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
+
+
 def test_set_max_msg_size_in_progress_above_ssize_t_max(
     out: WebSocketDataQueue,
 ) -> None:
