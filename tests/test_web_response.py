@@ -871,6 +871,9 @@ async def test_write_eof_non_byteish(data: object) -> None:
         await resp.write_eof(data)  # type: ignore[arg-type]
 
 
+@pytest.mark.skipif(
+    sys.platform in ("android", "ios"), reason="subprocess not supported"
+)
 def test_write_non_byteish_raises_typeerror_under_optimize() -> None:
     code = """
 import asyncio
