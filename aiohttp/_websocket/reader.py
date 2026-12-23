@@ -399,6 +399,7 @@ class WebSocketReader:
             if opcode == OP_CODE_TEXT and self._decode_text:
                 try:
                     # https://github.com/mypyc/mypyc/issues/1261
+                    # ^ Move size before the if once fixed.
                     if type(payload_merged) is bytes:
                         size = len(payload_merged)
                         text = payload_merged.decode("utf-8")
@@ -416,6 +417,8 @@ class WebSocketReader:
                 # test_client_ws_functional.py if this is wrong.
                 msg = TUPLE_NEW(WSMessageText, (text, size, "", WS_MSG_TYPE_TEXT))
             else:
+                # https://github.com/mypyc/mypyc/issues/1261   Once fixed:
+                # drop size and change to `payload_bytes = bytes(payload_merged)`
                 payload_bytes = (
                     payload_merged
                     if type(payload_merged) is bytes
