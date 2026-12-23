@@ -138,7 +138,6 @@ clean:
 	@rm -rf build
 	@rm -rf cover
 	@make -C docs clean
-	@python setup.py clean
 	@rm -f aiohttp/*.so
 	@rm -f aiohttp/*.pyd
 	@rm -f aiohttp/*.html
