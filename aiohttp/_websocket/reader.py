@@ -367,13 +367,13 @@ class WebSocketReader:
                     self._decompressobj = ZLibDecompressor(
                         suppress_deflate_header=True, member_per_call=True
                     )
+                # Optimisation: In-place concat for mutable bytearrays.
+                assembled_payload += WS_DEFLATE_TRAILING
                 # XXX: It's possible that the zlib backend (isal is known to
                 # do this, maybe others too?) will return max_length bytes,
                 # but internally buffer more data such that the payload is
                 # >max_length, so we return one extra byte and if we're able
                 # to do that, then the message is too big.
-                # Optimisation: In-place concat for mutable bytearrays.
-                assembled_payload += WS_DEFLATE_TRAILING
                 try:
                     payload_merged = self._decompressobj.decompress_sync(
                         assembled_payload,
