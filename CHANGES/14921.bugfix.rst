@@ -1,0 +1,2 @@
+Fixed ``response.headers.getall("Set-Cookie")`` splitting a cookie at the comma
+in its ``Expires`` date -- by :user:`savealamb`.
