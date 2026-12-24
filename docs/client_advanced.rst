@@ -111,6 +111,11 @@ Note that a *copy* of the headers dictionary is set as an attribute when
 creating a :class:`ClientSession` instance (as a :class:`multidict.CIMultiDict`
 object). Updating the original dictionary does not have any effect.
 
+If a request is redirected to a different origin (scheme, host, or port),
+the ``Authorization`` header is removed before following the redirect so
+credentials are not leaked to another origin, and a :exc:`RuntimeWarning`
+is issued to make the removal visible.
+
 In cases where the authentication header value expires periodically, an
 :mod:`asyncio` task may be used to update the session's default headers in the
 background.
