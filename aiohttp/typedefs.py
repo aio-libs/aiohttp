@@ -17,6 +17,7 @@ Byteish = Union[bytes, bytearray, "memoryview[int] | memoryview[bytes]"]
 JSONEncoder = Callable[[Any], str]
 JSONBytesEncoder = Callable[[Any], bytes]
 JSONDecoder = Callable[[str], Any]
+JSONBytesDecoder = Callable[[bytes], Any]
 LooseHeaders = (
     Mapping[str, str]
     | Mapping[istr, str]
