@@ -197,6 +197,9 @@ The client session supports the context manager protocol for self closing.
       If :envvar:`NETRC` environment variable is set, read from file specified
       there rather than from :file:`~/.netrc`.
 
+      The parsed netrc file is reused for up to one second, so changes to it
+      take effect within one second.
+
       .. seealso::
 
          ``.netrc`` documentation: https://www.gnu.org/software/inetutils/manual/html_node/The-_002enetrc-file.html
@@ -210,6 +213,11 @@ The client session supports the context manager protocol for self closing.
       .. versionchanged:: 3.9
 
          Added support for reading HTTP Basic Auth credentials from :file:`~/.netrc` file.
+
+      .. versionchanged:: 3.15
+
+         The parsed netrc file is reused for up to one second instead of
+         being read on every request.
 
    :param bool requote_redirect_url: Apply *URL requoting* for redirection URLs if
                                      automatic redirection is enabled (``True`` by

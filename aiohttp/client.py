@@ -95,8 +95,8 @@ from .helpers import (
     HTTP_AND_EMPTY_SCHEMA_SET,
     TimeoutHandle,
     _auth_header_from_netrc,
+    cached_netrc_from_env,
     get_env_proxy_for_url,
-    netrc_from_env,
     sentinel,
     strip_auth_from_url,
 )
@@ -700,11 +700,11 @@ class ClientSession:
                         and hdrs.AUTHORIZATION not in headers
                     ):
                         # Fall back to ~/.netrc credentials when trust_env is set.
-                        netrc_auth = await self._loop.run_in_executor(
-                            None, self._get_netrc_auth, url.host
-                        )
-                        if netrc_auth is not None:
-                            headers[hdrs.AUTHORIZATION] = netrc_auth
+                        netrc_obj = await cached_netrc_from_env()
+                        with suppress(LookupError):
+                            headers[hdrs.AUTHORIZATION] = _auth_header_from_netrc(
+                                netrc_obj, url.host
+                            )
 
                     all_cookies = self._cookie_jar.filter_cookies(url)
 
@@ -726,9 +726,10 @@ class ClientSession:
                         # Re-resolve per iteration; drop stale env-proxy auth so
                         # a redirect that switches proxies can't leak credentials.
                         resolved_proxy_headers = None
+                        netrc_obj = await cached_netrc_from_env()
                         with suppress(LookupError):
-                            proxy_, env_proxy_auth = await asyncio.to_thread(
-                                get_env_proxy_for_url, url
+                            proxy_, env_proxy_auth = get_env_proxy_for_url(
+                                url, netrc_obj
                             )
                             if env_proxy_auth is not None:
                                 resolved_proxy_headers = CIMultiDict(
@@ -1314,18 +1315,6 @@ class ClientSession:
                     result[key] = value
                     added_names.add(key)
         return result
-
-    def _get_netrc_auth(self, host: str) -> str | None:
-        """Return an ``Authorization`` header value for ``host`` from netrc.
-
-        Designed to be called in an executor to avoid blocking I/O on the
-        event loop.
-        """
-        netrc_obj = netrc_from_env()
-        try:
-            return _auth_header_from_netrc(netrc_obj, host)
-        except LookupError:
-            return None
 
     if TYPE_CHECKING:
 

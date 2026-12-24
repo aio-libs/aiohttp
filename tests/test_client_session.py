@@ -7,6 +7,7 @@ import ssl
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from http.cookies import BaseCookie, SimpleCookie
+from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Literal, NoReturn, TypedDict, cast
 from unittest import mock
@@ -19,7 +20,7 @@ from pytest_mock import MockerFixture
 from yarl import URL
 
 import aiohttp
-from aiohttp import abc, client, hdrs, tracing, web
+from aiohttp import abc, client, hdrs, helpers, tracing, web
 from aiohttp.client import ClientSession
 from aiohttp.client_proto import ResponseHandler
 from aiohttp.client_reqrep import ClientRequest, ClientTimeout, ConnectionKey
@@ -1680,6 +1681,27 @@ async def test_netrc_auth_host_not_in_netrc(auth_server: TestServer) -> None:
         text = await resp.text()
         # Should not have auth since the host is not in netrc
         assert text == "no_auth"
+
+
+async def test_netrc_edit_applies_after_ttl(
+    auth_server: TestServer,
+    netrc_default_contents: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test that requests reuse the parsed netrc file until the TTL ends."""
+    monkeypatch.setattr(helpers, "NETRC_TTL", 3600)
+
+    async with ClientSession(trust_env=True) as session:
+
+        async def fetch() -> str:
+            async with session.get(auth_server.make_url("/")) as resp:
+                return await resp.text()
+
+        assert await fetch() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
+        netrc_default_contents.write_text("default login new_user password new_pass\n")
+        assert await fetch() == "auth:Basic bmV0cmNfdXNlcjpuZXRyY19wYXNz"
+        monkeypatch.setattr(helpers, "NETRC_TTL", 0)
+        assert await fetch() == "auth:Basic bmV3X3VzZXI6bmV3X3Bhc3M="
 
 
 @pytest.mark.parametrize(
