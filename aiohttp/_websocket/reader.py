@@ -419,7 +419,7 @@ class WebSocketReader:
                 else:
                     msg = TUPLE_NEW(WSMessage, (WS_MSG_TYPE_BINARY, payload_bytes, ""))
 
-            self.queue.feed_data(msg)
+            self.queue.feed_data(msg, size)
         elif opcode == OP_CODE_CLOSE:
             payload_len = len(payload)
             if payload_len >= 2:
