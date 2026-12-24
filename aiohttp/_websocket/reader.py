@@ -98,7 +98,6 @@ STALLED_READER_COLLECTED: Final = (
 )
 
 
-@mypyc_attr(allow_interpreted_subclasses=True)
 class WebSocketDataQueue(_InterpretedReadMixin):
     """WebSocketDataQueue resumes and pauses an underlying stream.
 
@@ -193,7 +192,7 @@ class WebSocketDataQueue(_InterpretedReadMixin):
         raise EofStream
 
 
-@mypyc_attr(allow_interpreted_subclasses=True, weakrefs=True)
+@mypyc_attr(weakrefs=True)
 class WebSocketReader:
     def __init__(
         self,
