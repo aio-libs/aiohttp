@@ -107,7 +107,6 @@ STALLED_READER_COLLECTED: Final = (
 )
 
 
-@mypyc_attr(allow_interpreted_subclasses=True)
 class WebSocketDataQueue(_InterpretedReadMixin):
     """WebSocketDataQueue resumes and pauses an underlying stream.
 
