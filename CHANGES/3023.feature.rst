@@ -1,0 +1,1 @@
+Added a ``UserWarning`` when a resource is registered for a path that already has a resource but cannot be merged with it, for example when routes for the same path are not registered consecutively or use different names -- by :user:`vinod-codes`.
