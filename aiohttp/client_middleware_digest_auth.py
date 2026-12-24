@@ -68,6 +68,14 @@ _HEADER_PAIRS_PATTERN = re.compile(
     #                                                               +-> at least one char req'd
 )
 
+# Finds where a Digest challenge starts in a WWW-Authenticate value. Quoted strings
+# are consumed whole (without setting the group), so their content is never mistaken
+# for a challenge. Neither is a parameter named "digest" (the name is followed by
+# "="). The possessive quantifiers and optional closing quote keep matching linear.
+_DIGEST_SCHEME_PATTERN = re.compile(
+    r'(?:^|,)\s*(digest)\s++(?!=)|"(?:[^"\\]|\\.)*+"?', re.IGNORECASE
+)
+
 
 # RFC 7616: Challenge parameters to extract
 CHALLENGE_FIELDS: Final[
@@ -412,25 +420,17 @@ class DigestAuthMiddleware:
         if response.status != 401:
             return False
 
+        # Servers may offer several schemes, in any order, either in one header
+        # field or in several (which response.headers joins with commas).
+        # https://www.rfc-editor.org/rfc/rfc9110#section-11.6.1
         auth_header = response.headers.get("www-authenticate", "")
-        if not auth_header:
-            return False  # No authentication header present
+        for match in _DIGEST_SCHEME_PATTERN.finditer(auth_header):
+            if match.group(1):
+                break
+        else:
+            return False  # No Digest challenge
 
-        method, sep, headers = auth_header.partition(" ")
-        if not sep:
-            # No space found in www-authenticate header
-            return False  # Malformed auth header, missing scheme separator
-
-        if method.lower() != "digest":
-            # Not a digest auth challenge (could be Basic, Bearer, etc.)
-            return False
-
-        if not headers:
-            # We have a digest scheme but no parameters
-            return False  # Malformed digest header, missing parameters
-
-        # We have a digest auth header with content
-        if not (header_pairs := parse_header_pairs(headers)):
+        if not (header_pairs := parse_header_pairs(auth_header[match.end() :])):
             # Failed to parse any key-value pairs
             return False  # Malformed digest header, no valid parameters
 
