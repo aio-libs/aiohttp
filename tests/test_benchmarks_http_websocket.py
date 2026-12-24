@@ -39,12 +39,19 @@ def _make_queue(event_loop: asyncio.AbstractEventLoop) -> WebSocketDataQueue:
 
 
 def _make_reader(
-    event_loop: asyncio.AbstractEventLoop, queue: WebSocketDataQueue | None = None
+    event_loop: asyncio.AbstractEventLoop,
+    queue: WebSocketDataQueue | None = None,
+    *,
+    expect_mask: bool = True,
 ) -> WebSocketReader:
     if queue is None:
         queue = _make_queue(event_loop)
     return WebSocketReader(
-        queue, max_msg_size=DEFAULT_CHUNK_SIZE, compress=True, decode_text=True
+        queue,
+        max_msg_size=DEFAULT_CHUNK_SIZE,
+        compress=True,
+        decode_text=True,
+        expect_mask=expect_mask,
     )
 
 
@@ -75,7 +82,7 @@ def test_read_large_binary_websocket_messages(
 
     @benchmark
     def _run() -> None:
-        feed_data = _make_reader(event_loop).feed_data
+        feed_data = _make_reader(event_loop, expect_mask=False).feed_data
         for _ in range(100):
             feed_data(raw_message)
 
@@ -88,7 +95,7 @@ def test_read_one_hundred_websocket_text_messages(
 
     @benchmark
     def _run() -> None:
-        feed_data = _make_reader(event_loop).feed_data
+        feed_data = _make_reader(event_loop, expect_mask=False).feed_data
         for _ in range(100):
             feed_data(raw_message)
 
@@ -126,7 +133,7 @@ def test_read_and_drain_one_hundred_websocket_text_messages(
 
     async def _feed_and_drain() -> None:
         queue = _make_queue(event_loop)
-        feed_data = _make_reader(event_loop, queue).feed_data
+        feed_data = _make_reader(event_loop, queue, expect_mask=False).feed_data
         read = queue.read
         for _ in range(100):
             feed_data(TEXT_MESSAGE_FRAME)
