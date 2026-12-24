@@ -463,7 +463,7 @@ class IOBasePayload(Payload):
     # The writer which has read from the file last, and where the others continue
     _last_writer: weakref.ref[AbstractStreamWriter] | None = None
     _positions: weakref.WeakKeyDictionary[AbstractStreamWriter, int] | None = None
-    _read_lock: threading.Lock | None = None
+    _read_lock: "threading.Lock | None" = None  # Not a class before Python 3.13
     # _autoclose = False (inherited) - Has file handle that needs explicit closing
 
     def __init__(
