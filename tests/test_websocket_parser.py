@@ -42,9 +42,7 @@ from aiohttp.http_websocket import (
 from aiohttp.streams import EofStream
 
 
-def assert_frame(
-    p: WebSocketReader, fin: bool, opcode: int, compressed: int
-) -> None:
+def assert_frame(p: WebSocketReader, fin: bool, opcode: int, compressed: int) -> None:
     found = (p._frame_fin, p._frame_opcode, p._compressed)
     assert found == (fin, opcode, compressed)
 
