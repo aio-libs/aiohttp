@@ -205,7 +205,7 @@ class WebSocketDataQueue(_InterpretedReadMixin):
         raise EofStream
 
 
-@mypyc_attr(allow_interpreted_subclasses=True, weakrefs=True)
+@mypyc_attr(weakrefs=True)
 class WebSocketReader:
     def __init__(
         self,
