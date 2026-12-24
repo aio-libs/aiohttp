@@ -824,7 +824,6 @@ def test_parse_compress_error_frame(parser: WebSocketReader) -> None:
 
     with pytest.raises(WebSocketError) as ctx:
         parser._feed_data(struct.pack("!BB", 0b11000001, 0b00000001))
-        parser._feed_data(b"1")
 
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
 
@@ -836,7 +835,6 @@ async def test_parse_no_compress_frame_single(
     parser_no_compress = WebSocketReader(out, 0, compress=False, decode_text=True)
     with pytest.raises(WebSocketError) as ctx:
         parser_no_compress._feed_data(struct.pack("!BB", 0b11000001, 0b00000001))
-        parser_no_compress._feed_data(b"1")
 
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
 
