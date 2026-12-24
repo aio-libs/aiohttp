@@ -440,11 +440,13 @@ class DigestAuthMiddleware:
             if (value := header_pairs.get(field)) is not None:
                 self._challenge[field] = value
 
-        # Update protection space based on domain parameter or default to origin
+        # Update protection space based on domain parameter or default to origin.
+        # Only the anchor origin may extend it to other origins; a challenge from
+        # an origin the anchor admitted covers just that origin.
         origin = response.url.origin()
         self._protection_space = []
 
-        if domain := self._challenge.get("domain"):
+        if self._origin in (None, origin) and (domain := self._challenge.get("domain")):
             # Parse space-separated list of URIs
             for uri in domain.split():
                 # Remove quotes if present
