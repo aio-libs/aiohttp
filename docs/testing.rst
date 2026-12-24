@@ -311,22 +311,24 @@ functionality, the AioHTTPTestCase is provided::
        The application returned by :meth:`~aiohttp.test_utils.AioHTTPTestCase.get_application`
        (:class:`aiohttp.web.Application` instance).
 
-    .. method:: get_client()
+    .. method:: get_client(server)
       :async:
 
        This async method can be overridden to return the :class:`TestClient`
        object used in the test.
 
+       :param server: The test server returned by :meth:`get_server`.
        :return: :class:`TestClient` instance.
 
        .. versionadded:: 2.3
 
-    .. method:: get_server()
+    .. method:: get_server(app)
       :async:
 
        This async method can be overridden to return the :class:`TestServer`
        object used in the test.
 
+       :param app: The application returned by :meth:`get_application`.
        :return: :class:`TestServer` instance.
 
        .. versionadded:: 2.3
