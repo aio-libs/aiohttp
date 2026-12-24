@@ -300,7 +300,7 @@ class WebSocketReader:
         payload: bytes | bytearray,
         compressed: i64,
     ) -> None:
-        msg: WSMessage
+        msg: WSMessage | WSMessageTextBytes
         if opcode in (OP_CODE_TEXT, OP_CODE_BINARY, OP_CODE_CONTINUATION):
             # Validate continuation frames before processing
             if opcode == OP_CODE_CONTINUATION and self._opcode == OP_CODE_NOT_SET:
@@ -382,7 +382,6 @@ class WebSocketReader:
             else:
                 payload_merged = assembled_payload
 
-            msg: WSMessage | WSMessageTextBytes
             if opcode == OP_CODE_TEXT and self._decode_text:
                 try:
                     # https://github.com/mypyc/mypyc/issues/1261
