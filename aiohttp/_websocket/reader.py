@@ -417,9 +417,7 @@ class WebSocketReader:
                         WSMessageTextBytes, (WS_MSG_TYPE_TEXT, payload_bytes, "")
                     )
                 else:
-                    msg = TUPLE_NEW(
-                        WSMessage, (WS_MSG_TYPE_BINARY, payload_bytes, "")
-                    )
+                    msg = TUPLE_NEW(WSMessage, (WS_MSG_TYPE_BINARY, payload_bytes, ""))
 
             self.queue.feed_data(msg)
         elif opcode == OP_CODE_CLOSE:
