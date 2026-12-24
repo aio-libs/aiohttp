@@ -664,6 +664,7 @@ class BaseConnector:
             if self._limit_per_host:
                 self._acquired_per_host[key].add(placeholder)
 
+            proto: ResponseHandler | None = None
             try:
                 # Traces are done inside the try block to ensure that the
                 # that the placeholder is still cleaned up if an exception
@@ -676,6 +677,19 @@ class BaseConnector:
                     for trace in traces:
                         await trace.send_connection_create_end()
             except BaseException:
+                if proto is not None:
+                    transport = proto.transport
+                    is_ssl = key.is_ssl or (
+                        transport is not None
+                        and transport.get_extra_info("sslcontext") is not None
+                    )
+                    proto.close()
+                    if not self._cleanup_closed_disabled and is_ssl:
+                        if self._closed:
+                            if transport is not None:
+                                transport.abort()
+                        else:
+                            self._cleanup_closed_transports.append(transport)
                 self._release_acquired(key, placeholder)
                 raise
             else:
@@ -767,6 +781,18 @@ class BaseConnector:
                         try:
                             await trace.send_connection_reuseconn()
                         except BaseException:
+                            transport = proto.transport
+                            is_ssl = key.is_ssl or (
+                                transport is not None
+                                and transport.get_extra_info("sslcontext") is not None
+                            )
+                            proto.close()
+                            if not self._cleanup_closed_disabled and is_ssl:
+                                if self._closed:
+                                    if transport is not None:
+                                        transport.abort()
+                                else:
+                                    self._cleanup_closed_transports.append(transport)
                             self._release_acquired(key, proto)
                             raise
                 return Connection(self, key, proto, self._loop)
