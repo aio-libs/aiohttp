@@ -1,10 +1,11 @@
 import array
 import asyncio
+import gzip
 import io
 import json
 import os
 import unittest.mock
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from io import StringIO
 from pathlib import Path
 from typing import TextIO
@@ -1455,6 +1456,105 @@ async def test_iobase_payload_size_unseekable() -> None:
     # For unseekable files that can't tell() or seek(),
     # they are marked as consumed after the first write
     assert p.consumed is True
+
+
+class Pipe(io.RawIOBase):
+    """Has neither tell() nor seek()."""
+
+    def __init__(self, content: bytes) -> None:
+        self._buffer = io.BytesIO(content)
+
+    def read(self, size: int = -1) -> bytes:
+        return self._buffer.read(size)
+
+
+class TellOnlyStream(Pipe):
+    """Has tell() but no seek(), like the responses of urllib3."""
+
+    def tell(self) -> int:
+        return self._buffer.tell()
+
+
+def open_csv_without_header(content: bytes) -> io.TextIOWrapper:
+    file = io.TextIOWrapper(io.BytesIO(b"header\n" + content), "utf-8")
+    next(file)  # Python disables tell() here
+    return file
+
+
+@pytest.mark.parametrize(
+    "create_stream",
+    (
+        open_csv_without_header,
+        TellOnlyStream,
+        # Pretends to be seekable, only going back fails.
+        lambda content: gzip.GzipFile(fileobj=Pipe(gzip.compress(content))),
+    ),
+    ids=("csv", "tell-only", "gzip"),
+)
+async def test_iobase_payload_is_not_sent_again_without_rewind(
+    create_stream: Callable[[bytes], io.IOBase],
+) -> None:
+    """Sending only what is left of a stream must not look like a success."""
+    content = bytes(3 * DEFAULT_CHUNK_SIZE)
+    p = payload.get_payload(create_stream(content))
+    writer = BufferWriter()
+    await p.write(writer)
+    assert writer.buffer == content
+
+    writer2 = BufferWriter()
+    with pytest.raises(io.UnsupportedOperation, match="Cannot rewind the file"):
+        await p.write(writer2)
+    assert writer2.buffer == b""
+
+
+async def test_iobase_payload_is_not_sent_after_as_bytes_without_rewind() -> None:
+    """Reading the content, e.g. for a digest, must not lead to an empty body."""
+    content = bytes(3 * DEFAULT_CHUNK_SIZE)
+    p = payload.get_payload(gzip.GzipFile(fileobj=Pipe(gzip.compress(content))))
+    assert await p.as_bytes() == content
+
+    with pytest.raises(io.UnsupportedOperation, match="Cannot rewind the file"):
+        await p.write(BufferWriter())
+
+
+@pytest.mark.parametrize(
+    "create_payload",
+    (
+        lambda file: payload.BytesIOPayload(file),
+        lambda file: payload.BufferedReaderPayload(io.BufferedReader(file)),
+        lambda file: payload.TextIOPayload(io.TextIOWrapper(file, "utf-8")),
+    ),
+    ids=("BytesIOPayload", "BufferedReaderPayload", "TextIOPayload"),
+)
+async def test_file_payload_interrupted_write_keeps_position(
+    create_payload: Callable[[io.BytesIO], payload.Payload],
+) -> None:
+    """A write must send the whole file even if it is read in between."""
+    paused = asyncio.Event()
+    resume = asyncio.Event()
+
+    class PausingWriter(BufferWriter):
+        async def write(
+            self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
+        ) -> None:
+            await super().write(chunk)
+            paused.set()
+            await resume.wait()
+
+    content = b"".join(bytes((i,)) * DEFAULT_CHUNK_SIZE for i in range(3))
+    p = create_payload(io.BytesIO(content))
+    interrupted = PausingWriter()
+    task = asyncio.create_task(p.write(interrupted))
+    await paused.wait()
+
+    assert await p.as_bytes() == content
+    writer = BufferWriter()
+    await p.write(writer)
+    assert writer.buffer == content
+
+    resume.set()
+    await task
+    assert interrupted.buffer == content
 
 
 async def test_empty_bytes_payload_is_reusable() -> None:

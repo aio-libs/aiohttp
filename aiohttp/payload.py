@@ -6,11 +6,13 @@ import mimetypes
 import os
 import stat
 import sys
+import threading
 import warnings
+import weakref
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterable, AsyncIterator, Iterable
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable
 from itertools import chain
-from typing import IO, Any, Final, TextIO
+from typing import IO, Any, Final, TextIO, TypeVar
 
 from multidict import CIMultiDict
 
@@ -44,6 +46,8 @@ __all__ = (
     "JsonBytesPayload",
     "AsyncIterablePayload",
 )
+
+_T = TypeVar("_T")
 
 TOO_LARGE_BYTES_BODY: Final[int] = 2**20  # 1 MB
 _CLOSE_FUTURES: set[asyncio.Future[None]] = set()
@@ -456,6 +460,10 @@ class IOBasePayload(Payload):
     _value: io.IOBase
     # _consumed = False (inherited) - File can be re-read from the same position
     _start_position: int | None = None
+    # The writer which has read from the file last, and where the others continue
+    _last_writer: weakref.ref[AbstractStreamWriter] | None = None
+    _positions: weakref.WeakKeyDictionary[AbstractStreamWriter, int] | None = None
+    _read_lock: "threading.Lock | None" = None  # Not a class before Python 3.13
     # _autoclose = False (inherited) - Has file handle that needs explicit closing
 
     def __init__(
@@ -470,19 +478,70 @@ class IOBasePayload(Payload):
             if hdrs.CONTENT_DISPOSITION not in self.headers:
                 self.set_content_disposition(disposition, filename=self._filename)
 
-    def _set_or_restore_start_position(self) -> None:
-        """Set or restore the start position of the file-like object."""
+    def _set_or_restore_start_position(self) -> bool:
+        """Set or restore the start position, return False if that failed."""
         if self._start_position is None:
             try:
                 self._start_position = self._value.tell()
             except (OSError, AttributeError):
                 self._consumed = True  # Cannot seek, mark as consumed
-            return
+                return False
+            return True
         try:
             self._value.seek(self._start_position)
         except (OSError, AttributeError):
             # Failed to seek back - mark as consumed since we've already read
             self._consumed = True
+            return False
+        return True
+
+    def _restore_position(self, writer: AbstractStreamWriter | None) -> None:
+        """
+        Continue where the writer has stopped if something else has used the file.
+
+        as_bytes() has no writer, it always starts from the beginning. Files call
+        this in the executor with the lock held, BytesIO in the event loop.
+        """
+        if self._positions is None:  # First use
+            self._positions = weakref.WeakKeyDictionary()
+        else:
+            last_writer = None if self._last_writer is None else self._last_writer()
+            if last_writer is writer:
+                return
+            if last_writer is not None:
+                try:
+                    self._positions[last_writer] = self._value.tell()
+                except (OSError, AttributeError, OverflowError):
+                    # Unknown, seek() refuses it (OverflowError: iso2022_kr text)
+                    self._positions[last_writer] = -1
+            if writer is not None and writer in self._positions:
+                self._value.seek(self._positions[writer])
+            elif writer is not None and not self._set_or_restore_start_position():
+                raise io.UnsupportedOperation("Cannot rewind the file to send it again")
+        self._last_writer = None if writer is None else weakref.ref(writer)
+
+    async def _read_in_executor(
+        self,
+        writer: AbstractStreamWriter | None,
+        read: Callable[..., _T],
+        *args: Any,
+    ) -> _T:
+        """
+        Read from the file while no other read is using it.
+
+        The executor cannot interrupt a read, so the one of a cancelled write may
+        still be running when the payload is sent again.
+        """
+        if self._read_lock is None:
+            self._read_lock = threading.Lock()
+        lock = self._read_lock
+
+        def locked_read() -> _T:
+            with lock:
+                self._restore_position(writer)
+                return read(*args)
+
+        return await asyncio.get_running_loop().run_in_executor(None, locked_read)
 
     def _read_and_available_len(
         self, remaining_content_len: int | None
@@ -606,13 +665,12 @@ class IOBasePayload(Payload):
         as well as constrained and unconstrained content lengths.
 
         """
-        loop = asyncio.get_running_loop()
         total_written_len = 0
         remaining_content_len = content_length
 
         # Get initial data and available length
-        available_len, chunk = await loop.run_in_executor(
-            None, self._read_and_available_len, remaining_content_len
+        available_len, chunk = await self._read_in_executor(
+            writer, self._read_and_available_len, remaining_content_len
         )
         # Process data chunks until done
         while chunk:
@@ -634,8 +692,8 @@ class IOBasePayload(Payload):
                 return
 
             # Read next chunk
-            chunk = await loop.run_in_executor(
-                None,
+            chunk = await self._read_in_executor(
+                writer,
                 self._read,
                 (
                     min(DEFAULT_CHUNK_SIZE, remaining_content_len)
@@ -722,8 +780,7 @@ class IOBasePayload(Payload):
         It is equivalent to reading the file-like object directly.
         The file reading is performed in an executor to avoid blocking the event loop.
         """
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, self._read_all)
+        return await self._read_in_executor(None, self._read_all)
 
 
 class TextIOPayload(IOBasePayload):
@@ -830,8 +887,6 @@ class TextIOPayload(IOBasePayload):
         It encodes the text content using the specified encoding.
         The file reading is performed in an executor to avoid blocking the event loop.
         """
-        loop = asyncio.get_running_loop()
-
         # Use instance encoding if available, otherwise use parameter
         actual_encoding = self._encoding or encoding
 
@@ -840,7 +895,7 @@ class TextIOPayload(IOBasePayload):
             # TextIO read() always returns the full content
             return self._value.read().encode(actual_encoding, errors)
 
-        return await loop.run_in_executor(None, _read_and_encode)
+        return await self._read_in_executor(None, _read_and_encode)
 
 
 class BytesIOPayload(IOBasePayload):
@@ -891,6 +946,7 @@ class BytesIOPayload(IOBasePayload):
         responsiveness when processing large in-memory buffers.
 
         """
+        self._restore_position(writer)
         self._set_or_restore_start_position()
         loop_count = 0
         remaining_bytes = content_length
@@ -909,6 +965,7 @@ class BytesIOPayload(IOBasePayload):
                 if remaining_bytes <= 0:
                     return
             loop_count += 1
+            self._restore_position(writer)
 
     async def as_bytes(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
         """
@@ -917,6 +974,7 @@ class BytesIOPayload(IOBasePayload):
         This method reads the entire BytesIO content and returns it as bytes.
         It is equivalent to accessing the _value attribute directly.
         """
+        self._restore_position(None)
         self._set_or_restore_start_position()
         return self._value.read()
 
