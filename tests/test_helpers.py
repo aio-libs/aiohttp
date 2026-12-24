@@ -695,6 +695,21 @@ def proxy_env_vars(
             r"Proxying is disallowed for `'aiohttp.io'`",
         ),
         (
+            {"http_proxy": "http://example.com", "no_proxy": "aiohttp.io:8080"},
+            "http://aiohttp.io:8080/path",
+            r"Proxying is disallowed for `'aiohttp.io'`",
+        ),
+        (
+            {"https_proxy": "http://example.com", "no_proxy": "aiohttp.io:443"},
+            "https://aiohttp.io/path",
+            r"Proxying is disallowed for `'aiohttp.io'`",
+        ),
+        (
+            {"http_proxy": "http://example.com", "no_proxy": "::1"},
+            "http://[::1]:8080/path",
+            r"Proxying is disallowed for `'::1'`",
+        ),
+        (
             {"http_proxy": "http://example.com"},
             "https://aiohttp.io/path",
             r"No proxies found for `https://aiohttp.io/path` in the env",
@@ -719,6 +734,9 @@ def proxy_env_vars(
     ids=(
         "url_matches_the_no_proxy_list",
         "url_matches_the_no_proxy_list_multiple",
+        "url_matches_the_no_proxy_list_with_port",
+        "url_matches_the_no_proxy_list_with_default_port",
+        "url_matches_the_no_proxy_list_ipv6",
         "url_scheme_does_not_match_http_proxy_list",
         "url_scheme_does_not_match_https_proxy_list",
         "no_proxies_are_set",
@@ -741,12 +759,17 @@ def test_get_env_proxy_for_url_negative(url_input: str, expected_err_msg: str) -
             {"http_proxy": "http://example.com,http://proxy.org"},
             "http://aiohttp.io/path",
         ),
+        (
+            {"http_proxy": "http://example.com", "no_proxy": "aiohttp.io:8080"},
+            "http://aiohttp.io:9090/path",
+        ),
     ),
     indirect=["proxy_env_vars"],
     ids=(
         "url_scheme_match_http_proxy_list",
         "url_scheme_match_https_proxy_list",
         "url_scheme_match_http_proxy_list_multiple",
+        "url_port_does_not_match_the_no_proxy_list",
     ),
 )
 def test_get_env_proxy_for_url(proxy_env_vars: dict[str, str], url_input: str) -> None:
