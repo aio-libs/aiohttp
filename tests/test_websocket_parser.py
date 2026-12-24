@@ -421,7 +421,9 @@ def test_large_message(out: WebSocketDataQueue, parser: WebSocketReader) -> None
     assert res == WSMessageBinary(data=large_payload, size=131072, extra="")
 
 
-def test_large_masked_message(out: WebSocketDataQueue, parser_masked: WebSocketReader) -> None:
+def test_large_masked_message(
+    out: WebSocketDataQueue, parser_masked: WebSocketReader
+) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY, mask=True)
     parser_masked._feed_data(data)
