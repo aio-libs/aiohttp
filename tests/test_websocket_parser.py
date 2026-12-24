@@ -585,10 +585,19 @@ def test_websocket_mask_cython_empty() -> None:
     assert message == bytearray()
 
 
-def test_parse_compress_frame_single(parser: WebSocketReader) -> None:
-    parser._feed_data(struct.pack("!BB", 0b11000001, 0b00000001))
+def test_parse_compress_frame_single(
+    out: WebSocketDataQueue, parser: WebSocketReader
+) -> None:
+    compressobj = ZLibBackend.compressobj(wbits=-9)
+    compressed = compressobj.compress(b"1")
+    compressed += compressobj.flush(ZLibBackend.Z_SYNC_FLUSH)
+    assert compressed.endswith(WS_DEFLATE_TRAILING)
+    compressed = compressed[:-4]
+
+    parser._feed_data(struct.pack("!BB", 0b11000001, len(compressed)) + compressed)
 
     assert_frame(parser, fin=True, opcode=1, compressed=COMPRESSED_TRUE)
+    assert out._buffer[0].data == "1"
 
 
 def test_parse_compress_frame_multi(
