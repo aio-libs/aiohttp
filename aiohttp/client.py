@@ -1052,7 +1052,6 @@ class ClientSession:
                 compress=compress,
                 max_msg_size=max_msg_size,
                 decode_text=decode_text,
-                expect_mask=False,
             )
         )
 
@@ -1295,6 +1294,7 @@ class ClientSession:
                 max_msg_size,
                 compress=bool(compress),
                 decode_text=decode_text,
+                expect_mask=False,
             )
             cb = None if heartbeat is None else ws_resp._on_data_received
             conn_proto.set_parser(ws_resp._parser, reader, data_received_cb=cb)
