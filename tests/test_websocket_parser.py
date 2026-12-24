@@ -150,6 +150,17 @@ def parser(out: WebSocketDataQueue) -> WebSocketReader:
     )
 
 
+@pytest.fixture()
+def parser_masked(out: WebSocketDataQueue) -> WebSocketReader:
+    return WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=True,
+    )
+
+
 def test_feed_data_remembers_exception(parser: WebSocketReader) -> None:
     """Verify that feed_data remembers an exception was already raised internally."""
     error, data = parser.feed_data(struct.pack("!BB", 0b01100000, 0b00000000))
@@ -231,10 +242,10 @@ def test_parse_frame_length4(parser: WebSocketReader) -> None:
     assert parser._partial == b"1234"
 
 
-def test_parse_frame_mask(parser: WebSocketReader) -> None:
-    parser._feed_data(struct.pack("!BB", 0b00000001, 0b10000001))
-    parser._feed_data(b"0001")
-    parser._feed_data(b"1")
+def test_parse_frame_mask(parser_masked: WebSocketReader) -> None:
+    parser_masked._feed_data(struct.pack("!BB", 0b00000001, 0b10000001))
+    parser_masked._feed_data(b"0001")
+    parser_masked._feed_data(b"1")
 
     assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
     assert parser._partial == b"\x01"
@@ -410,34 +421,34 @@ def test_large_message(out: WebSocketDataQueue, parser: WebSocketReader) -> None
     assert res == WSMessageBinary(data=large_payload, size=131072, extra="")
 
 
-def test_large_masked_message(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
+def test_large_masked_message(out: WebSocketDataQueue, parser_masked: WebSocketReader) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY, mask=True)
-    parser._feed_data(data)
+    parser_masked._feed_data(data)
 
     res = out._buffer[0]
     assert res == WSMessageBinary(data=large_payload, size=131072, extra="")
 
 
 def test_fragmented_masked_message(
-    out: WebSocketDataQueue, parser: WebSocketReader
+    out: WebSocketDataQueue, parser_masked: WebSocketReader
 ) -> None:
     large_payload = b"b" * 100
     data = build_frame(large_payload, WSMsgType.BINARY, mask=True)
     for i in range(len(data)):
-        parser._feed_data(data[i : i + 1])
+        parser_masked._feed_data(data[i : i + 1])
 
     res = out._buffer[0]
     assert res == WSMessageBinary(data=large_payload, size=100, extra="")
 
 
 def test_large_fragmented_masked_message(
-    out: WebSocketDataQueue, parser: WebSocketReader
+    out: WebSocketDataQueue, parser_masked: WebSocketReader
 ) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY, mask=True)
     for i in range(0, len(data), 16384):
-        parser._feed_data(data[i : i + 16384])
+        parser_masked._feed_data(data[i : i + 16384])
     res = out._buffer[0]
     assert res == WSMessageBinary(data=large_payload, size=131072, extra="")
 
@@ -1426,7 +1437,7 @@ async def test_frame_split_across_many_reads_is_delivered_intact(
         max_msg_size,
         compress=False,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=mask,
     )
 
     payload = bytes(range(256)) * 32  # 8 KiB of varied, distinctive bytes
@@ -1457,7 +1468,7 @@ async def test_consecutive_folded_frames_do_not_bleed(
         max_msg_size,
         compress=False,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     first = bytes(range(256)) * 32  # 8 KiB
@@ -1486,7 +1497,7 @@ async def test_fragmented_message_survives_fold(protocol: BaseProtocol) -> None:
         max_msg_size,
         compress=False,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     first = bytes(range(256)) * 32  # 8 KiB
@@ -1514,7 +1525,7 @@ async def test_compressed_frame_survives_fold(protocol: BaseProtocol) -> None:
         max_msg_size,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     # Incompressible, so the deflated frame stays large enough to fold.
@@ -1604,7 +1615,7 @@ async def test_empty_messages_apply_backpressure(protocol: BaseProtocol) -> None
         4 * 1024 * 1024,
         compress=False,
         decode_text=True,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     sent = 10000
@@ -1628,7 +1639,7 @@ async def test_compressed_burst_stops_at_high_water(protocol: BaseProtocol) -> N
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     payload = b"\0" * (512 * 1024)
@@ -1658,7 +1669,7 @@ async def test_read_arriving_over_high_water_inflates_nothing(
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     payload = b"\0" * (512 * 1024)
@@ -1687,7 +1698,7 @@ async def test_backpressure_does_not_drop_stashed_frames(
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     payload = b"\0" * (512 * 1024)
@@ -1718,7 +1729,7 @@ async def test_drain_resumes_parsing_in_batches(protocol: BaseProtocol) -> None:
         1024 * 1024,
         compress=False,
         decode_text=True,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     sent = 8000
@@ -1751,7 +1762,7 @@ async def test_transport_stays_paused_while_stash_remains(
         1024 * 1024,
         compress=False,
         decode_text=True,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     sent = 8000
@@ -1784,7 +1795,7 @@ async def test_read_ending_on_frame_boundary_does_not_stall(
         1024 * 1024,
         compress=False,
         decode_text=True,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     # 17 empty frames * MSG_SIZE_OVERHEAD crosses out._limit (2048); the whole
@@ -1812,7 +1823,7 @@ async def test_backpressure_stash_survives_eof(protocol: BaseProtocol) -> None:
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     payload = b"\0" * (512 * 1024)
@@ -1840,7 +1851,7 @@ async def test_stalled_reader_reference_released_after_drain(
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     payload = b"\0" * (512 * 1024)
@@ -1868,7 +1879,7 @@ async def test_set_exception_still_delivers_stashed_frames(
         1024 * 1024,
         compress=False,
         decode_text=True,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     sent = 8000
@@ -1894,7 +1905,7 @@ async def test_parse_error_abandons_the_stash(protocol: BaseProtocol) -> None:
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     payload = b"\0" * (512 * 1024)
@@ -1924,7 +1935,7 @@ async def test_queue_does_not_keep_stalled_reader_alive(
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     parser.feed_data(_compressed_burst(b"\0" * (512 * 1024), 4))
@@ -1958,7 +1969,7 @@ def _queue_with_collected_reader(
         1024 * 1024,
         compress=True,
         decode_text=False,
-        expect_mask=False,
+        expect_mask=True,
     )
     parser.feed_data(_compressed_burst(b"\0" * (512 * 1024), 4))
     if eof:
@@ -2013,7 +2024,7 @@ async def test_burst_under_high_water_is_parsed_in_one_read(
         1024 * 1024,
         compress=False,
         decode_text=True,
-        expect_mask=False,
+        expect_mask=True,
     )
 
     parser.feed_data(build_frame(b"hello", WSMsgType.TEXT, mask=True) * 50)
