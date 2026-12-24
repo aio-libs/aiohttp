@@ -300,7 +300,7 @@ class WebSocketReader:
         payload: bytes | bytearray,
         compressed: i64,
     ) -> None:
-        msg: WSMessage | WSMessageTextBytes
+        msg: WSMessageNoDecodeText
         if opcode in (OP_CODE_TEXT, OP_CODE_BINARY, OP_CODE_CONTINUATION):
             # Validate continuation frames before processing
             if opcode == OP_CODE_CONTINUATION and self._opcode == OP_CODE_NOT_SET:
