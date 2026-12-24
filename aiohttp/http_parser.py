@@ -90,6 +90,10 @@ _TARGET_FORBIDDEN_CTL_RE: Final[Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
 VERSRE: Final[Pattern[str]] = re.compile(r"HTTP/(\d)\.(\d)", re.ASCII)
 DIGITS: Final[Pattern[str]] = re.compile(r"\d+", re.ASCII)
 HEXDIGITS: Final[Pattern[bytes]] = re.compile(rb"[0-9a-fA-F]+")
+# llhttp stores Content-Length and chunk sizes in a uint64 and rejects
+# larger values; the Python parser matches it so both parsers accept
+# the same messages.
+_UINT64_MAX: Final[int] = 2**64 - 1
 _CONNECTION_CLOSE_RE: Final[Pattern[str]] = re.compile(
     r"(?:^|,)[ \t]*close(?![^ \t,])", re.ASCII | re.IGNORECASE
 )
@@ -470,7 +474,16 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                             if not DIGITS.fullmatch(length_hdr):
                                 raise InvalidHeader(CONTENT_LENGTH)
 
-                            return int(length_hdr)
+                            # Compare the digit string before converting:
+                            # int() on a longer string would raise ValueError
+                            # past Python's digit limit instead of a 400.
+                            digits = length_hdr.lstrip("0")
+                            if len(digits) > 20:
+                                raise InvalidHeader(CONTENT_LENGTH)
+                            length = int(digits) if digits else 0
+                            if length > _UINT64_MAX:
+                                raise InvalidHeader(CONTENT_LENGTH)
+                            return length
 
                         length = get_content_length()
                         # do not support old websocket spec
@@ -1106,6 +1119,10 @@ class HttpPayloadParser:
                             raise TransferEncodingError(
                                 chunk[start:pos].decode("ascii", "surrogateescape")
                             )
+                        # More than 16 significant hex digits cannot fit
+                        # in the uint64 the C parser uses.
+                        if len(size_b.lstrip(b"0")) > 16:
+                            raise TransferEncodingError("Chunk size overflow")
                         size = int(bytes(size_b), 16)
 
                         start = pos + len(SEP)

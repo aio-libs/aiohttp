@@ -1474,6 +1474,42 @@ def test_headers_content_length_err_2(parser: HttpRequestParser) -> None:
         parser.feed_data(text)
 
 
+@pytest.mark.parametrize(
+    "length",
+    (
+        "18446744073709551616",  # 2**64, one past the C parser's uint64 maximum
+        "99999999999999999999999",
+        "9" * 5000,  # Past Python's int() digit limit as well
+    ),
+)
+def test_headers_content_length_overflow(
+    parser: HttpRequestParser, length: str
+) -> None:
+    text = f"GET /test HTTP/1.1\r\nHost: a\r\nContent-Length: {length}\r\n\r\n".encode()
+
+    with pytest.raises(http_exceptions.BadHttpMessage):
+        parser.feed_data(text)
+
+
+def test_response_content_length_overflow(response: HttpResponseParser) -> None:
+    text = b"HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551616\r\n\r\nabc"
+
+    with pytest.raises(http_exceptions.BadHttpMessage):
+        response.feed_data(text)
+
+
+async def test_headers_content_length_leading_zeros(
+    parser: HttpRequestParser,
+) -> None:
+    # Leading zeros do not overflow, however many there are.
+    length = "0" * 5000 + "4"
+    text = f"GET /test HTTP/1.1\r\nHost: a\r\nContent-Length: {length}\r\n\r\nbody".encode()
+    messages, upgrade, tail = parser.feed_data(text)
+    assert len(messages) == 1
+    _, payload = messages[0]
+    assert await payload.read(4) == b"body"
+
+
 _pad: dict[bytes, str] = {
     b"": "empty",
     # not a typo. Python likes triple zero
@@ -3268,6 +3304,30 @@ async def test_chunked_error_reaches_waiting_reader_py(protocol: BaseProtocol) -
     # It gets the same exception as a handler that reads the body later.
     with pytest.raises(RequestPayloadError):
         await read
+
+
+@pytest.mark.parametrize("size", (b"10000000000000000", b"f" * 100))
+def test_chunked_size_overflow(parser: HttpRequestParser, size: bytes) -> None:
+    # One past the C parser's uint64 maximum, and far past it.
+    text = (
+        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + size
+        + b"\r\nabc\r\n0\r\n\r\n"
+    )
+    with pytest.raises(http_exceptions.BadHttpMessage):
+        parser.feed_data(text)
+
+
+async def test_chunked_size_leading_zeros(parser: HttpRequestParser) -> None:
+    # Leading zeros do not overflow, however many there are.
+    text = (
+        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"0000000000000000003\r\nabc\r\n0\r\n\r\n"
+    )
+    messages, upgrade, tail = parser.feed_data(text)
+    assert len(messages) == 1
+    _, payload = messages[0]
+    assert await payload.read() == b"abc"
 
 
 def test_partial_url(parser: HttpRequestParser) -> None:
