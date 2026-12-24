@@ -247,8 +247,8 @@ def test_parse_frame_mask(parser_masked: WebSocketReader) -> None:
     parser_masked._feed_data(b"0001")
     parser_masked._feed_data(b"1")
 
-    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
-    assert parser._partial == b"\x01"
+    assert_frame(parser_masked, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser_masked._partial == b"\x01"
 
 
 def test_parse_frame_header_reversed_bits(
