@@ -353,6 +353,21 @@ class StreamResponse(
         # remove the header
         self._headers.popall(hdrs.CONTENT_LENGTH, None)
 
+    def _vary_on_accept_encoding(self) -> None:
+        """List Accept-Encoding in Vary, keeping the fields already there.
+
+        https://www.rfc-editor.org/rfc/rfc9110#section-12.5.3
+        """
+        headers = self._headers
+        if hdrs.VARY not in headers:
+            headers[hdrs.VARY] = hdrs.ACCEPT_ENCODING
+            return
+        vary = ", ".join(headers.getall(hdrs.VARY))
+        listed = {field.strip().lower() for field in vary.split(",")}
+        if "*" in listed or "accept-encoding" in listed:
+            return
+        headers[hdrs.VARY] = f"{vary}, {hdrs.ACCEPT_ENCODING}"
+
     async def _start_compression(self, request: "BaseRequest") -> None:
         if self._compression_force:
             await self._do_start_compression(self._compression_force)
@@ -362,6 +377,10 @@ class StreamResponse(
         accept_encoding = request.headers.get(hdrs.ACCEPT_ENCODING, "").lower()
         for value, coding in CONTENT_CODINGS.items():
             if value in accept_encoding:
+                if coding is not ContentCoding.identity:
+                    # The coding came from the request, so a shared cache has
+                    # to key this response on Accept-Encoding as well.
+                    self._vary_on_accept_encoding()
                 await self._do_start_compression(coding)
                 return
 
