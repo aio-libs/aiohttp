@@ -73,6 +73,7 @@ chunked
 chunking
 cibuildwheel
 CIMultiDict
+ClientConnectionResetError
 ClientSession
 cls
 cmd
