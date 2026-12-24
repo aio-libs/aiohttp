@@ -1,0 +1,1 @@
+Fixed a bug where invalid UTF-8 in a Digest challenge caused :class:`~aiohttp.DigestAuthMiddleware` to fail on subsequent requests -- by :user:`notrobotes`.
