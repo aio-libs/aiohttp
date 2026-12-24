@@ -17,9 +17,9 @@ from yarl import URL
 
 import aiohttp
 from aiohttp.client import (
+    RequestOptions,
     _BaseRequestContextManager,
     _RequestContextManager,
-    _RequestOptions,
     _SessionOptions,
     _WSRequestContextManager,
 )
@@ -316,49 +316,49 @@ class TestClient(Generic[_Request, _ApplicationNone]):
     if TYPE_CHECKING:
 
         def request(
-            self, method: str, path: StrOrURL, **kwargs: Unpack[_RequestOptions]
+            self, method: str, path: StrOrURL, **kwargs: Unpack[RequestOptions]
         ) -> _RequestContextManager: ...
 
         def get(
             self,
             path: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> _RequestContextManager: ...
 
         def options(
             self,
             path: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> _RequestContextManager: ...
 
         def head(
             self,
             path: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> _RequestContextManager: ...
 
         def post(
             self,
             path: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> _RequestContextManager: ...
 
         def put(
             self,
             path: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> _RequestContextManager: ...
 
         def patch(
             self,
             path: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> _RequestContextManager: ...
 
         def delete(
             self,
             path: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> _RequestContextManager: ...
 
     else:

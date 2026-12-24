@@ -3159,6 +3159,14 @@ Hierarchy of exceptions
 Client Types
 ------------
 
+.. type:: RequestOptions
+   :canonical: aiohttp.client.RequestOptions
+
+   A ``TypedDict`` describing the optional keyword arguments accepted by
+   :meth:`ClientSession.request` and the HTTP method shortcuts.
+
+   .. versionadded:: 4.0
+
 .. type:: ClientMiddlewareType
 
    Type alias for client middleware functions. Middleware functions must have this signature::

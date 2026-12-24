@@ -1,0 +1,2 @@
+Added public ``aiohttp.RequestOptions`` for annotating keyword arguments
+passed to client request methods -- by :user:`Valexander7`.
