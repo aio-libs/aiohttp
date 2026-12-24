@@ -153,12 +153,15 @@ class Payload(ABC):
         content_type: None | str | _SENTINEL = sentinel,
         filename: str | None = None,
         encoding: str | None = None,
+        size: int | None = None,
         **kwargs: Any,
     ) -> None:
         self._encoding = encoding
         self._filename = filename
         self._headers = CIMultiDict[str]()
         self._value = value
+        if size is not None:
+            self._size = size
         if content_type is not sentinel and content_type is not None:
             assert isinstance(content_type, str)
             self._headers[hdrs.CONTENT_TYPE] = content_type
@@ -543,6 +546,8 @@ class IOBasePayload(Payload):
 
         Returns None for streams of unknown size, such as compressed files.
         """
+        if self._size is not None:
+            return self._size
         try:
             stream = self._value
             # The raw file may have read ahead of the logical stream position.
