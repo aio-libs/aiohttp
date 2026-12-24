@@ -11,7 +11,7 @@ from multidict import CIMultiDict
 from yarl import URL
 
 from ._cookie_helpers import parse_set_cookie_headers
-from .typedefs import LooseCookies
+from .typedefs import Byteish, LooseCookies
 
 if TYPE_CHECKING:
     from .web_app import Application
@@ -228,9 +228,7 @@ class AbstractStreamWriter(ABC):
         return None
 
     @abstractmethod
-    async def write(
-        self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
-    ) -> None:
+    async def write(self, chunk: Byteish) -> None:
         """Write chunk into stream."""
 
     @abstractmethod
@@ -259,6 +257,14 @@ class AbstractStreamWriter(ABC):
         """Force sending buffered headers if not already sent.
 
         Required only if write_headers() buffers headers instead of sending immediately.
+        For backwards compatibility, this method does nothing by default.
+        """
+
+    def reset(self) -> None:
+        """Undo enable_compression() and enable_chunking(), and clear the length.
+
+        Called before a message is set up, and when one is abandoned before any of
+        it has been sent, so that another one can be written instead.
         For backwards compatibility, this method does nothing by default.
         """
 

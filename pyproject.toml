@@ -5,7 +5,10 @@ requires = [
     # (it also covers the >= 67.0 floor needed for Python 3.12+ support).
     "setuptools >= 77.0",
 ]
-build-backend = "setuptools.build_meta"
+# Adds mypy to the requirements above, but only for builds that compile the
+# extensions (see AIOHTTP_NO_EXTENSIONS).
+build-backend = "_build_backend"
+backend-path = ["tools"]
 
 [project]
 name        = "aiohttp"
@@ -38,6 +41,7 @@ dependencies = [
   "aiosignal >= 1.4.0",
   "frozenlist >= 1.1.1",
   "multidict >= 4.5, < 8.0",
+  "mypy_extensions >= 1.0",
   "propcache >= 0.2.0",
   "typing_extensions >= 4.4 ; python_version < '3.13'",
   "yarl >= 1.25.1, < 2.0",
@@ -151,26 +155,6 @@ include = [
     name = "Miscellaneous internal changes"
     showcontent = true
 
-
-[tool.cibuildwheel]
-# `build[uv]` makes cibuildwheel use `uv` for every venv it provisions,
-# both on the build side (passed to `python -m build` as `--installer=uv`)
-# and when materializing the build isolation environment. uv resolves and
-# installs the build requirements in roughly a second; the previous
-# pip-based path took noticeably longer per ABI and ran once per matrix
-# cell.
-build-frontend = "build[uv]"
-test-command = ""
-
-[tool.cibuildwheel.environment]
-PIP_BUILD_CONSTRAINT = "requirements/cython.txt"
-PIP_CONSTRAINT = "requirements/cython.txt"
-UV_BUILD_CONSTRAINT = "requirements/cython.txt"
-UV_CONSTRAINT = "requirements/cython.txt"
-
-[tool.cibuildwheel.ios]
-# iOS currently does not support build[uv]
-build-frontend = "build"
 
 [tool.codespell]
 skip = '.git,*.pdf,*.svg,Makefile,CONTRIBUTORS.txt,venvs,_build'

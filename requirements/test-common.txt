@@ -18,15 +18,15 @@ blockbuster==1.5.29
     # via -r requirements/test-common.in
 cffi==2.1.1
     # via cryptography
-coverage==7.17.2
+coverage==7.18.0
     # via
     #   -r requirements/test-common.in
     #   pytest-cov
-cryptography==50.0.2
+cryptography==51.0.1
     # via trustme
 execnet==2.1.2
     # via pytest-xdist
-forbiddenfruit==0.1.4
+forbiddenfruit==0.1.5
     # via blockbuster
 freezegun==1.5.5
     # via -r requirements/test-common-base.in
@@ -34,7 +34,7 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
-idna==3.20
+idna==3.22
     # via
     #   trustme
     #   yarl
@@ -42,21 +42,23 @@ iniconfig==2.3.1
     # via pytest
 isal==1.9.1 ; python_version < "3.14" and implementation_name == "cpython"
     # via -r requirements/test-common.in
-librt==0.16.0
+librt==0.17.0
     # via mypy
-markdown-it-py==4.2.0
+markdown-it-py==4.4.0
     # via rich
 mdurl==0.1.2
     # via markdown-it-py
-multidict==7.2.1
+multidict==7.3.0
     # via
     #   aiohttp
     #   yarl
-mypy==2.4.1 ; implementation_name == "cpython"
+mypy==2.5.0 ; implementation_name == "cpython"
     # via -r requirements/test-common.in
 mypy-extensions==1.2.0
-    # via mypy
-packaging==26.3
+    # via
+    #   librt
+    #   mypy
+packaging==26.4
     # via pytest
 pathspec==1.1.1
     # via mypy
@@ -66,6 +68,7 @@ pluggy==1.7.0
     # via
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 propcache==0.5.4
     # via
     #   aiohttp
@@ -74,9 +77,9 @@ proxy-py==2.4.10
     # via -r requirements/test-common-base.in
 pycparser==3.12
     # via cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via python-on-whales
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via pydantic
 pygments==2.21.0
     # via
@@ -94,9 +97,9 @@ pytest==9.2.0
     #   pytest-xdist
 pytest-aiohttp==1.1.1
     # via -r requirements/test-common-base.in
-pytest-asyncio==1.4.1.post1
+pytest-asyncio==1.5.0
     # via pytest-aiohttp
-pytest-codspeed==5.0.4
+pytest-codspeed==5.1.0
     # via -r requirements/test-common.in
 pytest-cov==7.1.0
     # via -r requirements/test-common-base.in
@@ -104,7 +107,7 @@ pytest-mock==3.17.0
     # via -r requirements/test-common-base.in
 pytest-timeout==2.4.0
     # via -r requirements/test-common-base.in
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via -r requirements/test-common.in
 python-dateutil==4.0.0
     # via freezegun

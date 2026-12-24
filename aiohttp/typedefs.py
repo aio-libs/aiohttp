@@ -2,7 +2,7 @@ import json
 import os
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from http.cookies import BaseCookie, Morsel
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, Union
 
 from multidict import CIMultiDict, CIMultiDictProxy, istr
 from yarl import URL
@@ -13,7 +13,7 @@ DEFAULT_JSON_DECODER = json.loads
 if TYPE_CHECKING:
     from .web import Request, StreamResponse
 
-Byteish = bytes | bytearray | memoryview
+Byteish = Union[bytes, bytearray, "memoryview[int] | memoryview[bytes]"]
 JSONEncoder = Callable[[Any], str]
 JSONBytesEncoder = Callable[[Any], bytes]
 JSONDecoder = Callable[[str], Any]

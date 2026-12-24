@@ -1,0 +1,2 @@
+Fixed truncated uploads and responses from binary streams such as :class:`gzip.GzipFile`.
+Regular binary files and :class:`io.BytesIO` buffers positioned past the end now send an empty body -- by :user:`Dreamsorcerer`.

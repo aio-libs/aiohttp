@@ -117,6 +117,7 @@ Denis Matiychuk
 Denis Moshensky
 Dennis Kliban
 Devanshu Koyalkar
+Dhriman Deka
 Dima Veselov
 Dimitar Dimitrov
 Diogo Dutra da Mata
@@ -267,6 +268,7 @@ Lukasz Marcin Dobrzanski
 Lukshya Supyal
 Lénárd Szolnoki
 MaestroOfAutomation
+Mahammad Insaf
 Makc Belousow
 Manny7717
 Manuel Miranda
@@ -307,6 +309,7 @@ monasco
 Morgan Delahaye-Prat
 Moss Collum
 Muhammad A Dev
+Muhammad Osama Amin
 Mun Gwan-gyeong
 Navid Sheikhol
 Nicolas Braem
@@ -340,6 +343,7 @@ Pawel Miech
 Pepe Osca
 Phebe Polk
 Philipp A.
+Pierre Guirguis
 Pierre-Louis Peeters
 Pieter van Beek
 Puneet Dixit
@@ -419,6 +423,7 @@ Victor Makarov
 Vikas Kawadia
 Viktor Danyliuk
 Ville Skyttä
+Vinayak
 Vincent Maillol
 Vitalik Verhovodov
 Vitaly Haritonsky
@@ -441,6 +446,7 @@ Will McGugan
 Willem de Groot
 William Grzybowski
 William S.
+Willian Wang
 Wilson Ong
 wouter bolsterlee
 Xavier Halloran
@@ -463,6 +469,7 @@ Yuval Ofir
 Yuvi Panda
 Zainab Lawal
 Zeal Wierslee
+Zhang Muyuan
 Zlatan Sičanica
 Zuhef Ahmed
 Łukasz Setla

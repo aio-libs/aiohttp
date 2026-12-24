@@ -116,11 +116,11 @@ jobs:
         image: tonistiigi/binfmt:qemu-v8.1.5
 
     - name: Build wheels
-      uses: pypa/cibuildwheel@v4.3.5
+      uses: pypa/cibuildwheel@v4.4.0
       with:
         package-dir: >-  # not necessarily a dir, we pass an acceptable sdist
           dist/${{ inputs.source-tarball-name }}
-        # `build-frontend = "build[uv]"` (pyproject.toml) requires uv to be
+        # `build-frontend = "build[uv]"` (.cibuildwheel.toml) requires uv to be
         # available on the runner for Windows and macOS. Installing
         # cibuildwheel with the `uv` extra bundles uv with it; the
         # tested-arch manylinux/musllinux containers also ship uv

@@ -60,12 +60,6 @@ try:
 except ImportError:
     aiofastnet = None  # type: ignore[assignment]
 
-
-if sys.version_info >= (3, 12):
-    from collections.abc import Buffer
-else:
-    Buffer = "bytes | bytearray | memoryview[int] | memoryview[bytes]"
-
 try:
     import ssl
 
@@ -1491,45 +1485,52 @@ class TCPConnector(BaseConnector):
 
         last_exc: Exception | None = None
         addr_infos = self._convert_hosts_to_addr_infos(hosts)
-        while addr_infos:
-            # Strip trailing dots, certificates contain FQDN without dots.
-            # See https://github.com/aio-libs/aiohttp/issues/3636
-            server_hostname = (
-                (req.server_hostname or host).rstrip(".") if sslcontext else None
-            )
-
-            try:
-                transp, proto = await self._wrap_create_connection(
-                    self._factory,
-                    timeout=timeout,
-                    ssl=sslcontext,
-                    addr_infos=addr_infos,
-                    server_hostname=server_hostname,
-                    req=req,
-                    client_error=client_error,
+        try:
+            while addr_infos:
+                # Strip trailing dots, certificates contain FQDN without dots.
+                # See https://github.com/aio-libs/aiohttp/issues/3636
+                server_hostname = (
+                    (req.server_hostname or host).rstrip(".") if sslcontext else None
                 )
-            except (ClientConnectorError, TimeoutError) as exc:
-                last_exc = exc
-                aiohappyeyeballs.pop_addr_infos_interleave(addr_infos, self._interleave)
-                continue
 
-            if req.is_ssl() and fingerprint:
                 try:
-                    fingerprint.check(transp)
-                except ServerFingerprintMismatch as exc:
-                    transp.close()
-                    if not self._cleanup_closed_disabled:
-                        self._cleanup_closed_transports.append(transp)
+                    transp, proto = await self._wrap_create_connection(
+                        self._factory,
+                        timeout=timeout,
+                        ssl=sslcontext,
+                        addr_infos=addr_infos,
+                        server_hostname=server_hostname,
+                        req=req,
+                        client_error=client_error,
+                    )
+                except (ClientConnectorError, TimeoutError) as exc:
                     last_exc = exc
-                    # Remove the bad peer from the list of addr_infos
-                    sock: socket.socket = transp.get_extra_info("socket")
-                    bad_peer = sock.getpeername()
-                    aiohappyeyeballs.remove_addr_infos(addr_infos, bad_peer)
+                    aiohappyeyeballs.pop_addr_infos_interleave(
+                        addr_infos, self._interleave
+                    )
                     continue
 
-            return transp, proto
-        assert last_exc is not None
-        raise last_exc
+                if req.is_ssl() and fingerprint:
+                    try:
+                        fingerprint.check(transp)
+                    except ServerFingerprintMismatch as exc:
+                        transp.close()
+                        if not self._cleanup_closed_disabled:
+                            self._cleanup_closed_transports.append(transp)
+                        last_exc = exc
+                        # Remove the bad peer from the list of addr_infos
+                        sock: socket.socket = transp.get_extra_info("socket")
+                        bad_peer = sock.getpeername()
+                        aiohappyeyeballs.remove_addr_infos(addr_infos, bad_peer)
+                        continue
+
+                return transp, proto
+            assert last_exc is not None
+            raise last_exc
+        finally:
+            # The traceback of last_exc references this frame, so clear it on
+            # every way out (raise, return or cancellation) to avoid a cycle.
+            last_exc = None
 
     async def _create_proxy_connection(
         self, req: ClientRequest, traces: list["Trace"], timeout: "ClientTimeout"

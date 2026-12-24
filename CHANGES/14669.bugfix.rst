@@ -1,0 +1,3 @@
+Fixed the C parser leaving code that reads a request or response body waiting,
+rather than raising, when a parse error is found part way through the body,
+such as a bad chunk size -- by :user:`Dreamsorcerer`.

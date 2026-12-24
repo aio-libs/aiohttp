@@ -632,6 +632,38 @@ async def test_post_data_textio_encoding(aiohttp_client: AiohttpClient) -> None:
         assert 200 == resp.status
 
 
+@pytest.mark.parametrize("buffered", (False, True))
+@pytest.mark.parametrize("chunked", (None, True))
+@pytest.mark.parametrize("offset", (None, 0, 1), ids=("start", "at_size", "past_size"))
+async def test_post_gzip_file(
+    aiohttp_client: AiohttpClient,
+    tmp_path: pathlib.Path,
+    buffered: bool,
+    chunked: bool | None,
+    offset: int | None,
+) -> None:
+    """The compressed file size must never limit the decompressed upload."""
+    data = bytes(range(256)) * 2048
+    path = tmp_path / "body.gz"
+    path.write_bytes(gzip.compress(data))
+    position = 0 if offset is None else path.stat().st_size + offset
+
+    async def handler(request: web.Request) -> web.Response:
+        assert request.content_length is None
+        assert await request.read() == data[position:]
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    compressed = gzip.open(path, "rb")
+    with io.BufferedReader(compressed) if buffered else compressed as stream:
+        stream.seek(position)
+        async with client.post("/", data=stream, chunked=chunked) as response:
+            assert response.status == 200
+
+
 async def test_post_data_zipfile_filelike(aiohttp_client: AiohttpClient) -> None:
     data = b"This is a zip file payload text file."
 
@@ -1362,6 +1394,35 @@ async def test_sock_read_timeout_not_rearmed_on_pooled_connection(
         assert await resp.json() == {"ok": True}
 
     assert next(iter(client.session.connector._conns.values()))[0][0] is proto
+
+
+async def test_gzip_repause_and_eof_keep_timer_stopped(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    decoded = b"x" * 2_000_000
+    encoded = gzip.compress(decoded)
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(body=encoded, headers={"Content-Encoding": "gzip"})
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    timeout = aiohttp.ClientTimeout(total=30, sock_read=30)
+    client = await aiohttp_client(app, timeout=timeout)
+
+    async with client.get("/") as response:
+        proto = response._protocol
+        assert proto is not None
+        # Leave enough decompressed output pending to pause again while reading.
+        first = await response.content.readexactly(750_000)
+        assert proto._reading_paused
+        assert not response.content.is_eof()
+        assert response.content._size > 0
+        assert proto._read_timeout_handle is None
+        # Reading the rest resumes the parser again, which reaches EOF this time.
+        assert first + await response.content.read() == decoded
+        assert response.content.is_eof()
+        assert proto._read_timeout_handle is None
 
 
 async def test_request_exception_cleanup_with_no_total_timeout(

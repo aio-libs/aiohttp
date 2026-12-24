@@ -7,10 +7,16 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import Any, Final, Generic, Literal, Self, overload
 
+from ._websocket.helpers import validate_close_args
 from ._websocket.reader import WebSocketDataQueue, WebSocketReader
 from .client_exceptions import ClientError, ServerTimeoutError, WSMessageTypeError
 from .client_reqrep import ClientResponse
-from .helpers import calculate_timeout_when, frozen_dataclass_decorator, set_result
+from .helpers import (
+    DEBUG,
+    calculate_timeout_when,
+    frozen_dataclass_decorator,
+    set_result,
+)
 from .http import (
     WS_CLOSED_MESSAGE,
     WS_CLOSING_MESSAGE,
@@ -137,7 +143,7 @@ class ClientWebSocketResponse(Generic[_DecodeText]):
         self._need_heartbeat_reset = False
 
     def _reset_heartbeat(self) -> None:
-        if self._heartbeat is None:
+        if self._heartbeat is None or self._closed:
             return
         self._cancel_pong_response_cb()
         loop = self._loop
@@ -322,6 +328,9 @@ class ClientWebSocketResponse(Generic[_DecodeText]):
         await self.send_bytes(dumps(data), compress=compress)
 
     async def close(self, *, code: int = WSCloseCode.OK, message: bytes = b"") -> bool:
+        if DEBUG and not self._closed:
+            validate_close_args(code, message)
+
         # we need to break `receive()` cycle first,
         # `close()` may be called from different task
         if self._waiting and not self._closing:
