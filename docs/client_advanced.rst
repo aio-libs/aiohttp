@@ -763,6 +763,7 @@ constructor.::
 .. note::
     aiohttp uses :func:`urllib.request.getproxies`
     for reading the proxy configuration (e.g. from the *HTTP_PROXY* etc. environment variables) and applies them for the *HTTP*, *HTTPS*, *WS* and *WSS* schemes.
+    The proxy URLs can use the ``http://`` or ``https://`` scheme.
 
     Hosts defined in ``no_proxy`` will bypass the proxy.
 
