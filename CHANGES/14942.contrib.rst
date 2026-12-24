@@ -1,2 +1,0 @@
-Updated the WebSocket tests to exercise the parser and queue directly
-without requiring test subclasses of the compiled classes -- by :user:`Dreamsorcerer`.
