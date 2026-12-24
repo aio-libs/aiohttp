@@ -1052,6 +1052,7 @@ class ClientSession:
                 compress=compress,
                 max_msg_size=max_msg_size,
                 decode_text=decode_text,
+                expect_mask=False,
             )
         )
 
