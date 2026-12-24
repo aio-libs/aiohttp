@@ -382,6 +382,7 @@ class WebSocketReader:
             else:
                 payload_merged = assembled_payload
 
+            msg: WSMessage | WSMessageTextBytes
             if opcode == OP_CODE_TEXT and self._decode_text:
                 try:
                     # https://github.com/mypyc/mypyc/issues/1261
