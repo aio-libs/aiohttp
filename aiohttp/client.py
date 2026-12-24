@@ -847,9 +847,20 @@ class ClientSession:
                         ):
                             method = hdrs.METH_GET
                             data = None
+                            # Dropping the body also drops its
+                            # Content-Length header, which changes the
+                            # next request when this one carried that
+                            # header: an explicit empty body sends
+                            # Content-Length: 0, while the rebuilt
+                            # request sends no such header. The header
+                            # lives on the request itself (ClientRequest
+                            # adds it there), not on the headers passed
+                            # in, so check req.headers.
+                            content_length_removed = hdrs.CONTENT_LENGTH in req.headers
                             if headers.get(hdrs.CONTENT_LENGTH):
                                 headers.pop(hdrs.CONTENT_LENGTH)
                         else:
+                            content_length_removed = False
                             # For 307/308, always preserve the request body
                             # For 301/302 with non-POST methods, preserve the request body
                             # https://www.rfc-editor.org/rfc/rfc9110#section-15.4.3-3.1
@@ -920,6 +931,102 @@ class ClientSession:
                             headers.popall(hdrs.AUTHORIZATION, None)
                             headers.popall(hdrs.COOKIE, None)
                             headers.popall(hdrs.PROXY_AUTHORIZATION, None)
+
+                        # The next request is identical to this one only
+                        # when the redirect target is the URL that was just
+                        # requested. The fragment never reaches the server
+                        # (ClientRequest strips it from req.url), so the
+                        # target is compared without its fragment.
+                        redirect_requotes_to_same_url = (
+                            parsed_redirect_url.with_fragment(None)
+                            == req.url.with_fragment(None)
+                            and url.join(URL(r_url, encoded=True))
+                            != parsed_redirect_url
+                        )
+                        # A 303 (or a POST 301/302) drops the request body,
+                        # which changes the next request — unless the request
+                        # had no body to drop: a bodyless request stores the
+                        # empty payload, and the request built with
+                        # data=None stores the same empty payload. The
+                        # rebuild also drops the Content-Length header,
+                        # which changes the next request too when this one
+                        # carried it, so an explicit empty body
+                        # (Content-Length: 0) is not unchanged.
+                        body_unchanged = (
+                            data is req._body or req._body.size == 0
+                        ) and not content_length_removed
+                        # A cookie-setting redirect changes the next request
+                        # only when it changes the cookies that request
+                        # would send: a repeated Set-Cookie for a cookie
+                        # already carried leaves the next request identical.
+                        # The jar was already updated from this response
+                        # above, so filter it for the redirect target and
+                        # merge the same per-request cookies as for this
+                        # request, then compare name/value pairs. The
+                        # quoted form matters too: the jar preserves the
+                        # quotes in the next Cookie header, so compare the
+                        # coded values as well as the values.
+                        next_cookies = self._cookie_jar.filter_cookies(
+                            parsed_redirect_url
+                        )
+                        if cookies is not None:
+                            tmp_cookie_jar = _UnlimitedCookieJar(
+                                unsafe=self._cookie_jar.unsafe,
+                                quote_cookie=self._cookie_jar.quote_cookie,
+                                treat_as_secure_origin=self._cookie_jar.treat_as_secure_origin,
+                            )
+                            tmp_cookie_jar.update_cookies(cookies)
+                            req_cookies = tmp_cookie_jar.filter_cookies(
+                                parsed_redirect_url
+                            )
+                            if req_cookies:
+                                next_cookies.load(req_cookies)
+                        cookies_unchanged = {
+                            name: (morsel.value, morsel.coded_value)
+                            for name, morsel in all_cookies.items()
+                        } == {
+                            name: (morsel.value, morsel.coded_value)
+                            for name, morsel in next_cookies.items()
+                        }
+
+                        if (
+                            method == req.method
+                            and redirect_requotes_to_same_url
+                            and body_unchanged
+                            and cookies_unchanged
+                        ):
+                            # Requoting the Location changed it back into the
+                            # URL that was just requested, so the next request
+                            # would be identical to the one that produced this
+                            # redirect and the server would redirect again.
+                            # Fail fast instead of looping until max_redirects.
+                            # The next request is only identical when the
+                            # method, the URL actually requested (req.url,
+                            # which includes the query params but not the
+                            # fragment), the body, and the cookies it would
+                            # send are all unchanged: a query-removing
+                            # redirect, a cookie-setting redirect that
+                            # changes the cookies, or a 303 dropping a
+                            # nonempty request body all change the next
+                            # request, so they are not loops. A repeated
+                            # Set-Cookie for a cookie already carried with
+                            # the same quoting, a fragment-only difference,
+                            # and a 303 dropping an already-empty body that
+                            # carried no Content-Length header do not change
+                            # it.
+                            if req._body is not None:
+                                await req._body.close()
+                            resp.close()
+                            raise TooManyRedirects(
+                                history[0].request_info,
+                                tuple(history),
+                                message=(
+                                    "Redirect target requotes to the URL that "
+                                    "was just requested; the server keeps "
+                                    "redirecting to the same URL. Try "
+                                    "requote_redirect_url=False."
+                                ),
+                            )
 
                         url = parsed_redirect_url
                         params = {}
