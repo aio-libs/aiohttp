@@ -1,0 +1,4 @@
+Fixed the client ``total`` timeout counting time spent waiting for a free
+connection in the pool; the total timer now starts once a connection has
+been acquired, and the ``connect`` timeout bounds the pool wait instead
+-- by :user:`vinod-codes`.
