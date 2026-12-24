@@ -221,7 +221,7 @@ class WebSocketReader:
 
         self._tail: bytes = b""
         self._has_mask = False
-        self._frame_mask: bytes | None = None
+        self._frame_mask: bytes = b""
         self._payload_bytes_to_read: i64 = 0
         self._payload_len_flag: i64 = 0
         self._compressed: i64 = COMPRESSED_NOT_SET
@@ -346,12 +346,15 @@ class WebSocketReader:
 
             # Decompress process must to be done after all packets
             # received.
+            payload_merged: bytes | bytearray
             if compressed:
                 if not self._decompressobj:
                     # https://www.rfc-editor.org/info/rfc7692/#section-7.2.3.4
                     self._decompressobj = ZLibDecompressor(
                         suppress_deflate_header=True, member_per_call=True
                     )
+                # Optimisation: In-place concat for mutable bytearrays.
+                assembled_payload += WS_DEFLATE_TRAILING
                 # XXX: It's possible that the zlib backend (isal is known to
                 # do this, maybe others too?) will return max_length bytes,
                 # but internally buffer more data such that the payload is
@@ -359,7 +362,7 @@ class WebSocketReader:
                 # to do that, then the message is too big.
                 try:
                     payload_merged = self._decompressobj.decompress_sync(
-                        assembled_payload + WS_DEFLATE_TRAILING,
+                        assembled_payload,
                         (
                             self._max_msg_size + 1
                             if self._max_msg_size
@@ -376,41 +379,49 @@ class WebSocketReader:
                         WSCloseCode.MESSAGE_TOO_BIG,
                         f"Decompressed message exceeds size limit {self._max_msg_size}",
                     )
-            elif type(assembled_payload) is bytes:
-                payload_merged = assembled_payload
             else:
-                payload_merged = bytes(assembled_payload)
+                payload_merged = assembled_payload
 
-            if opcode == OP_CODE_TEXT:
-                if self._decode_text:
-                    try:
+            if opcode == OP_CODE_TEXT and self._decode_text:
+                try:
+                    # https://github.com/mypyc/mypyc/issues/1261
+                    # ^ Move size before the if once fixed.
+                    if type(payload_merged) is bytes:
+                        size = len(payload_merged)
                         text = payload_merged.decode("utf-8")
-                    except UnicodeDecodeError as exc:
-                        raise WebSocketError(
-                            WSCloseCode.INVALID_TEXT, "Invalid UTF-8 text message"
-                        ) from exc
+                    else:
+                        size = len(payload_merged)
+                        text = payload_merged.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise WebSocketError(
+                        WSCloseCode.INVALID_TEXT, "Invalid UTF-8 text message"
+                    ) from exc
 
-                    # XXX: The Text and Binary messages here can be a performance
-                    # bottleneck, so we use tuple.__new__ to improve performance.
-                    # This is not type safe, but many tests should fail in
-                    # test_client_ws_functional.py if this is wrong.
-                    self.queue.feed_data(
-                        TUPLE_NEW(WSMessage, (WS_MSG_TYPE_TEXT, text, "")),
-                        len(payload_merged),
+                # XXX: The Text and Binary messages here can be a performance
+                # bottleneck, so we use tuple.__new__ to improve performance.
+                # This is not type safe, but many tests should fail in
+                # test_client_ws_functional.py if this is wrong.
+                msg = TUPLE_NEW(WSMessage, (WS_MSG_TYPE_TEXT, text, ""))
+            else:
+                # https://github.com/mypyc/mypyc/issues/1261   Once fixed:
+                # drop size and change to `payload_bytes = bytes(payload_merged)`
+                payload_bytes = (
+                    payload_merged
+                    if type(payload_merged) is bytes
+                    else bytes(payload_merged)
+                )
+                size = len(payload_bytes)
+                if opcode == OP_CODE_TEXT:
+                    # Return raw bytes for TEXT messages when decode_text=False
+                    msg = TUPLE_NEW(
+                        WSMessageTextBytes, (WS_MSG_TYPE_TEXT, payload_bytes, "")
                     )
                 else:
-                    # Return raw bytes for TEXT messages when decode_text=False
-                    self.queue.feed_data(
-                        TUPLE_NEW(
-                            WSMessageTextBytes, (WS_MSG_TYPE_TEXT, payload_merged, "")
-                        ),
-                        len(payload_merged),
+                    msg = TUPLE_NEW(
+                        WSMessage, (WS_MSG_TYPE_BINARY, payload_bytes, "")
                     )
-            else:
-                self.queue.feed_data(
-                    TUPLE_NEW(WSMessage, (WS_MSG_TYPE_BINARY, payload_merged, "")),
-                    len(payload_merged),
-                )
+
+            self.queue.feed_data(msg)
         elif opcode == OP_CODE_CLOSE:
             payload_len = len(payload)
             if payload_len >= 2:
@@ -630,12 +641,10 @@ class WebSocketReader:
                     if self._payload_buffer:  # folded prefix
                         self._payload_buffer += b"".join(self._payload_fragments)
                         if self._has_mask:
-                            assert self._frame_mask is not None
                             websocket_mask(self._frame_mask, self._payload_buffer)
                         payload = self._payload_buffer
                         self._payload_buffer = bytearray()  # detach; payload aliases it
                     elif self._has_mask:
-                        assert self._frame_mask is not None
                         payload_bytearray = bytearray(b"".join(self._payload_fragments))
                         websocket_mask(self._frame_mask, payload_bytearray)
                         payload = payload_bytearray
@@ -643,7 +652,6 @@ class WebSocketReader:
                         payload = b"".join(self._payload_fragments)
                     self._payload_fragments.clear()
                 elif self._has_mask:
-                    assert self._frame_mask is not None
                     payload_bytearray = bytearray(data[f_start_pos:f_end_pos])
                     websocket_mask(self._frame_mask, payload_bytearray)
                     payload = payload_bytearray
