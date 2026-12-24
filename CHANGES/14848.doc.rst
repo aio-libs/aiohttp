@@ -1,0 +1,1 @@
+Added ``aiohttp-paymos`` to the third-party libraries documentation -- by :user:`paymos-dev`.
