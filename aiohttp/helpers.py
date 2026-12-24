@@ -272,8 +272,11 @@ def proxies_from_env() -> dict[str, ProxyInfo]:
 
 def get_env_proxy_for_url(url: URL) -> tuple[URL, str | None]:
     """Get a permitted proxy for the given URL from the env."""
-    if url.host is not None and proxy_bypass(url.host):
-        raise LookupError(f"Proxying is disallowed for `{url.host!r}`")
+    if url.host is not None:
+        # no_proxy entries can be limited to a port, e.g. "example.com:8080".
+        host = url.host if url.port is None else f"{url.host}:{url.port}"
+        if proxy_bypass(host):
+            raise LookupError(f"Proxying is disallowed for `{url.host!r}`")
 
     proxies_in_env = proxies_from_env()
     try:

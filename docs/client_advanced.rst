@@ -764,7 +764,8 @@ constructor.::
     aiohttp uses :func:`urllib.request.getproxies`
     for reading the proxy configuration (e.g. from the *HTTP_PROXY* etc. environment variables) and applies them for the *HTTP*, *HTTPS*, *WS* and *WSS* schemes.
 
-    Hosts defined in ``no_proxy`` will bypass the proxy.
+    Hosts defined in ``no_proxy`` will bypass the proxy. An entry can include a port,
+    e.g. ``example.com:8080``, to bypass the proxy for that port only.
 
 Proxy credentials are given from ``~/.netrc`` file if present (see
 :class:`aiohttp.ClientSession` for more details).
