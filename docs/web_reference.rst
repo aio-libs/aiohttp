@@ -1002,6 +1002,12 @@ and :ref:`aiohttp-web-signals` handlers::
 
    Supports the ``Range`` and ``If-Range`` request headers for a single byte range.
 
+   The *Last-Modified* header defaults to the file modification time.
+   Setting it explicitly -- via *headers*, :attr:`~StreamResponse.headers`, or
+   :attr:`~StreamResponse.last_modified` (including to ``None`` to remove
+   the header) -- overrides that default, and the explicit value is used
+   for conditional requests.
+
    The actual :attr:`body` sending happens in overridden :meth:`~StreamResponse.prepare`.
 
    :param path: Path to file. Accepts both :class:`str` and :class:`pathlib.Path`.
