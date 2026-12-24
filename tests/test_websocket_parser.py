@@ -20,7 +20,13 @@ from aiohttp._websocket.helpers import (
     websocket_mask,
 )
 from aiohttp._websocket.models import WS_DEFLATE_TRAILING
-from aiohttp._websocket.reader import MSG_SIZE_OVERHEAD, WebSocketDataQueue
+from aiohttp._websocket.reader import (
+    COMPRESSED_FALSE,
+    COMPRESSED_TRUE,
+    MSG_SIZE_OVERHEAD,
+    OP_CODE_TEXT,
+    WebSocketDataQueue,
+)
 from aiohttp.base_protocol import BaseProtocol
 from aiohttp.compression_utils import ZLibBackend
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE
@@ -29,27 +35,9 @@ from aiohttp.http_websocket import WebSocketReader
 from aiohttp.streams import EofStream
 
 
-class PatchableWebSocketReader(WebSocketReader):
-    """WebSocketReader subclass that allows for patching parse_frame."""
-
-    def parse_frame(
-        self, data: bytes
-    ) -> list[tuple[bool, int, bytes | bytearray, int]]:
-        # This method is overridden to allow for patching in tests.
-        frames: list[tuple[bool, int, bytes | bytearray, int]] = []
-
-        def _handle_frame(
-            fin: bool,
-            opcode: int,
-            payload: bytes | bytearray,
-            compressed: int,
-        ) -> None:
-            # This method is overridden to allow for patching in tests.
-            frames.append((fin, opcode, payload, compressed))
-
-        with mock.patch.object(self, "_handle_frame", _handle_frame):
-            self._feed_data(data)
-        return frames
+def assert_frame(p: WebSocketReader, fin: bool, opcode: int, compressed: int) -> None:
+    found = (p._frame_fin, p._frame_opcode, p._compressed)
+    assert found == (fin, opcode, compressed)
 
 
 def build_frame(
@@ -134,17 +122,15 @@ def out_low_limit(
 @pytest.fixture()
 def parser_low_limit(
     out_low_limit: WebSocketDataQueue,
-) -> PatchableWebSocketReader:
-    return PatchableWebSocketReader(
+) -> WebSocketReader:
+    return WebSocketReader(
         out_low_limit, 4 * 1024 * 1024, compress=True, decode_text=True
     )
 
 
 @pytest.fixture()
-def parser(out: WebSocketDataQueue) -> PatchableWebSocketReader:
-    return PatchableWebSocketReader(
-        out, 4 * 1024 * 1024, compress=True, decode_text=True
-    )
+def parser(out: WebSocketDataQueue) -> WebSocketReader:
+    return WebSocketReader(out, 4 * 1024 * 1024, compress=True, decode_text=True)
 
 
 def test_feed_data_remembers_exception(parser: WebSocketReader) -> None:
@@ -168,91 +154,90 @@ def test_feed_data_accepts_non_bytes_input(
     assert out._buffer[1] == (WSMessage(WSMsgType.TEXT, "second", ""), 6)
 
 
-def test_parse_frame(parser: PatchableWebSocketReader) -> None:
-    parser.parse_frame(struct.pack("!BB", 0b00000001, 0b00000001))
-    res = parser.parse_frame(b"1")
-    fin, opcode, payload, compress = res[0]
+def test_parse_frame(parser: WebSocketReader) -> None:
+    parser._feed_data(struct.pack("!BB", 0b00000001, 0b00000001))
+    parser._feed_data(b"1")
 
-    assert (0, 1, b"1", 0) == (fin, opcode, payload, not not compress)
-
-
-def test_parse_frame_length0(parser: PatchableWebSocketReader) -> None:
-    fin, opcode, payload, compress = parser.parse_frame(
-        struct.pack("!BB", 0b00000001, 0b00000000)
-    )[0]
-
-    assert (0, 1, b"", 0) == (fin, opcode, payload, not not compress)
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser._partial == b"1"
 
 
-def test_parse_frame_length2(parser: PatchableWebSocketReader) -> None:
-    parser.parse_frame(struct.pack("!BB", 0b00000001, 126))
-    parser.parse_frame(struct.pack("!H", 4))
-    res = parser.parse_frame(b"1234")
-    fin, opcode, payload, compress = res[0]
+def test_parse_frame_length0(parser: WebSocketReader) -> None:
+    parser._feed_data(struct.pack("!BB", 0b00000001, 0b00000000))
 
-    assert (0, 1, b"1234", 0) == (fin, opcode, payload, not not compress)
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    # Only _handle_frame() sets _opcode, so an empty frame was dispatched.
+    assert parser._opcode == OP_CODE_TEXT
+    assert parser._partial == b""
 
 
-def test_parse_frame_length2_multi_byte(parser: PatchableWebSocketReader) -> None:
+def test_parse_frame_length2(parser: WebSocketReader) -> None:
+    parser._feed_data(struct.pack("!BB", 0b00000001, 126))
+    parser._feed_data(struct.pack("!H", 4))
+    parser._feed_data(b"1234")
+
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser._partial == b"1234"
+
+
+def test_parse_frame_length2_multi_byte(parser: WebSocketReader) -> None:
     """Ensure a multi-byte length is parsed correctly."""
-    expected_payload = b"1" * 32768
-    parser.parse_frame(struct.pack("!BB", 0b00000001, 126))
-    parser.parse_frame(struct.pack("!H", 32768))
-    res = parser.parse_frame(b"1" * 32768)
-    fin, opcode, payload, compress = res[0]
+    parser._feed_data(struct.pack("!BB", 0b00000001, 126))
+    parser._feed_data(struct.pack("!H", 32768))
+    parser._feed_data(b"1" * 32768)
 
-    assert (0, 1, expected_payload, 0) == (fin, opcode, payload, not not compress)
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser._partial == b"1" * 32768
 
 
 def test_parse_frame_length2_multi_byte_multi_packet(
-    parser: PatchableWebSocketReader,
+    parser: WebSocketReader,
 ) -> None:
     """Ensure a multi-byte length with multiple packets is parsed correctly."""
-    expected_payload = b"1" * 32768
-    assert parser.parse_frame(struct.pack("!BB", 0b00000001, 126)) == []
-    assert parser.parse_frame(struct.pack("!H", 32768)) == []
-    assert parser.parse_frame(b"1" * 8192) == []
-    assert parser.parse_frame(b"1" * 8192) == []
-    assert parser.parse_frame(b"1" * 8192) == []
-    res = parser.parse_frame(b"1" * 8192)
-    fin, opcode, payload, compress = res[0]
-    assert len(payload) == 32768
-    assert (0, 1, expected_payload, 0) == (fin, opcode, payload, not not compress)
+    parser._feed_data(struct.pack("!BB", 0b00000001, 126))
+    parser._feed_data(struct.pack("!H", 32768))
+    for _ in range(3):
+        parser._feed_data(b"1" * 8192)
+        assert parser._partial == b""
+    parser._feed_data(b"1" * 8192)
+
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser._partial == b"1" * 32768
 
 
-def test_parse_frame_length4(parser: PatchableWebSocketReader) -> None:
-    parser.parse_frame(struct.pack("!BB", 0b00000001, 127))
-    parser.parse_frame(struct.pack("!Q", 4))
-    fin, opcode, payload, compress = parser.parse_frame(b"1234")[0]
+def test_parse_frame_length4(parser: WebSocketReader) -> None:
+    parser._feed_data(struct.pack("!BB", 0b00000001, 127))
+    parser._feed_data(struct.pack("!Q", 4))
+    parser._feed_data(b"1234")
 
-    assert (0, 1, b"1234", 0) == (fin, opcode, payload, compress)
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser._partial == b"1234"
 
 
-def test_parse_frame_mask(parser: PatchableWebSocketReader) -> None:
-    parser.parse_frame(struct.pack("!BB", 0b00000001, 0b10000001))
-    parser.parse_frame(b"0001")
-    fin, opcode, payload, compress = parser.parse_frame(b"1")[0]
+def test_parse_frame_mask(parser: WebSocketReader) -> None:
+    parser._feed_data(struct.pack("!BB", 0b00000001, 0b10000001))
+    parser._feed_data(b"0001")
+    parser._feed_data(b"1")
 
-    assert (0, 1, b"\x01", 0) == (fin, opcode, payload, compress)
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser._partial == b"\x01"
 
 
 def test_parse_frame_header_reversed_bits(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     with pytest.raises(WebSocketError):
-        parser.parse_frame(struct.pack("!BB", 0b01100000, 0b00000000))
-        raise out.exception()
+        parser._feed_data(struct.pack("!BB", 0b01100000, 0b00000000))
 
 
 def test_parse_frame_header_control_frame(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     with pytest.raises(WebSocketError):
-        parser.parse_frame(struct.pack("!BB", 0b00001000, 0b00000000))
-        raise out.exception()
+        parser._feed_data(struct.pack("!BB", 0b00001000, 0b00000000))
 
 
-def test_parse_frame_header_new_data_err(parser: PatchableWebSocketReader) -> None:
+def test_parse_frame_header_new_data_err(parser: WebSocketReader) -> None:
     with pytest.raises(WebSocketError) as msg:
         parser._feed_data(struct.pack("!BB", 0b00000000, 0b00000000))
     assert msg.value.code == WSCloseCode.PROTOCOL_ERROR
@@ -260,11 +245,10 @@ def test_parse_frame_header_new_data_err(parser: PatchableWebSocketReader) -> No
 
 
 def test_parse_frame_header_payload_size(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     with pytest.raises(WebSocketError):
-        parser.parse_frame(struct.pack("!BB", 0b10001000, 0b01111110))
-        raise out.exception()
+        parser._feed_data(struct.pack("!BB", 0b10001000, 0b01111110))
 
 
 # Protractor event loop will call feed_data with bytearray. Since
@@ -276,7 +260,7 @@ def test_parse_frame_header_payload_size(
 )
 def test_ping_frame(
     out: WebSocketDataQueue,
-    parser: PatchableWebSocketReader,
+    parser: WebSocketReader,
     data: bytes | bytearray | memoryview,
 ) -> None:
     parser._handle_frame(True, WSMsgType.PING, b"data", 0)
@@ -284,36 +268,32 @@ def test_ping_frame(
     assert res == ((WSMsgType.PING, b"data", ""), 4)
 
 
-def test_pong_frame(out: WebSocketDataQueue, parser: PatchableWebSocketReader) -> None:
+def test_pong_frame(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     parser._handle_frame(True, WSMsgType.PONG, b"data", 0)
     res = out._buffer[0]
     assert res == ((WSMsgType.PONG, b"data", ""), 4)
 
 
-def test_close_frame(out: WebSocketDataQueue, parser: PatchableWebSocketReader) -> None:
+def test_close_frame(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     parser._handle_frame(True, WSMsgType.CLOSE, b"", 0)
     res = out._buffer[0]
     assert res == ((WSMsgType.CLOSE, 0, ""), 0)
 
 
-def test_close_frame_info(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_close_frame_info(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     parser._handle_frame(True, WSMsgType.CLOSE, b"\x03\xe912345", 0)
     res = out._buffer[0]
     assert res == (WSMessage(WSMsgType.CLOSE, 1001, "12345"), 0)
 
 
-def test_close_frame_invalid(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_close_frame_invalid(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     with pytest.raises(WebSocketError) as ctx:
         parser._handle_frame(True, WSMsgType.CLOSE, b"1", 0)
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
 
 
 def test_close_frame_invalid_2(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     data = build_close_frame(code=1)
 
@@ -325,7 +305,7 @@ def test_close_frame_invalid_2(
 
 @pytest.mark.parametrize("code", (5000, 9999, 65535))
 def test_close_frame_invalid_code_above_range(
-    parser: PatchableWebSocketReader, code: int
+    parser: WebSocketReader, code: int
 ) -> None:
     data = build_close_frame(code=code)
 
@@ -336,7 +316,7 @@ def test_close_frame_invalid_code_above_range(
 
 
 @pytest.mark.parametrize("code", (1004, 1005, 1006, 1015))
-def test_close_frame_reserved_code(parser: PatchableWebSocketReader, code: int) -> None:
+def test_close_frame_reserved_code(parser: WebSocketReader, code: int) -> None:
     # https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.1
     # 1004, 1005, 1006 and 1015 are reserved and forbidden as a
     # status code in a Close frame on the wire. 1006 is a WSCloseCode member
@@ -349,7 +329,7 @@ def test_close_frame_reserved_code(parser: PatchableWebSocketReader, code: int) 
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
 
 
-def test_close_frame_unicode_err(parser: PatchableWebSocketReader) -> None:
+def test_close_frame_unicode_err(parser: WebSocketReader) -> None:
     data = build_close_frame(code=1000, message=b"\xf4\x90\x80\x80")
 
     with pytest.raises(WebSocketError) as ctx:
@@ -358,21 +338,19 @@ def test_close_frame_unicode_err(parser: PatchableWebSocketReader) -> None:
     assert ctx.value.code == WSCloseCode.INVALID_TEXT
 
 
-def test_unknown_frame(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_unknown_frame(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     with pytest.raises(WebSocketError):
         parser._handle_frame(True, WSMsgType.CONTINUATION, b"", 0)
 
 
-def test_simple_text(out: WebSocketDataQueue, parser: PatchableWebSocketReader) -> None:
+def test_simple_text(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     data = build_frame(b"text", WSMsgType.TEXT)
     parser._feed_data(data)
     res = out._buffer[0]
     assert res == ((WSMsgType.TEXT, "text", ""), 4)
 
 
-def test_simple_text_unicode_err(parser: PatchableWebSocketReader) -> None:
+def test_simple_text_unicode_err(parser: WebSocketReader) -> None:
     data = build_frame(b"\xf4\x90\x80\x80", WSMsgType.TEXT)
 
     with pytest.raises(WebSocketError) as ctx:
@@ -381,18 +359,14 @@ def test_simple_text_unicode_err(parser: PatchableWebSocketReader) -> None:
     assert ctx.value.code == WSCloseCode.INVALID_TEXT
 
 
-def test_simple_binary(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_simple_binary(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     data = build_frame(b"binary", WSMsgType.BINARY)
     parser._feed_data(data)
     res = out._buffer[0]
     assert res == ((WSMsgType.BINARY, b"binary", ""), 6)
 
 
-def test_one_byte_at_a_time(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_one_byte_at_a_time(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     """Send one byte at a time to the parser."""
     data = build_frame(b"binary", WSMsgType.BINARY)
     for i in range(len(data)):
@@ -401,9 +375,7 @@ def test_one_byte_at_a_time(
     assert res == ((WSMsgType.BINARY, b"binary", ""), 6)
 
 
-def test_fragmentation_header(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_fragmentation_header(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     data = build_frame(b"a", WSMsgType.TEXT)
     parser._feed_data(data[:1])
     parser._feed_data(data[1:])
@@ -412,9 +384,7 @@ def test_fragmentation_header(
     assert res == (WSMessage(WSMsgType.TEXT, "a", ""), 1)
 
 
-def test_large_message(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_large_message(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY)
     parser._feed_data(data)
@@ -423,9 +393,7 @@ def test_large_message(
     assert res == ((WSMsgType.BINARY, large_payload, ""), 131072)
 
 
-def test_large_masked_message(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_large_masked_message(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY, use_mask=True)
     parser._feed_data(data)
@@ -435,7 +403,7 @@ def test_large_masked_message(
 
 
 def test_fragmented_masked_message(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     large_payload = b"b" * 100
     data = build_frame(large_payload, WSMsgType.BINARY, use_mask=True)
@@ -447,7 +415,7 @@ def test_fragmented_masked_message(
 
 
 def test_large_fragmented_masked_message(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY, use_mask=True)
@@ -457,9 +425,7 @@ def test_large_fragmented_masked_message(
     assert res == ((WSMsgType.BINARY, large_payload, ""), 131072)
 
 
-def test_continuation(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_continuation(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     data1 = build_frame(b"line1", WSMsgType.TEXT, is_fin=False)
     parser._feed_data(data1)
 
@@ -471,7 +437,7 @@ def test_continuation(
 
 
 def test_continuation_with_ping(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     data1 = build_frame(b"line1", WSMsgType.TEXT, is_fin=False)
     parser._feed_data(data1)
@@ -488,16 +454,14 @@ def test_continuation_with_ping(
     assert res == (WSMessage(WSMsgType.TEXT, "line1line2", ""), 10)
 
 
-def test_continuation_err(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
-) -> None:
+def test_continuation_err(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     parser._handle_frame(False, WSMsgType.TEXT, b"line1", 0)
     with pytest.raises(WebSocketError):
         parser._handle_frame(True, WSMsgType.TEXT, b"line2", 0)
 
 
 def test_continuation_non_fin_err(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     # https://datatracker.ietf.org/doc/html/rfc6455#section-5.4
     parser._handle_frame(False, WSMsgType.TEXT, b"line1", 0)
@@ -524,7 +488,7 @@ def test_continuation_with_close(
 
 
 def test_continuation_with_close_unicode_err(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     parser._handle_frame(False, WSMsgType.TEXT, b"line1", 0)
     with pytest.raises(WebSocketError) as ctx:
@@ -539,7 +503,7 @@ def test_continuation_with_close_unicode_err(
 
 
 def test_continuation_with_close_bad_code(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     parser._handle_frame(False, WSMsgType.TEXT, b"line1", 0)
     with pytest.raises(WebSocketError) as ctx:
@@ -552,7 +516,7 @@ def test_continuation_with_close_bad_code(
 
 
 def test_continuation_with_close_bad_payload(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     parser._handle_frame(False, WSMsgType.TEXT, b"line1", 0)
     with pytest.raises(WebSocketError) as ctx:
@@ -562,7 +526,7 @@ def test_continuation_with_close_bad_payload(
 
 
 def test_continuation_with_close_empty(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     parser._handle_frame(False, WSMsgType.TEXT, b"line1", 0)
     parser._handle_frame(False, WSMsgType.CLOSE, b"", 0)
@@ -624,37 +588,51 @@ def test_msgtype_aliases() -> None:
     assert aiohttp.WSMsgType.ERROR == aiohttp.WSMsgType.error
 
 
-def test_parse_compress_frame_single(parser: PatchableWebSocketReader) -> None:
-    parser.parse_frame(struct.pack("!BB", 0b11000001, 0b00000001))
-    res = parser.parse_frame(b"1")
-    fin, opcode, payload, compress = res[0]
+def test_parse_compress_frame_single(
+    out: WebSocketDataQueue, parser: WebSocketReader
+) -> None:
+    compressobj = ZLibBackend.compressobj(wbits=-9)
+    compressed = compressobj.compress(b"1")
+    compressed += compressobj.flush(ZLibBackend.Z_SYNC_FLUSH)
+    assert compressed.endswith(WS_DEFLATE_TRAILING)
+    compressed = compressed[:-4]
 
-    assert (1, 1, b"1", True) == (fin, opcode, payload, not not compress)
+    parser._feed_data(struct.pack("!BB", 0b11000001, len(compressed)) + compressed)
+
+    assert_frame(parser, fin=True, opcode=1, compressed=COMPRESSED_TRUE)
+    assert out._buffer[0][0].data == "1"
 
 
-def test_parse_compress_frame_multi(parser: PatchableWebSocketReader) -> None:
-    parser.parse_frame(struct.pack("!BB", 0b01000001, 126))
-    parser.parse_frame(struct.pack("!H", 4))
-    res = parser.parse_frame(b"1234")
-    fin, opcode, payload, compress = res[0]
-    assert (0, 1, b"1234", True) == (fin, opcode, payload, not not compress)
+def test_parse_compress_frame_multi(
+    out: WebSocketDataQueue, parser: WebSocketReader
+) -> None:
+    """The compressed bit is set by the first fragment and held until FIN."""
+    compressobj = ZLibBackend.compressobj(wbits=-9)
+    compressed = compressobj.compress(b"12345678")
+    compressed += compressobj.flush(ZLibBackend.Z_SYNC_FLUSH)
+    assert compressed.endswith(WS_DEFLATE_TRAILING)
+    compressed = compressed[:-4]
+    half = len(compressed) // 2
 
-    parser.parse_frame(struct.pack("!BB", 0b10000001, 126))
-    parser.parse_frame(struct.pack("!H", 4))
-    res = parser.parse_frame(b"1234")
-    fin, opcode, payload, compress = res[0]
-    assert (1, 1, b"1234", True) == (fin, opcode, payload, not not compress)
+    parser._feed_data(struct.pack("!BB", 0b01000001, half) + compressed[:half])
+    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_TRUE)
+    assert parser._partial == compressed[:half]
 
-    parser.parse_frame(struct.pack("!BB", 0b10000001, 126))
-    parser.parse_frame(struct.pack("!H", 4))
-    res = parser.parse_frame(b"1234")
-    fin, opcode, payload, compress = res[0]
-    assert (1, 1, b"1234", False) == (fin, opcode, payload, not not compress)
+    # Continuation frames carry no RSV1 but stay compressed.
+    rest = compressed[half:]
+    parser._feed_data(struct.pack("!BB", 0b10000000, len(rest)) + rest)
+    assert_frame(parser, fin=True, opcode=0, compressed=COMPRESSED_TRUE)
+    assert out._buffer[0][0].data == "12345678"
+
+    # The next message starts fresh, so RSV1=0 means uncompressed again.
+    parser._feed_data(struct.pack("!BB", 0b10000001, 4) + b"1234")
+    assert_frame(parser, fin=True, opcode=1, compressed=COMPRESSED_FALSE)
+    assert out._buffer[1][0].data == "1234"
 
 
 @pytest.mark.parametrize("ping_rsv1", (0x00, 0x40), ids=("rsv1 clear", "rsv1 set"))
 def test_compressed_continuation_with_ping(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader, ping_rsv1: int
+    out: WebSocketDataQueue, parser: WebSocketReader, ping_rsv1: int
 ) -> None:
     # A control frame may be interleaved between the fragments of a data
     # message. The continuation must still be decompressed, and RSV1 on
@@ -683,7 +661,7 @@ def test_compressed_continuation_with_ping(
 
 
 def test_compressed_frame_after_control_frame(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader
+    out: WebSocketDataQueue, parser: WebSocketReader
 ) -> None:
     # A control frame arriving before the first data frame must not
     # latch the per-message compression state.
@@ -817,7 +795,7 @@ async def test_compressed_member_per_message() -> None:
 
 @pytest.mark.parametrize("opcode", (WSMsgType.PING, WSMsgType.PONG, WSMsgType.CLOSE))
 def test_control_frame_with_rsv1(
-    out: WebSocketDataQueue, parser: PatchableWebSocketReader, opcode: WSMsgType
+    out: WebSocketDataQueue, parser: WebSocketReader, opcode: WSMsgType
 ) -> None:
     # RSV1 on control frames is ignored for interop.
     # https://datatracker.ietf.org/doc/html/rfc7692#section-6.1
@@ -833,22 +811,19 @@ def test_control_frame_with_rsv1_no_compress(
     out: WebSocketDataQueue, opcode: WSMsgType
 ) -> None:
     # RSV1 is still rejected when compression was not negotiated.
-    parser_no_compress = PatchableWebSocketReader(
-        out, 0, compress=False, decode_text=True
-    )
+    parser_no_compress = WebSocketReader(out, 0, compress=False, decode_text=True)
     with pytest.raises(WebSocketError) as ctx:
         parser_no_compress._feed_data(PACK_LEN1(0xC0 | opcode, 0))
 
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
 
 
-def test_parse_compress_error_frame(parser: PatchableWebSocketReader) -> None:
-    parser.parse_frame(struct.pack("!BB", 0b01000001, 0b00000001))
-    parser.parse_frame(b"1")
+def test_parse_compress_error_frame(parser: WebSocketReader) -> None:
+    parser._feed_data(struct.pack("!BB", 0b01000001, 0b00000001))
+    parser._feed_data(b"1")
 
     with pytest.raises(WebSocketError) as ctx:
-        parser.parse_frame(struct.pack("!BB", 0b11000001, 0b00000001))
-        parser.parse_frame(b"1")
+        parser._feed_data(struct.pack("!BB", 0b11000001, 0b00000001))
 
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
 
@@ -857,12 +832,9 @@ def test_parse_compress_error_frame(parser: PatchableWebSocketReader) -> None:
 async def test_parse_no_compress_frame_single(
     loop: asyncio.AbstractEventLoop, out: WebSocketDataQueue
 ) -> None:
-    parser_no_compress = PatchableWebSocketReader(
-        out, 0, compress=False, decode_text=True
-    )
+    parser_no_compress = WebSocketReader(out, 0, compress=False, decode_text=True)
     with pytest.raises(WebSocketError) as ctx:
-        parser_no_compress.parse_frame(struct.pack("!BB", 0b11000001, 0b00000001))
-        parser_no_compress.parse_frame(b"1")
+        parser_no_compress._feed_data(struct.pack("!BB", 0b11000001, 0b00000001))
 
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
 
@@ -1182,7 +1154,7 @@ class TestWebSocketError:
 def test_flow_control_binary(
     protocol: BaseProtocol,
     out_low_limit: WebSocketDataQueue,
-    parser_low_limit: PatchableWebSocketReader,
+    parser_low_limit: WebSocketReader,
 ) -> None:
     large_payload = b"b" * (1 + 16 * 2)
     large_payload_size = len(large_payload)
@@ -1195,7 +1167,7 @@ def test_flow_control_binary(
 def test_flow_control_multi_byte_text(
     protocol: BaseProtocol,
     out_low_limit: WebSocketDataQueue,
-    parser_low_limit: PatchableWebSocketReader,
+    parser_low_limit: WebSocketReader,
 ) -> None:
     large_payload_text = "𒀁" * (1 + 16 * 2)
     large_payload = large_payload_text.encode("utf-8")
