@@ -457,9 +457,10 @@ def is_expected_content_type(
 
     Both arguments should be given without parameters.
     """
+    expected_content_type = expected_content_type.lower()
     if expected_content_type == "application/json":
         return json_re.match(response_content_type) is not None
-    return expected_content_type in response_content_type
+    return expected_content_type in response_content_type.lower()
 
 
 def is_ip_address(host: str | None) -> bool:
