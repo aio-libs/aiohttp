@@ -1,0 +1,1 @@
+Fixed :py:attr:`aiohttp.web.BaseRequest.http_range` to reject zero-length suffix byte ranges (``bytes=-0``) with ``ValueError`` instead of returning the entire content range -- by :user:`SamuelIVX`.

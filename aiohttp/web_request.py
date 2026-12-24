@@ -650,6 +650,8 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
         Return a slice instance.
 
+        :raises ValueError: If the Range header is malformed, inverted,
+            or specifies an unsatisfiable zero-length suffix (``bytes=-0``).
         """
         rng = self._headers.get(hdrs.RANGE)
         start, end = None, None
@@ -665,6 +667,8 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
             start = int(start) if start else None
 
             if start is None and end is not None:
+                if end == 0:
+                    raise ValueError("suffix length must be positive")
                 # end with no start is to return tail of content
                 start = -end
                 end = None
