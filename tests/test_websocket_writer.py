@@ -349,8 +349,8 @@ async def test_concurrent_messages(
             mock.Mock(_reading_paused=False), DEFAULT_CHUNK_SIZE, loop=loop
         )
         reader = WebSocketReader(
-        queue, 50000, compress=True, decode_text=True, expect_mask=False
-    )
+            queue, 50000, compress=True, decode_text=True, expect_mask=False
+        )
         writers = []
         payloads = []
         for count in range(1, 64 + 1):
