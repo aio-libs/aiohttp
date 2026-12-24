@@ -43,18 +43,10 @@ from aiohttp.streams import EofStream
 
 
 def assert_frame(
-    parser: WebSocketReader, fin: bool, opcode: int, compressed: int
+    p: WebSocketReader, fin: bool, opcode: int, compressed: int
 ) -> None:
-    """Assert the header fields of the frame the parser handled last.
-
-    They are left in place by ``_feed_data()``, which is how the per-frame
-    values can be checked without intercepting ``_handle_frame()``.
-    """
-    assert (parser._frame_fin, parser._frame_opcode, parser._compressed) == (
-        fin,
-        opcode,
-        compressed,
-    )
+    found = (p._frame_fin, p._frame_opcode, p._compressed)
+    assert found == (fin, opcode, compressed)
 
 
 def build_frame(
