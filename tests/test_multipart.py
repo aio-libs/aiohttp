@@ -627,7 +627,8 @@ class TestPartReader:
             b"=D0=9F=D1=80=D0=B8=D0=B2=D0=B5=D1=82, =D0=BC=D0=B8=D1=80!\r\n--:--"
         ) as stream:
             obj = aiohttp.BodyPartReader(BOUNDARY, h, stream)
-            result = await obj.read(decode=True)
+            with pytest.warns(DeprecationWarning, match="quoted-printable"):
+                result = await obj.read(decode=True)
         expected = (
             b"\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82,"
             b" \xd0\xbc\xd0\xb8\xd1\x80!"
@@ -1740,7 +1741,8 @@ async def test_writer_with_content_transfer_encoding_base64(
 async def test_writer_content_transfer_encoding_quote_printable(
     buf: bytearray, stream: AbstractStreamWriter, writer: aiohttp.MultipartWriter
 ) -> None:
-    writer.append("Привет, мир!", {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
+    with pytest.warns(DeprecationWarning, match="quoted-printable"):
+        writer.append("Привет, мир!", {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
     await writer.write(stream)
     headers, message = bytes(buf).split(b"\r\n\r\n", 1)
 
@@ -1753,6 +1755,22 @@ async def test_writer_content_transfer_encoding_quote_printable(
         b"=D0=9F=D1=80=D0=B8=D0=B2=D0=B5=D1=82,"
         b" =D0=BC=D0=B8=D1=80!" == message.split(b"\r\n")[0]
     )
+
+
+@pytest.mark.parametrize("encoding", ("quoted-printable", "QUOTED-PRINTABLE"))
+async def test_writer_content_transfer_encoding_quoted_printable_deprecated(
+    buf: bytearray,
+    stream: AbstractStreamWriter,
+    writer: aiohttp.MultipartWriter,
+    encoding: str,
+) -> None:
+    with pytest.warns(DeprecationWarning, match="quoted-printable"):
+        writer.append("Time to Relax!", {CONTENT_TRANSFER_ENCODING: encoding})
+    await writer.write(stream)
+
+    headers, message = bytes(buf).split(b"\r\n\r\n", 1)
+    assert f"Content-Transfer-Encoding: {encoding}".encode() in headers
+    assert b"Time to Relax!" == binascii.a2b_qp(message.split(b"\r\n")[0])
 
 
 def test_writer_content_transfer_encoding_unknown(
@@ -2241,7 +2259,8 @@ async def test_writer_as_bytes_applies_content_transfer_encoding_qp(
     buf: bytearray, stream: AbstractStreamWriter, writer: aiohttp.MultipartWriter
 ) -> None:
     """as_bytes() must apply quoted-printable encoding just like write() does."""
-    writer.append("Привет, мир!", {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
+    with pytest.warns(DeprecationWarning, match="quoted-printable"):
+        writer.append("Привет, мир!", {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
     await writer.write(stream)
     result = await writer.as_bytes()
 
@@ -2279,7 +2298,8 @@ async def test_writer_qp_wire_matches_as_bytes_across_chunk_splits(
         for chunk in chunks:
             yield chunk
 
-    writer.append(gen(), {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
+    with pytest.warns(DeprecationWarning, match="quoted-printable"):
+        writer.append(gen(), {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
     result = await writer.as_bytes()
     await writer.write(stream)
 
@@ -2323,7 +2343,8 @@ async def test_writer_qp_bytesio_larger_than_chunk_size(
 ) -> None:
     """QP output must not depend on the payload's own internal chunking."""
     body = b"x" * (DEFAULT_CHUNK_SIZE + 50) + b"\r\n"
-    writer.append(io.BytesIO(body), {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
+    with pytest.warns(DeprecationWarning, match="quoted-printable"):
+        writer.append(io.BytesIO(body), {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
     result = await writer.as_bytes()
     await writer.write(stream)
 
@@ -2352,7 +2373,8 @@ async def test_writer_qp_newline_free_multi_megabyte_body(
             yield body[pos : pos + size]
             pos += size
 
-    writer.append(gen(), {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
+    with pytest.warns(DeprecationWarning, match="quoted-printable"):
+        writer.append(gen(), {CONTENT_TRANSFER_ENCODING: "quoted-printable"})
     result = await writer.as_bytes()
     await writer.write(stream)
 
