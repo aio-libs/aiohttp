@@ -481,6 +481,46 @@ async def test_quotes_cookie_values_set_from_strings() -> None:
     assert cookies_sent == 'Cookie: cookie1="val/one"\r\nCookie: cookie2=plain'
 
 
+def _base_cookie(value: str) -> BaseCookie[str]:
+    cookie: BaseCookie[str] = BaseCookie()
+    cookie["lang"] = value
+    return cookie
+
+
+def _morsel(value: str, coded_value: str) -> dict[str, Morsel[str]]:
+    morsel: Morsel[str] = Morsel()
+    morsel.set("lang", value, coded_value)
+    return {"lang": morsel}
+
+
+@pytest.mark.parametrize(
+    ("cookies", "expected"),
+    (
+        (_base_cookie("x; admin=1"), r'lang="x\073 admin=1"'),
+        (_morsel("x; admin=1", "x; admin=1"), r'lang="x\073 admin=1"'),
+        (_morsel('"x; admin=1', '"x; admin=1'), r'lang="\"x\073 admin=1"'),
+        (_morsel('"x"; admin=1', '"x"; admin=1'), r'lang="\"x\"\073 admin=1"'),
+        (_morsel("x; admin=1", '"x; admin=1"'), 'lang="x; admin=1"'),
+        (_base_cookie("a/b="), "lang=a/b="),
+    ),
+    ids=(
+        "BaseCookie",
+        "Morsel",
+        "unclosed quote",
+        "text after closing quote",
+        "already quoted",
+        "no semicolon",
+    ),
+)
+async def test_encodes_unquoted_semicolon(
+    cookies: BaseCookie[str] | dict[str, Morsel[str]], expected: str
+) -> None:
+    jar = CookieJar()
+    jar.update_cookies(cookies, URL("http://example.com/"))
+    sent = jar.filter_cookies(URL("http://example.com/"))
+    assert sent.output(header="", sep="|").strip() == expected
+
+
 async def test_ignore_domain_ending_with_dot() -> None:
     jar = CookieJar(unsafe=True)
     jar.update_cookies(
