@@ -1241,17 +1241,24 @@ _QUERY_STRING_SAFE = "!$&'()*+,;=:@/?%"
 def _extend_url_params(url: URL, params: Query) -> URL:
     """Merge *params* onto *url* the way :class:`ClientRequest` does.
 
-    A ``str`` is an already-encoded query string, so it is appended as-is
-    without decoding; only characters that are not allowed in a query are
+    A ``str`` is an already-encoded query string, so it is appended without
+    decoding; only characters that are not allowed in a query are
     percent-encoded, which keeps existing escapes such as ``%FF`` intact.
+    A literal space is sent as ``+``, matching the previous query encoding.
     Mappings and sequences of pairs are encoded as before.
     """
     if not params:
         return url
     if isinstance(params, str):
-        query = quote(params, safe=_QUERY_STRING_SAFE)
+        # quote() would turn a space into %20. yarl's previous extend_query()
+        # sent that space as +, so keep that wire form for a plain space.
+        query = quote(params.replace(" ", "+"), safe=_QUERY_STRING_SAFE)
         existing = url.raw_query_string
-        joined = f"{existing}&{query}" if existing else query
+        if existing and query:
+            separator = "" if existing.endswith("&") else "&"
+            joined = f"{existing}{separator}{query}"
+        else:
+            joined = existing or query
         return URL.build(
             scheme=url.scheme,
             authority=url.raw_authority,

@@ -687,6 +687,20 @@ async def test_query_str_param_keeps_percent_encoded_space(
     assert req.url.raw_query_string == "q=a%20b"
 
 
+async def test_query_str_param_plain_space_is_sent_as_plus(
+    make_client_request: _RequestMaker,
+) -> None:
+    req = make_client_request("GET", URL("http://python.org"), params="q=a b")
+    assert req.url.raw_query_string == "q=a+b"
+
+
+async def test_query_str_param_does_not_double_ampersand(
+    make_client_request: _RequestMaker,
+) -> None:
+    req = make_client_request("GET", URL("http://python.org/?z=1&"), params="q=1")
+    assert req.url.raw_query_string == "z=1&q=1"
+
+
 async def test_params_update_path_and_url(make_client_request: _RequestMaker) -> None:
     req = make_client_request(
         "get", URL("http://python.org"), params=(("test", "foo"), ("test", "baz"))

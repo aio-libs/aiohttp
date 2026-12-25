@@ -1,3 +1,4 @@
 Fixed string ``params`` being percent-encoded a second time, so already-encoded
-values such as ``q=a%20b`` are sent as documented, and made trace hook URLs use
-the same query string as the request -- by :user:`Zu67`.
+values such as ``q=a%20b`` are sent as documented. A plain space is still sent
+as ``+``, a query that already ends in ``&`` is not joined with a second
+``&``, and trace hook URLs use the same query string as the request -- by :user:`Zu67`.

@@ -1064,6 +1064,36 @@ async def test_str_params_non_utf8_escapes_are_preserved(
     assert seen[-1] == wire
 
 
+async def test_str_params_plain_space_is_sent_as_plus(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.rel_url.raw_query_string)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/", params="q=a b") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "q=a+b"
+
+
+async def test_str_params_trailing_ampersand_is_not_doubled(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.rel_url.raw_query_string)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/?z=1&", params="q=1") as resp:
+        assert resp.status == 200
+        assert await resp.text() == "z=1&q=1"
+
+
 async def test_params_and_query_string(aiohttp_client: AiohttpClient) -> None:
     """Test combining params with an existing query_string."""
 
