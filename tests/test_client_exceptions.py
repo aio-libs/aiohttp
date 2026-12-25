@@ -2,6 +2,7 @@ import errno
 import pickle
 import ssl
 from typing import assert_type
+from unittest import mock
 
 import pytest
 from multidict import CIMultiDict, CIMultiDictProxy
@@ -67,20 +68,39 @@ class TestClientResponseError:
 
     def test_repr(self) -> None:
         err = client.ClientResponseError(request_info=self.request_info, history=())
-        assert repr(err) == (f"ClientResponseError({self.request_info!r}, ())")
+        assert repr(err) == "ClientResponseError(method='GET', redirects=0)"
 
+    @pytest.mark.parametrize("redirect_count", (0, 1, 2))
+    def test_repr_omits_headers(self, redirect_count: int) -> None:
+        info = client.RequestInfo(
+            url=self.request_info.url,
+            method="GET",
+            headers=CIMultiDictProxy(CIMultiDict(Authorization="request-marker")),
+        )
+        headers = HeadersDictProxy(CIMultiDict({"Set-Cookie": "response-marker"}))
+        redirect = mock.MagicMock(spec=client.ClientResponse)
+        redirect.headers = HeadersDictProxy(
+            CIMultiDict({"Set-Cookie": "redirect-marker"})
+        )
+        redirect.configure_mock(__repr__=mock.Mock(return_value=repr(redirect.headers)))
+        history = (redirect,) * redirect_count
+        if redirect_count:
+            assert "redirect-marker" in repr(history)
         err = client.ClientResponseError(
-            request_info=self.request_info,
-            history=(),
+            request_info=info,
+            history=history,
             status=400,
-            message="Something wrong",
-            headers=HeadersDictProxy(CIMultiDict()),
+            message="Bad",
+            headers=headers,
         )
         assert repr(err) == (
-            "ClientResponseError(%r, (), status=400, "
-            "message='Something wrong', headers=<HeadersDictProxy()>)"
-            % (self.request_info,)
+            f"ClientResponseError(method='GET', redirects={redirect_count}, "
+            "status=400, message='Bad')"
         )
+        assert "redirect-marker" not in repr(err)
+        assert err.history == history
+        assert err.request_info.headers["Authorization"] == "request-marker"
+        assert err.headers is headers
 
     def test_str(self) -> None:
         err = client.ClientResponseError(

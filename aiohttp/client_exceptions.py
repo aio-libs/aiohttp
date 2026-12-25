@@ -91,13 +91,12 @@ class ClientResponseError(ClientError):
         return f"{self.status}, message={self.message!r}, url={str(self.request_info.real_url)!r}"
 
     def __repr__(self) -> str:
-        args = f"{self.request_info!r}, {self.history!r}"
+        # Request info and redirect history may also contain private headers.
+        args = f"method={self.request_info.method!r}, redirects={len(self.history)}"
         if self.status != 0:
             args += f", status={self.status!r}"
         if self.message != "":
             args += f", message={self.message!r}"
-        if self.headers is not None:
-            args += f", headers={self.headers!r}"
         return f"{type(self).__name__}({args})"
 
 
