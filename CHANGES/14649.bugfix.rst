@@ -1,0 +1,5 @@
+Fixed :meth:`~aiohttp.StreamReader.readline` and
+:meth:`~aiohttp.StreamReader.readuntil` copying the line read so far again for
+every piece of it that arrived, which made reading a line sent in many small
+chunks take time in proportion to its length times the number of chunks
+-- by :user:`Dreamsorcerer`.
