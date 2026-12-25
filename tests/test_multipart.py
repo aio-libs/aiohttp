@@ -807,6 +807,27 @@ class TestPartReader:
     @pytest.mark.parametrize(
         ("data", "lines"),
         (
+            pytest.param(b"Hello\r\n", [b"Hello\r\n"], id="crlf"),
+            pytest.param(b"Hello\n", [b"Hello\n"], id="lf"),
+            pytest.param(b"Hello\r\nworld!\n", [b"Hello\r\n", b"world!\n"], id="two"),
+            pytest.param(b"Hello\n\r\n", [b"Hello\n", b"\r\n"], id="blank-line"),
+        ),
+    )
+    async def test_readline_part_ending_with_newline(
+        self, data: bytes, lines: list[bytes]
+    ) -> None:
+        with Stream(data + b"\r\n--:--") as stream:
+            d = HeadersDictProxy(CIMultiDict())
+            obj = aiohttp.BodyPartReader(BOUNDARY, d, stream)
+            for line in lines:
+                assert await obj.readline() == line
+                assert not obj.at_eof()
+            assert await obj.readline() == b""
+            assert obj.at_eof()
+
+    @pytest.mark.parametrize(
+        ("data", "lines"),
+        (
             pytest.param(b"", [], id="empty-stream"),
             pytest.param(
                 b"Hello\r\nworld!\r\n",
@@ -961,6 +982,32 @@ class TestMultipartReader:
             reader.multipart_reader_cls = CustomReader
             res = reader._get_part_reader(h)
         assert isinstance(res, CustomReader)
+
+    async def test_readline_part_ending_with_newline_then_next_part(self) -> None:
+        with Stream(
+            b"--:\r\n"
+            b"\r\n"
+            b"id,name\n1,alice\n"
+            b"\r\n--:\r\n"
+            b"\r\n"
+            b"second"
+            b"\r\n--:--\r\n"
+        ) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/form-data;boundary=":"'},
+                stream,
+            )
+            first = await reader.next()
+            assert isinstance(first, BodyPartReader)
+            lines = []
+            while line := await first.readline():
+                lines.append(line)
+            assert lines == [b"id,name\n", b"1,alice\n"]
+
+            second = await reader.next()
+            assert isinstance(second, BodyPartReader)
+            assert await second.read() == b"second"
+            assert await reader.next() is None
 
     async def test_emit_next(self) -> None:
         h = HeadersDictProxy(
