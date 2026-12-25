@@ -2548,7 +2548,8 @@ Utilities
    The limits do not apply to an explicit ``Cookie`` header or to the
    per-request ``cookies`` argument.
 
-   :param bool unsafe: (optional) Whether to accept cookies from IPs.
+   :param bool unsafe: (optional) Kept for backwards compatibility;
+                       cookies from IP addresses are accepted regardless.
 
    :param bool quote_cookie: (optional) Whether to quote cookies according to
                              :rfc:`2109`.  Some backend systems
