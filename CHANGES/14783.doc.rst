@@ -1,0 +1,1 @@
+Added ``aiohttp-uk-gold`` to the third-party libraries list -- by :user:`TaroSchenker`.
