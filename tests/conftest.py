@@ -439,11 +439,11 @@ async def cleanup_payload_pending_file_closes(
 ) -> AsyncIterator[None]:
     """Ensure all pending file close operations complete during test teardown."""
     yield
-    if payload._CLOSE_FUTURES:
-        # Only wait for futures from the current loop
-        loop_futures = [f for f in payload._CLOSE_FUTURES if f.get_loop() is loop]
-        if loop_futures:
-            await asyncio.gather(*loop_futures, return_exceptions=True)
+    # Only wait for futures from the current loop. This is unconditional on
+    # purpose: whether a close is still pending here is a race against the
+    # executor thread, so branching on it makes the coverage report flaky.
+    loop_futures = [f for f in payload._CLOSE_FUTURES if f.get_loop() is loop]
+    await asyncio.gather(*loop_futures, return_exceptions=True)
 
 
 @pytest.fixture
