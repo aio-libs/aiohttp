@@ -7,6 +7,7 @@ import json
 import socket
 import sys
 import weakref
+from collections.abc import Iterator
 from typing import Literal, NoReturn
 from unittest import mock
 
@@ -1139,6 +1140,19 @@ async def test_custom_receive_timeout(aiohttp_client: AiohttpClient) -> None:
     assert raised
 
 
+@pytest.fixture
+def disable_pong_timeout() -> Iterator[None]:
+    """Stop the server giving up on a heartbeat PING that is never answered.
+
+    The clients in these tests close as soon as they have received the PING.
+    On a slow run the PONG timeout could fire before that close arrives, and
+    the handler would then be cancelled in the middle of its receive().
+    """
+    with mock.patch.object(web.WebSocketResponse, "_pong_not_received", autospec=True):
+        yield
+
+
+@pytest.mark.usefixtures("disable_pong_timeout")
 async def test_heartbeat(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=0.05)
@@ -1159,6 +1173,7 @@ async def test_heartbeat(aiohttp_client: AiohttpClient) -> None:
     await ws.close()
 
 
+@pytest.mark.usefixtures("disable_pong_timeout")
 async def test_heartbeat_no_pong(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=0.05)
@@ -1251,6 +1266,7 @@ async def test_heartbeat_failure_ends_receive(aiohttp_client: AiohttpClient) -> 
     await ws.close()
 
 
+@pytest.mark.usefixtures("disable_pong_timeout")
 async def test_heartbeat_no_pong_send_many_messages(
     aiohttp_client: AiohttpClient,
 ) -> None:
@@ -1280,6 +1296,7 @@ async def test_heartbeat_no_pong_send_many_messages(
     await ws.close()
 
 
+@pytest.mark.usefixtures("disable_pong_timeout")
 async def test_heartbeat_no_pong_receive_many_messages(
     aiohttp_client: AiohttpClient,
 ) -> None:
