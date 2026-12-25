@@ -382,6 +382,14 @@ class ResponseHandler(BaseProtocol, DataQueue[tuple[RawResponseMessage, StreamRe
             else:
                 exc = HttpProcessingError()
             self.set_exception(exc, underlying_exc)
+            if self._payload is not None and not self._payload.is_eof():
+                set_exception(
+                    self._payload,
+                    ClientPayloadError(
+                        f"Response payload is not completed: {underlying_exc !r}"
+                    ),
+                    underlying_exc,
+                )
             return
 
         self._upgraded = upgraded

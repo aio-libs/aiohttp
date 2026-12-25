@@ -176,6 +176,56 @@ async def test_unexpected_exception_during_data_received() -> None:
     assert isinstance(proto.exception(), http.HttpProcessingError)
 
 
+async def test_parser_error_on_chunked_body_sets_payload_exception() -> None:
+    loop = asyncio.get_running_loop()
+    proto = ResponseHandler(loop=loop)
+
+    class PatchableHttpResponseParser(http.HttpResponseParser):
+        """Subclass of HttpResponseParser to make it patchable."""
+
+    with mock.patch(
+        "aiohttp.client_proto.HttpResponseParser", PatchableHttpResponseParser
+    ):
+        transport = mock.create_autospec(
+            asyncio.Transport, spec_set=True, instance=True
+        )
+        proto.connection_made(transport)
+        conn = mock.Mock(protocol=proto)
+        proto.set_response_params()
+        proto.data_received(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+        url = URL("http://def-cl-resp.org")
+        response = ClientResponse(
+            "get",
+            url,
+            writer=mock.Mock(),
+            continue100=None,
+            timer=TimerNoop(),
+            traces=[],
+            loop=loop,
+            session=mock.Mock(),
+            request_headers=CIMultiDict[str](),
+            original_url=url,
+            stream_writer=mock.create_autospec(
+                AbstractStreamWriter, spec_set=True, instance=True
+            ),
+        )
+        await response.start(conn)
+
+        from aiohttp import http_exceptions
+
+        with mock.patch.object(
+            proto._parser,
+            "feed_data",
+            side_effect=http_exceptions.TransferEncodingError("zz"),
+        ):
+            proto.data_received(b"zz\r\nhello\r\n")
+
+        with pytest.raises(ClientPayloadError):
+            await asyncio.wait_for(response.read(), timeout=1.0)
+        assert isinstance(proto.exception(), http.HttpProcessingError)
+        transport.close.assert_called_once()
+
+
 async def test_base_exception_during_data_received_closes_transport() -> None:
     loop = asyncio.get_running_loop()
     proto = ResponseHandler(loop=loop)
