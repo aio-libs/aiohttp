@@ -309,3 +309,8 @@ ask to raise the status.
 
 - `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+
+- `aiohttp-mcp-client <https://github.com/TaroSchenker/aiohttp-mcp-client>`_
+  Async Streamable HTTP (``2025-03-26``) Model Context Protocol (MCP) client built on
+  ``aiohttp`` with JSON-RPC 2.0, SSE parsing, and session tracking, maintained by
+  `MCPez <https://mcpez.com/>`_.
