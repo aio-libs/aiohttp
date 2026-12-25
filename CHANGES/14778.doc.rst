@@ -1,0 +1,1 @@
+Corrected the expected values of two documentation examples whose ``assert`` fails: the repeated-key ``params`` URL and the ``url_with_qs`` comparison -- by :user:`chrikrah`.
