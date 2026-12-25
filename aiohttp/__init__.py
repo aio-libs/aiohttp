@@ -3,6 +3,13 @@ __version__ = "4.0.0a2.dev0"
 from typing import TYPE_CHECKING
 
 from . import hdrs
+from .circuit_breaker import (
+    CircuitBreaker,
+    CircuitBreakerConfig,
+    CircuitBreakerRegistry,
+    CircuitBreakerState,
+    CircuitBreakerStats,
+)
 from .client import (
     BaseConnector,
     ClientConnectionError,
@@ -49,6 +56,7 @@ from .client import (
     WSServerHandshakeError,
     request,
 )
+from .client_exceptions import CircuitBreakerOpenError
 from .client_middleware_digest_auth import DigestAuthMiddleware
 from .client_middlewares import ClientHandlerType, ClientMiddlewareType
 from .compression_utils import set_zlib_backend
@@ -120,6 +128,12 @@ __all__: tuple[str, ...] = (
     # client
     "AddrInfoType",
     "BaseConnector",
+    "CircuitBreaker",
+    "CircuitBreakerConfig",
+    "CircuitBreakerOpenError",
+    "CircuitBreakerRegistry",
+    "CircuitBreakerState",
+    "CircuitBreakerStats",
     "ClientConnectionError",
     "ClientConnectionResetError",
     "ClientConnectorCertificateError",

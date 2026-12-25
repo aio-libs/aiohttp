@@ -55,6 +55,7 @@ The client session supports the context manager protocol for self closing.
                          requote_redirect_url=True, \
                          trace_configs=None, \
                          middlewares=(), \
+                         circuit_breaker=None, \
                          read_bufsize=2**18, \
                          max_line_size=8190, \
                          max_field_size=8190, \
@@ -229,6 +230,14 @@ The client session supports the context manager protocol for self closing.
 
       .. versionadded:: 3.12
 
+   :param CircuitBreakerConfig circuit_breaker: Default
+      :ref:`circuit breaker <aiohttp-client-circuit-breaker>` configuration
+      applied to every origin. ``None`` (default) disables circuit breaking
+      unless a configuration is given per request or per key through
+      :attr:`circuit_breaker_registry`.
+
+      .. versionadded:: 4.0
+
    :param int read_bufsize: Size of the read buffer (:attr:`ClientResponse.content`).
                             256 KiB by default. On a WebSocket connection it
                             also bounds what is buffered between the handshake
@@ -279,6 +288,24 @@ The client session supports the context manager protocol for self closing.
       ``True`` if the session has been closed, ``False`` otherwise.
 
       A read-only property.
+
+   .. attribute:: circuit_breaker
+
+      Default :class:`CircuitBreakerConfig` of the session, or ``None``.
+
+      A read-only property.
+
+      .. versionadded:: 4.0
+
+   .. attribute:: circuit_breaker_registry
+
+      The :class:`CircuitBreakerRegistry` holding the circuit of every key
+      the session has talked to. It is always available, also when no default
+      configuration was given.
+
+      A read-only property.
+
+      .. versionadded:: 4.0
 
    .. attribute:: connector
 
@@ -570,6 +597,15 @@ The client session supports the context manager protocol for self closing.
                              ``None`` by default (no tracking).
 
          .. versionadded:: 3.14.4
+
+      :param circuit_breaker: ``None`` (default) uses the key's registered
+         configuration, then the session default. A
+         :class:`CircuitBreakerConfig` supplies the thresholds and the
+         failure classification for this request only. ``False`` bypasses the
+         circuit breaker completely. See :ref:`aiohttp-client-circuit-breaker`
+         for what a per-request configuration can and cannot change.
+
+         .. versionadded:: 4.0
 
       :param int read_bufsize: Size of the read buffer (:attr:`ClientResponse.content`).
                               ``None`` by default,
@@ -2432,6 +2468,269 @@ Utilities
    .. versionadded:: 3.14.4
 
 
+.. _aiohttp-client-circuit-breaker:
+
+Circuit breaker
+^^^^^^^^^^^^^^^
+
+.. versionadded:: 4.0
+
+A circuit breaker stops a client from sending requests to a service that keeps
+failing, so a broken dependency does not tie up connections and tasks of the
+caller. There is one circuit per *key* (by default the origin of the request
+URL, ``scheme://host:port``). A circuit is in one of three states:
+
+``CLOSED``
+   Requests are sent. Consecutive failures are counted; reaching
+   ``failure_threshold`` opens the circuit. A success resets the count.
+
+``OPEN``
+   Requests are rejected at once with :exc:`CircuitBreakerOpenError`, without
+   touching the network. After ``recovery_timeout`` seconds the next request
+   moves the circuit to ``HALF_OPEN``. There are no background timers: nothing
+   changes until a request arrives.
+
+``HALF_OPEN``
+   At most ``half_open_max_calls`` probe requests are in flight; other
+   requests are rejected. ``success_threshold`` successful probes close the
+   circuit, a single failed probe opens it again and restarts the timer.
+
+Usage::
+
+    from aiohttp import CircuitBreakerConfig, CircuitBreakerOpenError, ClientSession
+
+    config = CircuitBreakerConfig(failure_threshold=5, recovery_timeout=30)
+    async with ClientSession(circuit_breaker=config) as session:
+        try:
+            async with session.get("https://api.example.com/items") as resp:
+                ...
+        except CircuitBreakerOpenError as exc:
+            print(f"{exc.key} is failing, retry in {exc.retry_after:.0f}s")
+
+What counts as a failure
+""""""""""""""""""""""""
+
+* A request that raises an exception matching
+  ``expected_exception``. By default connection
+  errors (:exc:`ClientConnectionError`, including connect and read timeouts)
+  count. The exception is re-raised unchanged.
+* A response whose status is in
+  ``failure_statuses`` (all ``5xx`` by default). The
+  response is returned to the caller unchanged; the breaker only records it.
+  Pass an empty set to count exceptions only.
+* Cancellation is neither a success nor a failure, and a ``HALF_OPEN`` probe
+  slot held by a cancelled request is released.
+* Expiry of :attr:`ClientTimeout.total <ClientTimeout.total>` is **not**
+  counted either: it is neutral, like a cancellation. Use ``connect`` and
+  ``sock_read`` timeouts if timeouts should open the circuit.
+
+Per-key and per-request configuration
+"""""""""""""""""""""""""""""""""""""
+
+The configuration used for a request is chosen in this order:
+
+1. ``request(..., circuit_breaker=config)``;
+2. a configuration registered for the key with
+   :meth:`CircuitBreakerRegistry.configure`;
+3. the session default, :attr:`ClientSession.circuit_breaker`.
+
+``circuit_breaker=False`` is a **full bypass**: the request does not look at
+the circuit, does not record a success or a failure, does not use a
+``HALF_OPEN`` probe slot, does not change statistics and does not trigger
+callbacks. It is sent even if the circuit for its key is ``OPEN``.
+
+A per-request ``CircuitBreakerConfig`` only supplies the thresholds and the
+failure classification for that one request. It does **not** have its own
+circuit:
+
+* The state of a key is shared by every request to that key. Failures recorded
+  by a request with its own configuration count towards the one circuit of the
+  key, so such a request can open the circuit for **all** other requests to
+  that key, whatever configuration they use.
+* It never overrides an open circuit. If the circuit of the key is ``OPEN``,
+  the request gets :exc:`CircuitBreakerOpenError` even when the given
+  configuration has a larger ``failure_threshold`` or a shorter
+  ``recovery_timeout``.
+
+Middleware and retries
+""""""""""""""""""""""
+
+The circuit breaker is the innermost :ref:`middleware <aiohttp-client-middleware>`,
+closest to the network. Every attempt made by a user retry middleware passes
+through it and is recorded, and the rejection of an open circuit ends the retry
+loop, because :exc:`CircuitBreakerOpenError` is not a response. The built-in
+retry of a dropped persistent connection is also recorded per attempt.
+Redirects are evaluated per hop: a redirect to another origin uses the circuit
+of that origin.
+
+Limitations
+"""""""""""
+
+* The registry never evicts circuits. A key function that produces an unbounded
+  number of keys (for example the full URL) grows memory without bound. Keep
+  keys coarse; the default origin key is bounded by the hosts the application
+  talks to, including the hosts redirects lead to.
+* :attr:`ClientTimeout.total <ClientTimeout.total>` expiry is not a failure,
+  see above.
+* Errors while reading the response body (for example
+  :exc:`ClientPayloadError`) happen after the request has returned and are not
+  seen by the circuit breaker. A ``HALF_OPEN`` probe slot is released when the
+  response headers arrive, not when the body has been read.
+* The handshake of :meth:`ClientSession.ws_connect` passes through the circuit
+  breaker with the session configuration, but ``ws_connect`` has no
+  ``circuit_breaker`` argument, so it cannot be overridden or bypassed for a
+  single call. An established WebSocket connection is not covered.
+* State and callbacks are synchronous and not thread-safe; use a session in the
+  event loop it was created in. Callbacks run inline and must be fast. An
+  exception raised by a callback is logged and otherwise ignored.
+
+
+.. class:: CircuitBreakerConfig(failure_threshold=5, recovery_timeout=30.0, \
+                                success_threshold=2, half_open_max_calls=1, \
+                                expected_exception=(ClientConnectionError, asyncio.TimeoutError), \
+                                failure_statuses=range(500, 600), \
+                                key_func=None, on_state_change=None)
+   :canonical: aiohttp.circuit_breaker.CircuitBreakerConfig
+
+   Immutable circuit breaker settings. Invalid values raise :exc:`ValueError`.
+
+   :param int failure_threshold: Consecutive failures that open a closed
+      circuit. Must be at least ``1``.
+
+   :param float recovery_timeout: Seconds a circuit stays open before the next
+      request is allowed through as a probe. Must be greater than ``0``.
+
+   :param int success_threshold: Successful probes that close a half-open
+      circuit. Must be at least ``1``.
+
+   :param int half_open_max_calls: Probe requests allowed in flight at once in
+      the half-open state. Must be at least ``1``.
+
+   :param expected_exception: An exception type or a tuple of types that count
+      as a failure. A bare :exc:`TimeoutError` raised when
+      :attr:`ClientTimeout.total <ClientTimeout.total>` expires is never
+      counted, whatever this value is.
+
+   :param failure_statuses: Response statuses counted as failures, an iterable
+      of ints stored as a :class:`frozenset`. All ``5xx`` by default; an empty
+      set disables status-based failures. This goes beyond the usual circuit
+      breaker definition: aiohttp does not raise on an HTTP status by default,
+      so without it a server answering ``503`` would never open the circuit.
+
+   :param key_func: ``Callable[[yarl.URL], str]`` returning the circuit key.
+      ``None`` (default) uses ``scheme://host:port``. Use a function returning
+      ``str(url)`` for a circuit per full URL, mind the registry limitation
+      above. The key appears in :exc:`CircuitBreakerOpenError`, in statistics
+      and in callbacks, so it must not contain secrets such as tokens in the
+      query string or credentials in the URL.
+
+   :param on_state_change: ``Callable[[str, CircuitBreakerState,
+      CircuitBreakerState], None]`` called synchronously with the key, the old
+      state and the new state on every transition.
+
+
+.. class:: CircuitBreakerRegistry(default_config=None, *, clock=time.monotonic)
+   :canonical: aiohttp.circuit_breaker.CircuitBreakerRegistry
+
+   Holds the circuit of every key. Available as
+   :attr:`ClientSession.circuit_breaker_registry`; a session passes its event
+   loop time as the clock.
+
+   .. attribute:: default_config
+
+      The default :class:`CircuitBreakerConfig` or ``None``.
+
+   .. attribute:: clock
+
+      ``Callable[[], float]`` used for ``recovery_timeout`` and for the time
+      spent open. Assign a fake clock to test recovery without waiting.
+
+   .. attribute:: active
+
+      ``True`` once a default configuration or a per-key override exists.
+
+   .. method:: configure(key, config)
+
+      Use *config* for *key* instead of the default configuration.
+
+   .. method:: config_for(key)
+
+      The configuration registered for *key*: its override, otherwise the
+      default (may be ``None``).
+
+   .. method:: get(key, request_config=None)
+
+      Return the :class:`CircuitBreaker` of *key*, creating it if needed.
+
+   .. method:: get_stats(key)
+
+      Return :class:`CircuitBreakerStats` for one key. Raises :exc:`KeyError`
+      if no request has used the key yet.
+
+   .. method:: get_all_stats()
+
+      Return a ``dict`` of key to :class:`CircuitBreakerStats`.
+
+
+.. class:: CircuitBreaker
+   :canonical: aiohttp.circuit_breaker.CircuitBreaker
+
+   The state machine of one key. Obtained from
+   :meth:`CircuitBreakerRegistry.get`; not created directly by applications.
+
+   .. attribute:: key
+
+      The key of this circuit.
+
+   .. attribute:: state
+
+      Current :class:`CircuitBreakerState`.
+
+   .. method:: stats()
+
+      Return a :class:`CircuitBreakerStats` snapshot.
+
+
+.. class:: CircuitBreakerState
+
+   :class:`enum.Enum` with the members ``CLOSED``, ``OPEN`` and ``HALF_OPEN``.
+
+
+.. class:: CircuitBreakerStats
+   :canonical: aiohttp.circuit_breaker.CircuitBreakerStats
+
+   Frozen snapshot of one circuit.
+
+   .. attribute:: key
+   .. attribute:: state
+
+      Current :class:`CircuitBreakerState`.
+
+   .. attribute:: requests
+
+      Read-only mapping of :class:`CircuitBreakerState` to the number of
+      requests that arrived while the circuit was in that state, rejected ones
+      included.
+
+   .. attribute:: rejected
+
+      Requests rejected with :exc:`CircuitBreakerOpenError`.
+
+   .. attribute:: successes
+   .. attribute:: failures
+
+      Outcomes recorded. Cancelled requests and bypassed requests are not
+      included.
+
+   .. attribute:: open_time
+
+      Total seconds spent open, including the current open period.
+
+   .. attribute:: last_state_change
+
+      Clock value of the last transition, ``None`` if there was none.
+
+
 .. class:: DigestAuthMiddleware(login, password, *, preemptive=True)
    :canonical: aiohttp.client_middleware_digest_auth.DigestAuthMiddleware
 
@@ -2815,6 +3114,26 @@ All exceptions are available as members of *aiohttp* module.
    Base class for all client specific exceptions.
 
    Derived from :exc:`Exception`
+
+
+.. exception:: CircuitBreakerOpenError
+   :canonical: aiohttp.client_exceptions.CircuitBreakerOpenError
+
+   Raised instead of sending a request when the circuit of its key is open (or
+   half-open with all probe slots taken). No connection was attempted.
+
+   Derived from :exc:`ClientError`
+
+   .. attribute:: key
+
+      The circuit key the request was rejected for.
+
+   .. attribute:: retry_after
+
+      Seconds until a probe request is allowed, never negative. ``0`` when
+      the circuit is half-open and only waiting for in-flight probes.
+
+   .. versionadded:: 4.0
 
 
 .. class:: ClientPayloadError

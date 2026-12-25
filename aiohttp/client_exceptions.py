@@ -49,11 +49,31 @@ __all__ = (
     "InvalidUrlRedirectClientError",
     "NonHttpUrlRedirectClientError",
     "WSMessageTypeError",
+    "CircuitBreakerOpenError",
 )
 
 
 class ClientError(Exception):
     """Base class for client connection errors."""
+
+
+class CircuitBreakerOpenError(ClientError):
+    """Request rejected because the circuit for its key is open.
+
+    key: the circuit key the request was rejected for.
+    retry_after: seconds until a probe request is allowed.
+    """
+
+    def __init__(self, key: str, retry_after: float) -> None:
+        self.key = key
+        self.retry_after = retry_after
+        super().__init__(key, retry_after)
+
+    def __str__(self) -> str:
+        return (
+            f"Circuit breaker is open for {self.key!r}, "
+            f"retry after {self.retry_after:.3f}s"
+        )
 
 
 class ClientResponseError(ClientError):

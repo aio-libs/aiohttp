@@ -38,6 +38,11 @@ from yarl import URL, Query
 from . import hdrs, http, payload
 from ._websocket.reader import WebSocketDataQueue
 from .abc import AbstractCookieJar
+from .circuit_breaker import (
+    CircuitBreakerConfig,
+    CircuitBreakerRegistry,
+    circuit_breaker_middleware,
+)
 from .client_exceptions import (
     ClientConnectionError,
     ClientConnectionResetError,
@@ -212,6 +217,7 @@ class _RequestOptions(TypedDict, total=False):
     max_headers: int | None
     middlewares: Sequence[ClientMiddlewareType] | None
     upload_tracker: UploadTracker | None
+    circuit_breaker: CircuitBreakerConfig | Literal[False] | None
 
 
 class _WSConnectOptions(TypedDict, total=False):
@@ -275,6 +281,7 @@ class _SessionOptions(TypedDict, total=False):
     fallback_charset_resolver: _CharsetResolver
     middlewares: Sequence[ClientMiddlewareType]
     ssl_shutdown_timeout: _SENTINEL | None | float
+    circuit_breaker: CircuitBreakerConfig | None
 
 
 # Module-level (not a closure) so it has a stable identity for the
@@ -339,6 +346,7 @@ class ClientSession:
         "_default_ssl",
         "_retry_connection",
         "_middlewares",
+        "_circuit_breaker_registry",
     )
 
     def __init__(
@@ -372,6 +380,7 @@ class ClientSession:
         fallback_charset_resolver: _CharsetResolver = lambda r, b: "utf-8",
         middlewares: Sequence[ClientMiddlewareType] = (),
         ssl_shutdown_timeout: _SENTINEL | None | float = sentinel,
+        circuit_breaker: CircuitBreakerConfig | None = None,
     ) -> None:
         # We initialise _connector to None immediately, as it's referenced in __del__()
         # and could cause issues if an exception occurs during initialisation.
@@ -471,6 +480,9 @@ class ClientSession:
         self._default_ssl = ssl
         self._retry_connection: bool = True
         self._middlewares = tuple(middlewares)
+        self._circuit_breaker_registry = CircuitBreakerRegistry(
+            circuit_breaker, clock=loop.time
+        )
 
     def __init_subclass__(cls: type["ClientSession"]) -> None:
         raise TypeError(
@@ -545,6 +557,7 @@ class ClientSession:
         max_headers: int | None = None,
         middlewares: Sequence[ClientMiddlewareType] | None = None,
         upload_tracker: UploadTracker | None = None,
+        circuit_breaker: CircuitBreakerConfig | Literal[False] | None = None,
     ) -> ClientResponse:
         # NOTE: timeout clamps existing connect and read timeouts.  We cannot
         # set the default to None because we need to detect if the user wants
@@ -779,6 +792,14 @@ class ClientSession:
                     effective_middlewares = (
                         self._middlewares if middlewares is None else tuple(middlewares)
                     )
+                    # ``circuit_breaker=False`` is a full bypass: the breaker is
+                    # not part of the chain, so it cannot read or change state.
+                    if circuit_breaker is not False and (
+                        circuit_breaker is not None
+                        or self._circuit_breaker_registry.active
+                    ):
+                        req._circuit_breaker = circuit_breaker
+                        effective_middlewares += (circuit_breaker_middleware,)
 
                     if effective_middlewares:
                         handler = _cached_build_client_middlewares(
@@ -1475,6 +1496,16 @@ class ClientSession:
     def timeout(self) -> ClientTimeout:
         """Timeout for the session."""
         return self._timeout
+
+    @property
+    def circuit_breaker(self) -> CircuitBreakerConfig | None:
+        """Default circuit breaker config for all keys."""
+        return self._circuit_breaker_registry.default_config
+
+    @property
+    def circuit_breaker_registry(self) -> CircuitBreakerRegistry:
+        """Circuits by key, with per-key config overrides."""
+        return self._circuit_breaker_registry
 
     @property
     def headers(self) -> "CIMultiDict[str]":

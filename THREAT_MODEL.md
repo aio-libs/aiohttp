@@ -31,7 +31,7 @@ Key public APIs (non-exhaustive):
 | Surface | Entry points |
 | --- | --- |
 | Server | `aiohttp.web.Application`, `web.RouteTableDef`, `web.run_app`, `web.AppRunner`, `web.WebSocketResponse`, `web.FileResponse` |
-| Client | `aiohttp.ClientSession`, `aiohttp.TCPConnector`, `aiohttp.ClientResponse`, `aiohttp.UploadTracker`, `aiohttp.WSMessage`, `aiohttp.BasicAuth` |
+| Client | `aiohttp.ClientSession`, `aiohttp.TCPConnector`, `aiohttp.ClientResponse`, `aiohttp.UploadTracker`, `aiohttp.WSMessage`, `aiohttp.BasicAuth`, `aiohttp.CircuitBreakerConfig` |
 | Shared | `aiohttp.MultipartReader`/`MultipartWriter`, `aiohttp.CookieJar`, `aiohttp.TraceConfig`, `aiohttp.resolver.AsyncResolver` |
 
 ---
@@ -134,7 +134,7 @@ flowchart LR
 
 ## 5. Scope
 
-The threat surface is broken down into 19 sections. Each is modeled in its own
+The threat surface is broken down into 20 sections. Each is modeled in its own
 subsection below.
 
 1. [HTTP/1 parser](#51-http1-parser)
@@ -156,6 +156,7 @@ subsection below.
 17. [DNS resolution](#517-dns-resolution)
 18. [Tracing & URL/header helpers](#518-tracing--urlheader-helpers)
 19. [Build & release supply chain](#519-build--release-supply-chain)
+20. [Client circuit breaker](#520-client-circuit-breaker)
 
 ---
 
@@ -876,3 +877,91 @@ backend selection, async offload) and (b) cross-backend quirk handling.
   out of `MAX_MEMBER_CREDIT` (32 KiB), refilled by input bytes (threat 5.6).
 
 These are all currently in place; this section assumes no regression.
+
+---
+
+### 5.20. Client circuit breaker
+
+**Scope.** The opt-in circuit breaker of `ClientSession`
+(`ClientSession(circuit_breaker=...)`, `request(circuit_breaker=...)`,
+`session.circuit_breaker_registry`). It refuses requests to an origin that keeps
+failing and probes for recovery. It adds no wire-protocol code. Out of scope:
+retry policy (user middleware, [§5.12](#512-client-api--request-lifecycle)), and
+the connector ([§5.13](#513-connector--tls--proxy--pooling)).
+
+**Components covered.**
+
+- `aiohttp/circuit_breaker.py` — `CircuitBreakerConfig`, `CircuitBreaker`,
+  `CircuitBreakerRegistry`, `CircuitBreakerStats`, `circuit_breaker_middleware`.
+- `aiohttp/client.py` — `ClientSession.__init__` / `_request` (middleware
+  assembly, `circuit_breaker` argument).
+- `aiohttp/client_reqrep.py` — `ClientRequestBase._circuit_breaker`.
+- `aiohttp/client_exceptions.py` — `CircuitBreakerOpenError`.
+
+**Trust boundaries & data flow.**
+
+```mermaid
+flowchart LR
+  Caller([Caller]) --> CS[ClientSession._request]
+  CS --> MW[circuit_breaker_middleware<br/>innermost]
+  MW -->|admit| CONN[connector]
+  MW -. reject .-> Err([CircuitBreakerOpenError])
+  CONN --> Upstream([Upstream server])
+  Upstream -- status / errors --> MW
+  MW --> REG[(CircuitBreakerRegistry<br/>key -> state)]
+```
+
+The caller configures thresholds and the key function; the upstream (and
+anyone able to influence its answers, including a redirect target) supplies the
+signals the breaker reacts to: response statuses, connection errors and
+timeouts. The breaker never reads or writes headers, bodies, cookies or
+credentials.
+
+**Assets at risk (chunk-specific).**
+
+- **Availability of calls to a healthy origin** — a breaker that opens when it
+  should not turns an upstream hiccup, or an attacker's induced errors, into a
+  longer outage for the caller.
+- **Memory boundedness of the registry** — one circuit is kept per key and none
+  is ever evicted.
+- **Confidentiality of keys** — the key appears in exception text, statistics
+  and callbacks.
+
+**Threats (STRIDE).**
+
+| # | Component / Vector | STRIDE | Threat | Risk |
+| :--- | :--- | :--- | :--- | :--- |
+| 20.1 | Registry growth | D | Each distinct key allocates a circuit that is never freed. With the default `scheme://host:port` key the key space is bounded by the origins the application talks to, but a redirect target is chosen by the server: a hostile or compromised origin can redirect to ever-new hosts (bounded per request by `max_redirects`, unbounded across requests). A user `key_func` returning the full URL makes every distinct URL a key. | Low–Med |
+| 20.2 | Induced failures | D | An attacker who controls an upstream, or can inject errors or timeouts on the path, can open the circuit for that origin and keep it open, so legitimate calls to it fail fast with `CircuitBreakerOpenError`. This is the designed behaviour of a breaker; the effect is limited to the affected key. | Medium |
+| 20.3 | Shared state across callers | D | State is per key and shared by every request to it. In a session shared by several tenants or callers, one caller's failures (or a request carrying its own low-threshold `CircuitBreakerConfig`) open the circuit for all of them. | Low |
+| 20.4 | Key disclosure | I | `CircuitBreakerOpenError.key`, its message, `CircuitBreakerStats.key` and `on_state_change` expose the key. With a `key_func` that returns the full URL the key can contain query-string tokens or userinfo, which then reach logs and error reports. | Low–Med |
+| 20.5 | Total-timeout blind spot | D | `ClientTimeout.total` expiry is neutral by design, so an upstream that always stalls past `total` (slow-response attack) never opens the circuit. | Low |
+| 20.6 | Callback abuse | D | `on_state_change` runs inline on the event loop; a slow callback stalls every task. An exception in it is logged and swallowed, so it cannot break a request. | Low |
+| 20.7 | Stuck probe slot | D | A half-open probe that never reports an outcome (cancellation, unexpected error) would hold its slot and leave the circuit half-open forever, rejecting every request. | Medium |
+| 20.8 | Bypass | T | `request(circuit_breaker=False)` skips the circuit completely, including an open one. | Low |
+
+**Mitigations.**
+
+| # | Threat | Existing | Recommended |
+| :--- | :--- | :--- | :--- |
+| 20.1 | Registry growth | Default key is `url.origin()`. Redirects are capped per request by `max_redirects` (default 10), and the breaker is evaluated per hop, so a redirect cannot touch the circuit of another origin. The limitation is stated in `docs/client_reference.rst`. | **Consider an optional `max_keys` with least-recently-used eviction (not implemented; a long-running client that follows redirects to untrusted origins grows the registry).** **User**: keep `key_func` coarse; do not enable `allow_redirects` towards untrusted origins on long-lived sessions without a bound. |
+| 20.2 | Induced failures | Circuits are per origin, so a failure signal from one origin never opens another origin's circuit. Opening requires `failure_threshold` consecutive failures, and a success resets the count. The circuit recovers on its own after `recovery_timeout` through bounded probes (`half_open_max_calls`). | **User**: tune `failure_threshold` / `recovery_timeout` to the cost of an outage; use `failure_statuses` to restrict what counts; place TLS between caller and upstream so errors cannot be injected on the path. |
+| 20.3 | Shared state | State is documented as shared by key; a per-request config changes only thresholds and classification and never overrides an open circuit. | **User**: use a session per trust domain, or a `key_func` that includes the tenant. |
+| 20.4 | Key disclosure | The default key holds only scheme, host and port. The exception message is built from the key only. | **User**: never put secrets in `key_func` output. Documented in the reference for `key_func`. |
+| 20.5 | Total-timeout blind spot | Connect and read timeouts do count (`ConnectionTimeoutError`, `SocketTimeoutError`). The `total` limitation is documented. | **User**: set `ClientTimeout(connect=..., sock_read=...)` in addition to `total`. |
+| 20.6 | Callback abuse | Exceptions are caught and logged (`aiohttp.client` logger). | **User**: keep callbacks fast and non-blocking. |
+| 20.7 | Stuck probe slot | Every acquired ticket is settled: success and failure record their outcome, cancellation and any other exception go through a neutral `release()`. A ticket from an earlier generation is ignored, so a stale release cannot free a newer probe slot. Covered by `test_half_open_cancel_frees_slot`, `test_release_frees_probe_slot` and `test_release_of_closed_ticket_is_noop`. | None. |
+| 20.8 | Bypass | The argument is set by the calling code, not by a peer. | None. |
+
+**Past advisories / hardening (recap).**
+
+- None. The feature is new and no GHSA / CVE has been filed against it. It was
+  added together with this section; the "Existing" column above records what is
+  verified in place by tests at the time of writing.
+- Documentation note: this file, before the circuit breaker section was added,
+  contained only §5.1–§5.5. The links to §5.6–§5.19 (including
+  [§5.12](#512-client-api--request-lifecycle) and
+  [§5.13](#513-connector--tls--proxy--pooling)) and to
+  [§6.1](#61-highest-leverage-recommendations) were already forward references
+  to sections that do not exist yet, and this section uses two of them. They are
+  left as they were and will resolve when those sections are written.
