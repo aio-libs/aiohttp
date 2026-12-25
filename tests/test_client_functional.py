@@ -2552,8 +2552,20 @@ async def test_expect100_continue_with_none_payload(
     assert expect_received
 
 
+@pytest.mark.parametrize(
+    "close_before_send",
+    (
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.version_info < (3, 12), reason="Needs an eager writer task"
+            ),
+        ),
+    ),
+)
 async def test_expect100_on_reused_connection_closed_by_peer(
-    aiohttp_server: AiohttpServer,
+    aiohttp_server: AiohttpServer, close_before_send: bool
 ) -> None:
     """A pooled connection closed before the 100-continue preamble logs nothing.
 
@@ -2569,10 +2581,14 @@ async def test_expect100_on_reused_connection_closed_by_peer(
     pooled_transport: asyncio.Transport | None = None
 
     async def on_reuseconn(session: object, ctx: object, params: object) -> None:
-        # The peer closes the idle connection right after the pool hands it
-        # out, before the body writer sends the request headers.
+        # The idle connection closes right after the pool hands it out. If the
+        # transport is already closing when the request is sent, an eager
+        # writer fails before the response starts.
         assert pooled_transport is not None
-        loop.call_soon(pooled_transport.close)
+        if close_before_send:
+            pooled_transport.close()
+        else:
+            loop.call_soon(pooled_transport.close)
 
     trace_config = aiohttp.TraceConfig()
     trace_config.on_connection_reuseconn.append(on_reuseconn)

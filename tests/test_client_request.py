@@ -3,6 +3,7 @@ import gc
 import hashlib
 import io
 import pathlib
+import sys
 from collections.abc import AsyncIterator, Callable, Iterable
 from http.cookies import BaseCookie, SimpleCookie
 from typing import Any, Protocol, Unpack
@@ -2497,8 +2498,9 @@ async def test_preamble_failure_on_closing_transport_not_logged(
 ) -> None:
     """A writer failing to send the 100-continue preamble logs nothing.
 
-    It has already closed the connection, so the failure reaches the response;
-    asyncio must not also log "Task exception was never retrieved".
+    An eager writer (3.12+) fails inside _send(), which raises the error. A
+    later failure reaches the response through the closed connection. asyncio
+    must not also log "Task exception was never retrieved".
     """
     loop = asyncio.get_running_loop()
     req = make_client_request(
@@ -2510,11 +2512,15 @@ async def test_preamble_failure_on_closing_transport_not_logged(
     original_handler = loop.get_exception_handler()
     loop.set_exception_handler(lambda _loop, ctx: reported.append(ctx))
     try:
-        resp = await req._send(conn)
-        for _ in range(3):
-            await asyncio.sleep(0)
+        if sys.version_info >= (3, 12):
+            with pytest.raises(aiohttp.ClientOSError, match="closing transport"):
+                await req._send(conn)
+        else:
+            resp = await req._send(conn)
+            for _ in range(3):
+                await asyncio.sleep(0)
+            resp.close()
         assert conn.close.called
-        resp.close()
         gc.collect()
         await asyncio.sleep(0)
     finally:
