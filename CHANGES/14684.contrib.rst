@@ -1,0 +1,2 @@
+Fixed flaky coverage of the client ``__del__()`` methods on PyPy by adding
+tests that call them directly -- by :user:`Dreamsorcerer`.
