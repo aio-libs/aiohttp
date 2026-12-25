@@ -25,7 +25,7 @@ from ._cookie_helpers import (
     preserve_morsel_with_coded_value,
 )
 from .abc import AbstractCookieJar, ClearCookiePredicate
-from .helpers import is_ip_address
+from .helpers import _SENTINEL, is_ip_address, sentinel
 from .log import internal_logger
 from .typedefs import LooseCookies, PathLike, StrOrURL
 
@@ -107,7 +107,21 @@ class CookieJar(AbstractCookieJar):
         unsafe: bool = False,
         quote_cookie: bool = True,
         treat_as_secure_origin: StrOrURL | Iterable[StrOrURL] | None = None,
+        max_cookie_header_length: int | None | _SENTINEL = sentinel,
+        max_cookies_per_request: int | None | _SENTINEL = sentinel,
     ) -> None:
+        if (
+            max_cookie_header_length is not sentinel
+            and max_cookie_header_length is not None
+            and max_cookie_header_length < 0
+        ):
+            raise ValueError("max_cookie_header_length must be non-negative or None")
+        if (
+            max_cookies_per_request is not sentinel
+            and max_cookies_per_request is not None
+            and max_cookies_per_request < 0
+        ):
+            raise ValueError("max_cookies_per_request must be non-negative or None")
         self._cookies: defaultdict[_JarKey, SimpleCookie] = defaultdict(SimpleCookie)
         self._morsel_cache: defaultdict[_JarKey, dict[str, _MorselEntry]] = defaultdict(
             dict
@@ -137,6 +151,10 @@ class CookieJar(AbstractCookieJar):
         self._next_access_generation = 0
         self._domain_counts: dict[str, int] = {}
         self._cookie_count = 0
+        self._max_cookie_header_length: int | None | _SENTINEL = (
+            max_cookie_header_length
+        )
+        self._max_cookies_per_request: int | None | _SENTINEL = max_cookies_per_request
 
     @property
     def unsafe(self) -> bool:
@@ -228,6 +246,8 @@ class CookieJar(AbstractCookieJar):
             unsafe=self._unsafe,
             quote_cookie=self._quote_cookie,
             treat_as_secure_origin=self._treat_as_secure_origin,
+            max_cookie_header_length=self._max_cookie_header_length,
+            max_cookies_per_request=self._max_cookies_per_request,
         )
         for compound_key, cookie_data in data.items():
             domain, path = compound_key.split("|", 1)
@@ -698,30 +718,54 @@ class CookieJar(AbstractCookieJar):
                 selected.pop(name, None)
                 selected[name] = entry
 
-        if self._limits_enabled:
+        max_cookies = self._effective_max_cookies_per_request()
+        max_header_length = self._effective_max_cookie_header_length()
+        if self._limits_enabled and (
+            max_cookies is not None or max_header_length is not None
+        ):
             # Each cookie after the first adds a "; " separator.
             header_length = _COOKIE_HEADER_PREFIX_LENGTH - 2 + 2 * len(selected)
             header_length += sum(entry[1] for entry in selected.values())
-            if (
-                len(selected) > _MAX_COOKIES_PER_REQUEST
-                or header_length > _MAX_COOKIE_HEADER_LENGTH
+            if (max_cookies is not None and len(selected) > max_cookies) or (
+                max_header_length is not None and header_length > max_header_length
             ):
-                return self._filter_cookies_within_limits(selected, hostname)
+                return self._filter_cookies_within_limits(
+                    selected, hostname, max_cookies, max_header_length
+                )
+            self._touch_cookies([entry[2] for entry in selected.values()])
+        elif self._limits_enabled:
             self._touch_cookies([entry[2] for entry in selected.values()])
         # Bypass BaseCookie.__setitem__, which stores Morsel values as-is.
         dict.update(filtered, {name: entry[0] for name, entry in selected.items()})
         return filtered
 
+    def _effective_max_cookie_header_length(self) -> int | None:
+        if self._max_cookie_header_length is sentinel:
+            return _MAX_COOKIE_HEADER_LENGTH
+        return self._max_cookie_header_length
+
+    def _effective_max_cookies_per_request(self) -> int | None:
+        if self._max_cookies_per_request is sentinel:
+            return _MAX_COOKIES_PER_REQUEST
+        return self._max_cookies_per_request
+
     def _filter_cookies_within_limits(
-        self, selected: dict[str, _MorselEntry], hostname: str
+        self,
+        selected: dict[str, _MorselEntry],
+        hostname: str,
+        max_cookies: int | None,
+        max_header_length: int | None,
     ) -> "BaseCookie[str]":
         """Admit the most specific cookies first so a host's own cookies win."""
         header_length = _COOKIE_HEADER_PREFIX_LENGTH - 2  # no "; " before the first
         admitted: list[tuple[str, _MorselEntry]] = []
         for name, entry in reversed(selected.items()):
-            if len(admitted) >= _MAX_COOKIES_PER_REQUEST:
+            if max_cookies is not None and len(admitted) >= max_cookies:
                 break
-            if header_length + 2 + entry[1] > _MAX_COOKIE_HEADER_LENGTH:
+            if (
+                max_header_length is not None
+                and header_length + 2 + entry[1] > max_header_length
+            ):
                 continue
             header_length += 2 + entry[1]
             admitted.append((name, entry))
@@ -730,13 +774,13 @@ class CookieJar(AbstractCookieJar):
         for name, entry in reversed(admitted):
             dict.__setitem__(filtered, name, entry[0])
         self._touch_cookies([entry[2] for _, entry in admitted])
-        internal_logger.debug(
-            "Omitted %d cookie(s) for %s over the %d-cookie"
-            " or %d-octet Cookie header limit",
+        internal_logger.warning(
+            "Omitted %d cookie(s) for %s over the %s-cookie"
+            " or %s-octet Cookie header limit",
             len(selected) - len(admitted),
             hostname,
-            _MAX_COOKIES_PER_REQUEST,
-            _MAX_COOKIE_HEADER_LENGTH,
+            max_cookies if max_cookies is not None else "unlimited",
+            max_header_length if max_header_length is not None else "unlimited",
         )
         return filtered
 

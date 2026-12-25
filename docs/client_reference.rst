@@ -84,6 +84,19 @@ The client session supports the context manager protocol for self closing.
 
       .. versionadded:: 3.8
 
+   :param int | None max_cookie_header_length: (optional) Maximum total byte
+                                               length of the outgoing
+                                               ``Cookie`` request header,
+                                               including the ``Cookie: ``
+                                               prefix. Defaults to ``8190``.
+                                               Set to ``None`` to disable
+                                               this limit.
+
+   :param int | None max_cookies_per_request: (optional) Maximum number of
+                                              cookies sent per request.
+                                              Defaults to ``150``. Set to
+                                              ``None`` to disable this limit.
+
       .. versionchanged:: 3.12
 
          Added support for overriding the base URL with an absolute one in client sessions.
@@ -250,7 +263,20 @@ The client session supports the context manager protocol for self closing.
       This function will be called when the charset is not known (e.g. not specified in the
       Content-Type header). The default function simply defaults to ``utf-8``.
 
-      .. versionadded:: 3.8.6
+      .. versionadded:: 3.8
+
+   :param int | None max_cookie_header_length: (optional) Maximum total byte
+                                               length of the outgoing
+                                               ``Cookie`` request header,
+                                               including the ``Cookie: ``
+                                               prefix. Defaults to ``8190``.
+                                               Set to ``None`` to disable
+                                               this limit.
+
+   :param int | None max_cookies_per_request: (optional) Maximum number of
+                                              cookies sent per request.
+                                              Defaults to ``150``. Set to
+                                              ``None`` to disable this limit..6
 
    :param float ssl_shutdown_timeout: **(DEPRECATED)** This parameter is deprecated
       and will be removed in aiohttp 4.0. Grace period for SSL shutdown handshake on
@@ -2506,7 +2532,7 @@ Utilities
       RFC 7616 ``domain`` directive from the anchor origin.
 
 
-.. class:: CookieJar(*, unsafe=False, quote_cookie=True, treat_as_secure_origin = [])
+.. class:: CookieJar(*, unsafe=False, quote_cookie=True, treat_as_secure_origin = [], max_cookie_header_length=8190, max_cookies_per_request=150)
    :canonical: aiohttp.cookiejar.CookieJar
 
    The cookie jar instance is available as :attr:`ClientSession.cookie_jar`.
@@ -2568,6 +2594,19 @@ Utilities
                                   - :class:`yarl.URL`
 
       .. versionadded:: 3.8
+
+   :param int | None max_cookie_header_length: (optional) Maximum total byte
+                                               length of the outgoing
+                                               ``Cookie`` request header,
+                                               including the ``Cookie: ``
+                                               prefix. Defaults to ``8190``.
+                                               Set to ``None`` to disable
+                                               this limit.
+
+   :param int | None max_cookies_per_request: (optional) Maximum number of
+                                              cookies sent per request.
+                                              Defaults to ``150``. Set to
+                                              ``None`` to disable this limit.
 
    .. method:: update_cookies(cookies, response_url=None)
 

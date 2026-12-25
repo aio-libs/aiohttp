@@ -2355,15 +2355,18 @@ def test_filter_cookies_logs_cookies_over_the_limits(
     jar = CookieJar()
     jar.update_cookies({"small": "v", "big": "x" * 8200}, url)
 
-    with caplog.at_level(logging.DEBUG, logger="aiohttp.internal"):
+    with caplog.at_level(logging.WARNING, logger="aiohttp.internal"):
         assert set(jar.filter_cookies(url)) == {"small"}
         jar.update_cookies({"big": "x"}, url)
         assert set(jar.filter_cookies(url)) == {"small", "big"}
 
     assert caplog.messages == [
-        "Omitted 1 cookie(s) for example.com over the 150-cookie"
-        " or 8190-octet Cookie header limit"
+        (
+            "Omitted 1 cookie(s) for example.com over the 150-cookie"
+            " or 8190-octet Cookie header limit"
+        )
     ]
+    assert caplog.records[0].levelno == logging.WARNING
 
 
 def test_filter_cookies_limits_complete_header_length() -> None:
@@ -2985,3 +2988,73 @@ def test_update_cookies_negative_max_age_beyond_float_range_expires() -> None:
 
     assert "sid" not in jar.filter_cookies(url)
     assert len(jar) == 0
+
+
+def test_cookie_jar_load_preserves_request_limits(tmp_path: Path) -> None:
+    url = URL("https://example.com/")
+    file_path = tmp_path / "cookies.json"
+    jar = CookieJar(
+        max_cookie_header_length=16384,
+        max_cookies_per_request=2,
+    )
+    jar.update_cookies({"a": "1", "b": "2", "c": "x" * 9000}, url)
+    jar.save(file_path)
+
+    reloaded = CookieJar(
+        max_cookie_header_length=16384,
+        max_cookies_per_request=2,
+    )
+    reloaded.load(file_path)
+
+    assert len(reloaded.filter_cookies(url)) == 2
+    assert reloaded._max_cookie_header_length == 16384
+    assert reloaded._max_cookies_per_request == 2
+
+
+def test_cookie_jar_configurable_request_limits_for_chunked_cookies() -> None:
+    url = URL("https://example.com/")
+    chunks = {
+        "session": "chunks-3",
+        "sessionC1": "a" * 3976,
+        "sessionC2": "b" * 3976,
+        "sessionC3": "c" * 267,
+    }
+
+    default_jar = CookieJar()
+    default_jar.update_cookies(chunks, url)
+    assert len(default_jar.filter_cookies(url)) < len(chunks)
+
+    raised_jar = CookieJar(max_cookie_header_length=16384)
+    raised_jar.update_cookies(chunks, url)
+    assert set(raised_jar.filter_cookies(url)) == set(chunks)
+
+    unlimited_jar = CookieJar(
+        max_cookie_header_length=None,
+        max_cookies_per_request=None,
+    )
+    unlimited_jar.update_cookies(chunks, url)
+    assert set(unlimited_jar.filter_cookies(url)) == set(chunks)
+
+
+def test_cookie_jar_custom_cookie_count_limit_and_validation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url = URL("https://example.com/")
+    jar = CookieJar(max_cookie_header_length=None, max_cookies_per_request=2)
+    jar.update_cookies({"a": "1", "b": "2", "c": "3"}, url)
+
+    with caplog.at_level(logging.WARNING, logger="aiohttp.internal"):
+        filtered = jar.filter_cookies(url)
+
+    assert len(filtered) == 2
+    assert caplog.messages == [
+        (
+            "Omitted 1 cookie(s) for example.com over the 2-cookie"
+            " or unlimited-octet Cookie header limit"
+        )
+    ]
+
+    with pytest.raises(ValueError, match="max_cookie_header_length"):
+        CookieJar(max_cookie_header_length=-1)
+    with pytest.raises(ValueError, match="max_cookies_per_request"):
+        CookieJar(max_cookies_per_request=-1)
