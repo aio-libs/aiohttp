@@ -1,0 +1,4 @@
+Fixed intermittent failures of the cookie jar limit tests when the garbage
+collector finalizes an unclosed client session leaked by an earlier test,
+by only comparing ``aiohttp.internal`` log records
+-- by :user:`Dreamsorcerer`.
