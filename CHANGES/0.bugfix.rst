@@ -1,0 +1,1 @@
+Fixed a TypeError when an unhashable callable instance is used as client middleware -- by :user:`shencike`.

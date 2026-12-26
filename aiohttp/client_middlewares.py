@@ -56,3 +56,14 @@ def build_client_middlewares(
 
 
 _cached_build_client_middlewares = lru_cache(maxsize=64)(build_client_middlewares)
+
+
+def _get_client_middleware_handler(
+    handler: ClientHandlerType,
+    middlewares: tuple[ClientMiddlewareType, ...],
+) -> ClientHandlerType:
+    try:
+        return _cached_build_client_middlewares(handler, middlewares)
+    except TypeError:
+        # Callable middleware instances may be unhashable.
+        return build_client_middlewares(handler, middlewares)
