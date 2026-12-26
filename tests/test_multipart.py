@@ -84,19 +84,29 @@ def writer() -> aiohttp.MultipartWriter:
 class Stream(StreamReader):
     def __init__(self, content: bytes) -> None:
         self.content = io.BytesIO(content)
+        # The real StreamReader counts bytes when they arrive, not when they
+        # are read, so a fixed body is banked as it is consumed and bytes
+        # handed back through unread_data() are taken out again instead of
+        # being counted twice.
+        self.total_bytes = 0
 
     async def read(self, size: int | None = None) -> bytes:
-        return self.content.read(size)
+        data = self.content.read(size)
+        self.total_bytes += len(data)
+        return data
 
     def at_eof(self) -> bool:
         with self.content.getbuffer() as buf:
             return self.content.tell() == len(buf)
 
     async def readline(self, *, max_line_length: int | None = None) -> bytes:
-        return self.content.readline()
+        line = self.content.readline()
+        self.total_bytes += len(line)
+        return line
 
     def unread_data(self, data: bytes) -> None:
         self.content = io.BytesIO(data + self.content.read())
+        self.total_bytes -= len(data)
 
     def __enter__(self) -> Self:
         return self
@@ -1004,6 +1014,7 @@ class TestMultipartReader:
                     b"\r\n--f",
                     b"oobar--",
                 ]
+                self.total_bytes = sum(map(len, self.content))
 
             async def read(self, size: int | None = None) -> bytes:
                 chunk = self.content.pop(0)
@@ -1094,6 +1105,55 @@ class TestMultipartReader:
             assert reader.at_eof()
             res = await reader.next()
             assert res is None
+
+    async def test_total_body_larger_than_client_max_size(self) -> None:
+        body = b"--:\r\n\r\nfoo\r\n--:\r\n\r\nbar\r\n--:--"
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+                client_max_size=20,
+            )
+            # Each part is below the limit, the whole body is not.
+            first = await reader.next()
+            assert isinstance(first, aiohttp.BodyPartReader)
+            with pytest.raises(ValueError, match="^20$"):
+                while await reader.next() is not None:
+                    pass
+
+    async def test_total_body_over_limit_while_reading_part_headers(self) -> None:
+        body = b'--:\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--:--'
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+                client_max_size=20,
+            )
+            # The opening boundary fits under the limit, the part headers do
+            # not: the body goes over as they are read, so the part is never
+            # handed out.
+            with pytest.raises(ValueError, match="^20$"):
+                await reader.next()
+
+    async def test_client_max_size_counts_the_closing_boundary(self) -> None:
+        body = b"--:\r\n\r\nfoo\r\n--:\r\n\r\nbar\r\n--:--"
+        closing = b"--:--"
+        limit = len(body) - len(closing)
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+                client_max_size=limit,
+            )
+            # Both parts arrive below the limit; it is the closing boundary
+            # that pushes the body over, so reading it has to raise instead
+            # of reporting the end of the body.
+            first = await reader.next()
+            assert isinstance(first, aiohttp.BodyPartReader)
+            second = await reader.next()
+            assert isinstance(second, aiohttp.BodyPartReader)
+            with pytest.raises(ValueError, match=f"^{limit}$"):
+                await reader.next()
 
     async def test_second_next_releases_previous_object(self) -> None:
         with Stream(b"--:\r\n\r\ntest\r\n--:\r\n\r\npassed\r\n--:--") as stream:
