@@ -201,6 +201,8 @@ class CircuitBreaker:
             self._half_open_successes += 1
             if self._half_open_successes >= config.success_threshold:
                 self._set_state(CircuitBreakerState.CLOSED, self._clock())
+        else:  # pragma: no cover - OPEN is unreachable for a current-generation ticket
+            pass
 
     def record_failure(self, ticket: _Ticket, config: CircuitBreakerConfig) -> None:
         self._failures += 1
@@ -213,6 +215,8 @@ class CircuitBreaker:
         elif self._state is CircuitBreakerState.HALF_OPEN:
             self._in_flight -= 1
             self._set_state(CircuitBreakerState.OPEN, self._clock())
+        else:  # pragma: no cover - OPEN is unreachable for a current-generation ticket
+            pass
 
     def release(self, ticket: _Ticket) -> None:
         """Neutral outcome (cancellation, unexpected error): free the slot."""
