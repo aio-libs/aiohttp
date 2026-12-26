@@ -2612,7 +2612,7 @@ Limitations
       counted, whatever this value is.
 
    :param failure_statuses: Response statuses counted as failures, an iterable
-      of ints stored as a :class:`frozenset`. All ``5xx`` by default; an empty
+      of integers stored as a :class:`frozenset`. All ``5xx`` by default; an empty
       set disables status-based failures. This goes beyond the usual circuit
       breaker definition: aiohttp does not raise on an HTTP status by default,
       so without it a server answering ``503`` would never open the circuit.
