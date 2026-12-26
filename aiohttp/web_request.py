@@ -806,12 +806,12 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
                         # which point we want to run in the executor.
                         rolled = False
                         try:
+                            # BodyPartReader.read_chunk rejects a chunk as soon
+                            # as the body passes max_size, so no extra check is
+                            # needed before the write below.
                             while chunk := await field.read_chunk(
                                 size=DEFAULT_CHUNK_SIZE
                             ):
-                                # Bounds one part, mid-read.
-                                if 0 < max_size < payload.total_bytes:
-                                    raise HTTPRequestEntityTooLarge(max_size)
                                 async for decoded_chunk in field.decode_iter(chunk):
                                     # Update before writing, so we know if next
                                     # write is going to hit the disk.

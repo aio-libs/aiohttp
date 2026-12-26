@@ -1078,6 +1078,20 @@ class TestMultipartReader:
                 while await reader.next() is not None:
                     pass
 
+    async def test_total_body_over_limit_while_reading_part_headers(self) -> None:
+        body = b'--:\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--:--'
+        with Stream(body) as stream:
+            reader = aiohttp.MultipartReader(
+                {CONTENT_TYPE: 'multipart/related;boundary=":"'},
+                stream,
+                client_max_size=20,
+            )
+            # The opening boundary fits under the limit, the part headers do
+            # not: the body goes over as they are read, so the part is never
+            # handed out.
+            with pytest.raises(ValueError, match="^20$"):
+                await reader.next()
+
     async def test_client_max_size_counts_the_closing_boundary(self) -> None:
         body = b"--:\r\n\r\nfoo\r\n--:\r\n\r\nbar\r\n--:--"
         closing = b"--:--"
