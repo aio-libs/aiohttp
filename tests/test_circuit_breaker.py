@@ -43,7 +43,9 @@ def test_open_error_attributes() -> None:
     assert isinstance(err, ClientError)
     assert err.key == "http://example.com"
     assert err.retry_after == 1.5
-    assert "http://example.com" in str(err)
+    assert str(err) == (
+        "Circuit breaker is open for 'http://example.com', retry after 1.500s"
+    )
 
 
 def test_config_defaults() -> None:
