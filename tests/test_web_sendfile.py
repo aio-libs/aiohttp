@@ -318,7 +318,7 @@ async def test_sendfile_dead_ssl_restore_reraises_cancelled_error(
     transport.is_closing.return_value = True  # type: ignore[attr-defined]
     file_sender = FileResponse(filepath)
 
-    async def fake_sendfile(*args: object) -> None:
+    async def fake_sendfile(*args: object, **kwargs: object) -> None:
         try:
             raise asyncio.CancelledError("peer closed")
         except asyncio.CancelledError:
@@ -348,7 +348,7 @@ async def test_sendfile_dead_ssl_restore_raises_connection_reset(
     transport.is_closing.return_value = True  # type: ignore[attr-defined]
     file_sender = FileResponse(filepath)
 
-    async def fake_sendfile(*args: object) -> None:
+    async def fake_sendfile(*args: object, **kwargs: object) -> None:
         ssl_protocol: None = None
         ssl_protocol._set_app_protocol(None)  # type: ignore[attr-defined]
 
@@ -378,7 +378,7 @@ async def test_sendfile_unrelated_attribute_error_propagates(
     transport.is_closing.return_value = is_closing  # type: ignore[attr-defined]
     file_sender = FileResponse(filepath)
 
-    async def fake_sendfile(*args: object) -> None:
+    async def fake_sendfile(*args: object, **kwargs: object) -> None:
         getattr(None, attr_name)
 
     with (
