@@ -376,9 +376,13 @@ class Backend:
         self.status = 200
         self.hits = 0
         self.hold: asyncio.Event | None = None
+        self.target_hits: int | None = None
+        self.entered = asyncio.Event()
 
     async def handler(self, request: web.Request) -> web.Response:
         self.hits += 1
+        if self.target_hits is not None and self.hits >= self.target_hits:
+            self.entered.set()
         if self.hold is not None:
             await self.hold.wait()
         return web.Response(status=self.status, text="x")
@@ -844,18 +848,32 @@ async def test_concurrent_probes_are_limited(
         backend.hits = 0
         backend.status = 200
         backend.hold = asyncio.Event()
+        backend.target_hits = 2
+        backend.entered.clear()
+
+        rejected = 0
+        all_rejected = asyncio.Event()
 
         async def call() -> object:
+            nonlocal rejected
             try:
                 async with session.get(url_of(server)) as resp:
                     return resp.status
             except CircuitBreakerOpenError as exc:
+                rejected += 1
+                if rejected == 18:
+                    all_rejected.set()
                 return exc
 
         tasks = [asyncio.ensure_future(call()) for _ in range(20)]
-        await asyncio.sleep(0.1)
-        assert backend.hits == 2  # only half_open_max_calls probes were sent
-        backend.hold.set()
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(backend.entered.wait(), all_rejected.wait()),
+                timeout=5,
+            )
+            assert backend.hits == 2  # only half_open_max_calls probes were sent
+        finally:
+            backend.hold.set()
         results = await asyncio.gather(*tasks)
     assert sum(r == 200 for r in results) == 2
     assert sum(isinstance(r, CircuitBreakerOpenError) for r in results) == 18
