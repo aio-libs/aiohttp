@@ -975,6 +975,33 @@ def test_set_max_msg_size_rejects_buffered_fragments(
     assert not out._buffer
 
 
+@pytest.mark.parametrize(
+    ("before", "after"),
+    (
+        (b"", build_frame(b"", WSMsgType.CONTINUATION)),
+        (
+            build_frame(b"", WSMsgType.CONTINUATION)[:1],
+            build_frame(b"", WSMsgType.CONTINUATION)[1:],
+        ),
+        # Masked empty continuation frame still waiting for its mask.
+        (bytes((0x80, 0x80)), bytes(4)),
+    ),
+    ids=("between_frames", "partial_header", "awaiting_mask"),
+)
+def test_set_max_msg_size_accepts_buffered_fragments_of_exact_size(
+    out: WebSocketDataQueue, before: bytes, after: bytes
+) -> None:
+    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    parser._feed_data(build_frame(b"hello", WSMsgType.TEXT, is_fin=False) + before)
+
+    parser.set_max_msg_size(5)
+    assert out.exception() is None
+
+    parser._feed_data(after)
+    assert out.exception() is None
+    assert out._buffer[0] == WSMessageText(data="hello", size=5, extra="")
+
+
 @pytest.mark.parametrize("limit", (0, 7))
 def test_set_max_msg_size_excludes_interleaved_ping(
     out: WebSocketDataQueue, limit: int
@@ -1017,7 +1044,7 @@ def test_set_max_msg_size_during_continuation(
 
     parser.set_max_msg_size(limit)
 
-    if limit > 7:
+    if limit >= 7:
         assert out.exception() is None
         parser._feed_data(frame[-1:])
         assert out._buffer[0] == WSMessageText(data="hello!!", size=7, extra="")

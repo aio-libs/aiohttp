@@ -259,12 +259,12 @@ class WebSocketReader:
             OP_CODE_CONTINUATION,
         }:
             # Between data frames, only completed fragments count towards the limit.
-            if len(self._partial) >= self._max_msg_size:
+            if len(self._partial) > self._max_msg_size:
                 self._set_msg_size_error(len(self._partial))
             return
         # The frame length fits in Py_ssize_t, but adding earlier fragments
         # can overflow. Check them first to avoid unsigned underflow on 32-bit.
-        if len(self._partial) >= self._max_msg_size or (
+        if len(self._partial) > self._max_msg_size or (
             self._frame_payload_len + self._payload_bytes_to_read
             > self._max_msg_size - len(self._partial)
         ):
