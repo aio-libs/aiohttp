@@ -1,1 +1,1 @@
-Fixed a TypeError when an unhashable callable instance is used as client middleware -- by :user:`shencike`.
+Fixed a TypeError when a callable instance that cannot be hashed is used as client middleware -- by :user:`shencike`.
