@@ -737,6 +737,74 @@ async def test_read_timeout_counts_as_failure(
             await session.get(url_of(server))
 
 
+async def test_timeout_subclass_outside_expected_exception_is_neutral(
+    server: TestServer, backend: Backend
+) -> None:
+    backend.hold = asyncio.Event()
+    cfg = CircuitBreakerConfig(
+        failure_threshold=1, expected_exception=aiohttp.ClientOSError
+    )
+    async with ClientSession(
+        circuit_breaker=cfg, timeout=aiohttp.ClientTimeout(sock_read=0.05)
+    ) as session:
+        for _ in range(3):
+            with pytest.raises(aiohttp.SocketTimeoutError):
+                await session.get(url_of(server))
+        stats = session.circuit_breaker_registry.get_stats(key_of(server))
+    assert stats.failures == 0 and stats.successes == 0
+    assert stats.state is CLOSED
+    backend.hold.set()
+
+
+async def test_timeout_subclass_outside_expected_exception_frees_probe_slot(
+    server: TestServer, backend: Backend
+) -> None:
+    clock = FakeClock()
+    cfg = CircuitBreakerConfig(
+        failure_threshold=1,
+        recovery_timeout=10,
+        expected_exception=aiohttp.ClientOSError,
+    )
+    async with ClientSession(
+        circuit_breaker=cfg, timeout=aiohttp.ClientTimeout(sock_read=0.05)
+    ) as session:
+        reg = session.circuit_breaker_registry
+        reg.clock = clock
+        backend.status = 500
+        async with session.get(url_of(server)):  # a 5xx opens the circuit
+            pass
+        clock.advance(10)
+
+        backend.hold = asyncio.Event()
+        with pytest.raises(aiohttp.SocketTimeoutError):  # the probe times out
+            await session.get(url_of(server))
+        stats = reg.get_stats(key_of(server))
+        assert stats.state is HALF_OPEN
+        assert stats.failures == 1  # only the 5xx that opened the circuit
+
+        backend.hold.set()
+        backend.status = 200
+        async with session.get(url_of(server)) as resp:  # the slot was freed
+            assert resp.status == 200
+        assert reg.get_stats(key_of(server)).successes == 1
+
+
+async def test_registry_override_for_other_key_passes_through(
+    server: TestServer, backend: Backend
+) -> None:
+    backend.status = 503
+    async with ClientSession() as session:
+        reg = session.circuit_breaker_registry
+        reg.configure("http://other.example:1", CircuitBreakerConfig())
+        assert reg.active and session.circuit_breaker is None
+        for _ in range(10):
+            async with session.get(url_of(server)) as resp:
+                assert resp.status == 503
+        assert backend.hits == 10
+        assert key_of(server) not in reg
+        assert len(reg) == 0
+
+
 async def test_key_func_from_session_default(server: TestServer) -> None:
     cfg = CircuitBreakerConfig(key_func=lambda url: str(url))
     async with ClientSession(circuit_breaker=cfg) as session:
@@ -804,14 +872,14 @@ async def test_concurrent_failures_open_once(
     async with ClientSession(circuit_breaker=cfg) as session:
 
         async def call() -> None:
-            try:
-                async with session.get(url_of(server)):
-                    pass
-            except CircuitBreakerOpenError:
+            async with session.get(url_of(server)):
                 pass
 
-        await asyncio.gather(*(call() for _ in range(30)))
+        results = await asyncio.gather(
+            *(call() for _ in range(30)), return_exceptions=True
+        )
         stats = session.circuit_breaker_registry.get_stats(key_of(server))
+    assert all(r is None or isinstance(r, CircuitBreakerOpenError) for r in results)
     assert stats.state is OPEN
     assert len(events) == 1
 
@@ -825,13 +893,14 @@ def make_retry_middleware(
     attempts: list[int] = []
 
     async def retry(req: Any, handler: Any) -> Any:
-        for attempt in range(max_retries + 1):
+        attempt = 0
+        while True:
             attempts.append(attempt)
             resp = await handler(req)
             if resp.status < 500 or attempt == max_retries:
                 return resp
             resp.release()
-        raise AssertionError("unreachable")
+            attempt += 1
 
     return retry, attempts
 
