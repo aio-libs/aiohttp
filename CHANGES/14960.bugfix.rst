@@ -1,0 +1,2 @@
+Fixed ``CookieJar`` to ignore an invalid ``Max-Age`` attribute and fall back to
+``Expires``, as RFC 6265 requires -- by :user:`Lebyy`.
