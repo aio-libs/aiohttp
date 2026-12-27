@@ -1,0 +1,2 @@
+Added a request signing recipe to the client middleware cookbook
+-- by :user:`rodrigobnogueira`.

@@ -1,10 +1,14 @@
 """This is a collection of semi-complete examples that get included into the cookbook page."""
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
+
+from yarl import URL
 
 from aiohttp import (
     ClientError,
@@ -12,6 +16,7 @@ from aiohttp import (
     ClientRequest,
     ClientResponse,
     ClientSession,
+    Payload,
     TCPConnector,
 )
 from aiohttp.abc import ResolveResult
@@ -116,6 +121,31 @@ async def token_refresh_preemptively_example() -> None:
 
     async with auto_refresh_client() as sess:
         ...
+
+
+class RequestSigningMiddleware:
+    def __init__(self, origin: URL, key: str, secret: bytes):
+        self.origin = origin.origin()  # Drop the path, if there is one.
+        self.key = key
+        self.secret = secret
+
+    async def __call__(
+        self, req: ClientRequest, handler: ClientHandlerType
+    ) -> ClientResponse:
+        # Don't give a valid signature to another server, e.g. after a redirect.
+        if req.url.origin() != self.origin:
+            return await handler(req)
+
+        timestamp = str(int(time.time()))
+        message = f"{timestamp}\n{req.method}\n{req.url.raw_path_qs}\n".encode()
+        if isinstance(req.body, Payload):
+            message += await req.body.as_bytes()
+        signature = hmac.new(self.secret, message, hashlib.sha256).hexdigest()
+
+        req.headers["X-Api-Key"] = self.key
+        req.headers["X-Timestamp"] = timestamp
+        req.headers["X-Signature"] = signature
+        return await handler(req)
 
 
 async def ssrf_middleware(
