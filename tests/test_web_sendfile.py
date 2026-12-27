@@ -375,7 +375,14 @@ async def test_sendfile_unrelated_attribute_error_propagates(
     request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
     transport = request.transport
     assert transport is not None
-    transport.is_closing.return_value = is_closing  # type: ignore[attr-defined]
+    closing = is_closing
+
+    def mark_closing() -> None:
+        nonlocal closing
+        closing = True
+
+    transport.is_closing.side_effect = lambda: closing  # type: ignore[attr-defined]
+    transport.abort.side_effect = mark_closing  # type: ignore[attr-defined]
     file_sender = FileResponse(filepath)
 
     async def fake_sendfile(*args: object, **kwargs: object) -> None:
