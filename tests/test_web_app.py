@@ -391,15 +391,23 @@ async def test_subapp_cleanup_ctx_after_startup_exception() -> None:
 
 async def test_subapp_cleanup_ctx_after_startup_exception_collects_errors() -> None:
     events: list[str] = []
-    root_exc = RuntimeError("root exit failed")
+    root_exc_1 = RuntimeError("root exit failed 1")
+    root_exc_2 = RuntimeError("root exit failed 2")
     child_exc = RuntimeError("child exit failed")
 
     @asynccontextmanager
-    async def root_ctx(app: web.Application) -> AsyncIterator[None]:
-        events.append("enter_root")
+    async def root_ctx_1(app: web.Application) -> AsyncIterator[None]:
+        events.append("enter_root_1")
         yield
-        events.append("exit_root")
-        raise root_exc
+        events.append("exit_root_1")
+        raise root_exc_1
+
+    @asynccontextmanager
+    async def root_ctx_2(app: web.Application) -> AsyncIterator[None]:
+        events.append("enter_root_2")
+        yield
+        events.append("exit_root_2")
+        raise root_exc_2
 
     @asynccontextmanager
     async def child_ctx(app: web.Application) -> AsyncIterator[None]:
@@ -421,7 +429,8 @@ async def test_subapp_cleanup_ctx_after_startup_exception_collects_errors() -> N
     child = web.Application()
     grandchild = web.Application()
 
-    root.cleanup_ctx.append(root_ctx)
+    root.cleanup_ctx.append(root_ctx_1)
+    root.cleanup_ctx.append(root_ctx_2)
     child.cleanup_ctx.append(child_ctx)
     grandchild.cleanup_ctx.append(grandchild_ctx)
     child.add_subapp("/grand", grandchild)
@@ -435,12 +444,14 @@ async def test_subapp_cleanup_ctx_after_startup_exception_collects_errors() -> N
     with pytest.raises(web.CleanupError) as exc_info:
         await runner.cleanup()
 
-    assert exc_info.value.exceptions == [root_exc, child_exc]
+    assert exc_info.value.exceptions == [root_exc_2, root_exc_1, child_exc]
     assert events == [
-        "enter_root",
+        "enter_root_1",
+        "enter_root_2",
         "enter_child",
         "enter_grandchild",
-        "exit_root",
+        "exit_root_2",
+        "exit_root_1",
         "exit_child",
         "exit_grandchild",
     ]
