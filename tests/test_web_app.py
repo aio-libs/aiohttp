@@ -349,8 +349,7 @@ async def test_subapp_cleanup_ctx_after_startup_exception() -> None:
 
         return resource
 
-    async def on_cleanup_hook(app: web.Application) -> None:
-        events.append("on_cleanup_hook")
+    on_cleanup_hook = mock.AsyncMock()
 
     async def fail_startup(app: web.Application) -> None:
         raise RuntimeError("later startup failed")
@@ -379,6 +378,7 @@ async def test_subapp_cleanup_ctx_after_startup_exception() -> None:
     finally:
         await runner.cleanup()
 
+    on_cleanup_hook.assert_not_awaited()
     assert events == [
         "enter_root",
         "enter_child",
