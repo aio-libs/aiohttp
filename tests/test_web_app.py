@@ -338,6 +338,141 @@ async def test_cleanup_ctx_cleanup_after_exception() -> None:
     assert ctx_state == "CLEAN"
 
 
+async def test_subapp_cleanup_ctx_after_startup_exception() -> None:
+    events: list[str] = []
+
+    def make_ctx(name: str) -> Callable[[web.Application], AsyncIterator[None]]:
+        async def resource(app: web.Application) -> AsyncIterator[None]:
+            events.append(f"enter_{name}")
+            yield
+            events.append(f"exit_{name}")
+
+        return resource
+
+    async def on_cleanup_hook(app: web.Application) -> None:
+        events.append("on_cleanup_hook")
+
+    async def fail_startup(app: web.Application) -> None:
+        raise RuntimeError("later startup failed")
+
+    root = web.Application()
+    child = web.Application()
+    grandchild = web.Application()
+    unstarted = web.Application()
+
+    root.cleanup_ctx.append(make_ctx("root"))
+    child.cleanup_ctx.append(make_ctx("child"))
+    child.on_cleanup.append(on_cleanup_hook)
+    grandchild.cleanup_ctx.append(make_ctx("grandchild"))
+    unstarted.cleanup_ctx.append(make_ctx("unstarted"))
+    unstarted.on_cleanup.append(on_cleanup_hook)
+
+    child.add_subapp("/grand", grandchild)
+    root.add_subapp("/child", child)
+    root.on_startup.append(fail_startup)
+    root.add_subapp("/unstarted", unstarted)
+
+    runner = web.AppRunner(root)
+    try:
+        with pytest.raises(RuntimeError, match="later startup failed"):
+            await runner.setup()
+    finally:
+        await runner.cleanup()
+
+    assert events == [
+        "enter_root",
+        "enter_child",
+        "enter_grandchild",
+        "exit_root",
+        "exit_child",
+        "exit_grandchild",
+    ]
+
+
+async def test_subapp_cleanup_ctx_after_startup_exception_collects_errors() -> None:
+    events: list[str] = []
+    root_exc = RuntimeError("root exit failed")
+    child_exc = RuntimeError("child exit failed")
+
+    @asynccontextmanager
+    async def root_ctx(app: web.Application) -> AsyncIterator[None]:
+        events.append("enter_root")
+        yield
+        events.append("exit_root")
+        raise root_exc
+
+    @asynccontextmanager
+    async def child_ctx(app: web.Application) -> AsyncIterator[None]:
+        events.append("enter_child")
+        yield
+        events.append("exit_child")
+        raise child_exc
+
+    @asynccontextmanager
+    async def grandchild_ctx(app: web.Application) -> AsyncIterator[None]:
+        events.append("enter_grandchild")
+        yield
+        events.append("exit_grandchild")
+
+    async def fail_startup(app: web.Application) -> None:
+        raise RuntimeError("later startup failed")
+
+    root = web.Application()
+    child = web.Application()
+    grandchild = web.Application()
+
+    root.cleanup_ctx.append(root_ctx)
+    child.cleanup_ctx.append(child_ctx)
+    grandchild.cleanup_ctx.append(grandchild_ctx)
+    child.add_subapp("/grand", grandchild)
+    root.add_subapp("/child", child)
+    root.on_startup.append(fail_startup)
+
+    runner = web.AppRunner(root)
+    with pytest.raises(RuntimeError, match="later startup failed"):
+        await runner.setup()
+
+    with pytest.raises(web.CleanupError) as exc_info:
+        await runner.cleanup()
+
+    assert exc_info.value.exceptions == [root_exc, child_exc]
+    assert events == [
+        "enter_root",
+        "enter_child",
+        "enter_grandchild",
+        "exit_root",
+        "exit_child",
+        "exit_grandchild",
+    ]
+
+
+async def test_subapp_cleanup_ctx_after_startup_exception_single_error() -> None:
+    child_exc = RuntimeError("child exit failed")
+
+    @asynccontextmanager
+    async def child_ctx(app: web.Application) -> AsyncIterator[None]:
+        yield
+        raise child_exc
+
+    async def fail_startup(app: web.Application) -> None:
+        raise RuntimeError("later startup failed")
+
+    root = web.Application()
+    child = web.Application()
+    child.cleanup_ctx.append(child_ctx)
+    root.add_subapp("/child", child)
+    root.on_startup.append(fail_startup)
+
+    runner = web.AppRunner(root)
+    with pytest.raises(RuntimeError, match="later startup failed"):
+        await runner.setup()
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await runner.cleanup()
+
+    assert exc_info.value is child_exc
+
+
 @pytest.mark.parametrize("exc_cls", (Exception, asyncio.CancelledError))
 async def test_cleanup_ctx_exception_on_cleanup_multiple(
     exc_cls: type[BaseException],
