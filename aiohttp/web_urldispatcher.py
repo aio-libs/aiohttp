@@ -1106,29 +1106,34 @@ class _BucketIndex:
 
     def _collect(
         self,
-        node: _TrieNode,
+        first: _TrieNode,
+        second: _TrieNode,
         path_segs: list[str],
-        idx: int,
+        start_idx: int,
         out: list[_BucketEntry],
     ) -> None:
         n = len(path_segs)
-        while idx < n:
-            seg = path_segs[idx]
-            literals = node.literals
-            lit_child = literals.get(seg) if literals is not None else None
-            wild_child = node.wildcard
-            if lit_child is not None and wild_child is not None:
-                self._collect(lit_child, path_segs, idx + 1, out)
-                node = wild_child
-                idx += 1
+        stack: list[tuple[_TrieNode, int]] = [(second, start_idx), (first, start_idx)]
+        while stack:
+            node, idx = stack.pop()
+            while idx < n:
+                seg = path_segs[idx]
+                literals = node.literals
+                lit_child = literals.get(seg) if literals is not None else None
+                wild_child = node.wildcard
+                if lit_child is not None and wild_child is not None:
+                    stack.append((wild_child, idx + 1))
+                    node = lit_child
+                    idx += 1
+                else:
+                    next_node = lit_child if lit_child is not None else wild_child
+                    if next_node is None:
+                        break
+                    node = next_node
+                    idx += 1
             else:
-                next_node = lit_child if lit_child is not None else wild_child
-                if next_node is None:
-                    return
-                node = next_node
-                idx += 1
-        if node.entries is not None:
-            out.extend(node.entries)
+                if node.entries is not None:
+                    out.extend(node.entries)
 
     def lookup(
         self, path: str
@@ -1145,8 +1150,7 @@ class _BucketIndex:
                 wild_child = node.wildcard
                 if lit_child is not None and wild_child is not None:
                     entries: list[_BucketEntry] = []
-                    self._collect(lit_child, path_segs, idx + 1, entries)
-                    self._collect(wild_child, path_segs, idx + 1, entries)
+                    self._collect(lit_child, wild_child, path_segs, idx + 1, entries)
                     if self._fallback_entries:
                         entries.extend(self._fallback_entries)
                     if len(entries) > 1:

@@ -1930,3 +1930,17 @@ async def test_bucket_index_updates_across_unindex_and_cross_bucket_405(
         "GET",
         "POST",
     }, "expected merged cross-bucket allowed methods"
+
+
+async def test_bucket_trie_deep_branching_routes_do_not_recurse(
+    router: web.UrlDispatcher,
+) -> None:
+    depth = 1100
+    deep_handler = make_handler()
+    router.add_route("GET", "/{root}/" + "a/" * depth + "end", deep_handler)
+    for k in range(depth):
+        router.add_route("GET", "/{root}/" + "a/" * k + "{other}", make_handler())
+
+    info = await router.resolve(make_mocked_request("GET", "/v/" + "a/" * depth + "end"))
+    assert info.route.handler is deep_handler
+    assert dict(info) == {"root": "v"}
