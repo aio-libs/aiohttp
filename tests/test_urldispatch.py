@@ -1941,6 +1941,8 @@ async def test_bucket_trie_deep_branching_routes_do_not_recurse(
     for k in range(depth):
         router.add_route("GET", "/{root}/" + "a/" * k + "{other}", make_handler())
 
-    info = await router.resolve(make_mocked_request("GET", "/v/" + "a/" * depth + "end"))
+    info = await router.resolve(
+        make_mocked_request("GET", "/v/" + "a/" * depth + "end")
+    )
     assert info.route.handler is deep_handler
     assert dict(info) == {"root": "v"}
