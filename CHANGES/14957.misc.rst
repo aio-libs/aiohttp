@@ -1,1 +1,1 @@
-Indexed multi-resource ``UrlDispatcher`` buckets with a segment trie to avoid linear regex scans across sibling dynamic routes -- by :user:`0xtoward`.
+Indexed multi-resource ``UrlDispatcher`` buckets with a segment prefix tree to avoid linear regex scans across sibling dynamic routes -- by :user:`0xtoward`.
