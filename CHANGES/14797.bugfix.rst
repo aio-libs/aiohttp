@@ -1,0 +1,1 @@
+Added ``None`` to the ``timeout`` type annotation of ``ClientSession._request`` to match ``_RequestOptions`` and the runtime implementation.
