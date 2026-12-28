@@ -107,6 +107,9 @@ class CookieJar(AbstractCookieJar):
         unsafe: bool = False,
         quote_cookie: bool = True,
         treat_as_secure_origin: StrOrURL | Iterable[StrOrURL] | None = None,
+        limits_enabled: bool = True,
+        max_cookies_per_request: int | None = None,
+        max_cookie_header_length: int | None = None,
     ) -> None:
         self._cookies: defaultdict[_JarKey, SimpleCookie] = defaultdict(SimpleCookie)
         self._morsel_cache: defaultdict[_JarKey, dict[str, _MorselEntry]] = defaultdict(
@@ -116,6 +119,21 @@ class CookieJar(AbstractCookieJar):
         self._host_only_cookies: set[_CookieKey] = set()
         self._unsafe = unsafe
         self._quote_cookie = quote_cookie
+        # Only disable the limits here for an explicit opt-out; leave the class
+        # attribute alone so subclasses like _UnlimitedCookieJar keep overriding.
+        if not limits_enabled:
+            self._limits_enabled = False
+        # None keeps the built-in defaults so tests can monkeypatch them.
+        self._max_cookies_per_request = (
+            _MAX_COOKIES_PER_REQUEST
+            if max_cookies_per_request is None
+            else max_cookies_per_request
+        )
+        self._max_cookie_header_length = (
+            _MAX_COOKIE_HEADER_LENGTH
+            if max_cookie_header_length is None
+            else max_cookie_header_length
+        )
         if treat_as_secure_origin is None:
             self._treat_as_secure_origin: frozenset[URL] = frozenset()
         elif isinstance(treat_as_secure_origin, URL):
@@ -703,8 +721,8 @@ class CookieJar(AbstractCookieJar):
             header_length = _COOKIE_HEADER_PREFIX_LENGTH - 2 + 2 * len(selected)
             header_length += sum(entry[1] for entry in selected.values())
             if (
-                len(selected) > _MAX_COOKIES_PER_REQUEST
-                or header_length > _MAX_COOKIE_HEADER_LENGTH
+                len(selected) > self._max_cookies_per_request
+                or header_length > self._max_cookie_header_length
             ):
                 return self._filter_cookies_within_limits(selected, hostname)
             self._touch_cookies([entry[2] for entry in selected.values()])
@@ -719,9 +737,9 @@ class CookieJar(AbstractCookieJar):
         header_length = _COOKIE_HEADER_PREFIX_LENGTH - 2  # no "; " before the first
         admitted: list[tuple[str, _MorselEntry]] = []
         for name, entry in reversed(selected.items()):
-            if len(admitted) >= _MAX_COOKIES_PER_REQUEST:
+            if len(admitted) >= self._max_cookies_per_request:
                 break
-            if header_length + 2 + entry[1] > _MAX_COOKIE_HEADER_LENGTH:
+            if header_length + 2 + entry[1] > self._max_cookie_header_length:
                 continue
             header_length += 2 + entry[1]
             admitted.append((name, entry))
@@ -730,13 +748,16 @@ class CookieJar(AbstractCookieJar):
         for name, entry in reversed(admitted):
             dict.__setitem__(filtered, name, entry[0])
         self._touch_cookies([entry[2] for _, entry in admitted])
-        internal_logger.debug(
+        # A partial set can leave the server with an inconsistent cookie
+        # state (e.g. ASP.NET chunked auth cookies), so make the omission
+        # impossible to miss.
+        internal_logger.warning(
             "Omitted %d cookie(s) for %s over the %d-cookie"
             " or %d-octet Cookie header limit",
             len(selected) - len(admitted),
             hostname,
-            _MAX_COOKIES_PER_REQUEST,
-            _MAX_COOKIE_HEADER_LENGTH,
+            self._max_cookies_per_request,
+            self._max_cookie_header_length,
         )
         return filtered
 
@@ -777,7 +798,9 @@ class CookieJar(AbstractCookieJar):
         # We use __setstate__ instead of the public set() API because it allows us to
         # bypass validation and set already validated state. This is more stable than
         # setting protected attributes directly.
-        morsel.__setstate__({"key": cookie.key, "value": value, "coded_value": coded_value})  # type: ignore[attr-defined]
+        morsel.__setstate__(
+            {"key": cookie.key, "value": value, "coded_value": coded_value}
+        )  # type: ignore[attr-defined]
         return morsel
 
     @staticmethod

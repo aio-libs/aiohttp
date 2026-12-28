@@ -2366,6 +2366,60 @@ def test_filter_cookies_logs_cookies_over_the_limits(
     ]
 
 
+def test_filter_cookies_per_request_limits_can_be_raised() -> None:
+    """Chunked (ASP.NET) auth cookies are sent when the header cap is raised."""
+    jar = CookieJar(
+        max_cookie_header_length=cookiejar_module._MAX_COOKIE_HEADER_LENGTH * 4
+    )
+    url = URL("https://app.example.com/")
+    jar.update_cookies(
+        {
+            "session": "chunks-3",
+            "sessionC1": "a" * 3976,
+            "sessionC2": "b" * 3976,
+            "sessionC3": "c" * 267,
+        },
+        url,
+    )
+
+    filtered = jar.filter_cookies(url)
+
+    assert set(filtered) == {"session", "sessionC1", "sessionC2", "sessionC3"}
+
+
+def test_filter_cookies_per_request_limits_can_be_disabled() -> None:
+    """Every cookie is sent when the per-request limits are turned off."""
+    jar = CookieJar(limits_enabled=False)
+    url = URL("https://app.example.com/")
+    jar.update_cookies(
+        {
+            "session": "chunks-3",
+            "sessionC1": "a" * 3976,
+            "sessionC2": "b" * 3976,
+            "sessionC3": "c" * 267,
+        },
+        url,
+    )
+
+    filtered = jar.filter_cookies(url)
+
+    assert set(filtered) == {"session", "sessionC1", "sessionC2", "sessionC3"}
+
+
+def test_filter_cookies_logs_cookies_over_the_limits_at_warning_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url = URL("https://example.com/")
+    jar = CookieJar()
+    jar.update_cookies({"small": "v", "big": "x" * 8200}, url)
+
+    with caplog.at_level(logging.WARNING, logger="aiohttp.internal"):
+        assert set(jar.filter_cookies(url)) == {"small"}
+
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+
+
 def test_filter_cookies_limits_complete_header_length() -> None:
     jar = CookieJar()
     url = URL("https://example.com/")
