@@ -1,0 +1,2 @@
+Added ``aiohttp-nano-pay``, a server middleware that accepts Nano (XNO) payments per request,
+to the third-party libraries page -- by :user:`dhyabi2`.
