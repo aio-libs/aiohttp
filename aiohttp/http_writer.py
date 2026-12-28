@@ -54,10 +54,10 @@ def _as_byte_view(chunk: Byteish) -> Byteish:
     if chunk.nbytes == 0:
         # An empty multidimensional view cannot be cast to a byte view.
         return b""
-    if chunk.ndim == 1 and chunk.itemsize == 1:
-        return chunk
     if not chunk.c_contiguous:
         return chunk.tobytes()
+    if chunk.ndim == 1 and chunk.itemsize == 1:
+        return chunk
     return chunk.cast("c")
 
 

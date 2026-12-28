@@ -860,6 +860,7 @@ async def test_write_payload_slicing_long_memoryview(
             lambda: memoryview(b"abcdef").cast("c", [3, 2])[0:0], b"", id="empty-2d"
         ),
         pytest.param(lambda: memoryview(b"").cast("H"), b"", id="empty-typed"),
+        pytest.param(lambda: memoryview(b"aXbXcX")[::2], b"abc", id="non-contiguous"),
     ),
 )
 @pytest.mark.parametrize("final", (False, True))
