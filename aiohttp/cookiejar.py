@@ -798,9 +798,9 @@ class CookieJar(AbstractCookieJar):
         # We use __setstate__ instead of the public set() API because it allows us to
         # bypass validation and set already validated state. This is more stable than
         # setting protected attributes directly.
-        morsel.__setstate__(
+        morsel.__setstate__(  # type: ignore[attr-defined]
             {"key": cookie.key, "value": value, "coded_value": coded_value}
-        )  # type: ignore[attr-defined]
+        )
         return morsel
 
     @staticmethod
