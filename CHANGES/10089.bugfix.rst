@@ -1,0 +1,1 @@
+Stopped a successful client response from releasing its connection more than once.

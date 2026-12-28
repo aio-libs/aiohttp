@@ -372,6 +372,44 @@ async def test_release_early(aiohttp_client: AiohttpClient) -> None:
     assert 1 == len(client._session.connector._conns)
 
 
+async def test_release_connection_called_once_per_request(
+    aiohttp_client: AiohttpClient, mocker: MockerFixture
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        await request.read()
+        return web.Response(body=b"OK")
+
+    app = web.Application()
+    app.router.add_route("GET", "/", handler)
+    client = await aiohttp_client(app)
+
+    spy = mocker.spy(aiohttp.client_reqrep.ClientResponse, "_release_connection")
+    async with client.get("/") as resp:
+        await resp.read()
+    await asyncio.sleep(0)
+
+    assert spy.call_count == 1
+    assert client._session.connector is not None
+    assert 1 == len(client._session.connector._conns)
+
+
+async def test_unread_response_still_releases_connection(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(body=b"OK")
+
+    app = web.Application()
+    app.router.add_route("GET", "/", handler)
+    client = await aiohttp_client(app)
+
+    async with client.get("/") as resp:
+        assert resp.status == 200
+
+    assert client._session.connector is not None
+    assert 1 == len(client._session.connector._conns)
+
+
 async def test_HTTP_304(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.Response:
         body = await request.read()
