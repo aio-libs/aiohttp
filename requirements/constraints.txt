@@ -139,6 +139,7 @@ mypy==2.5.0 ; implementation_name == "cpython"
     #   -r requirements/test-common.in
 mypy-extensions==1.2.0
     # via
+    #   -r requirements/runtime-deps.in
     #   librt
     #   mypy
 myst-parser==5.2.1
@@ -188,7 +189,7 @@ pydantic-core==2.50.5
     # via pydantic
 pyenchant==3.3.0
     # via sphinxcontrib-spelling
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   pytest
     #   rich
