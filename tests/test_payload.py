@@ -190,7 +190,7 @@ class MockStreamWriter(AbstractStreamWriter):
 
     async def write_eof(
         self,
-        chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]" | None = None,
+        chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes] | None" = None,
     ) -> None:
         """write_eof implementation - no-op for tests."""
 
