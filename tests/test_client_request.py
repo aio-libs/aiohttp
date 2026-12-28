@@ -644,7 +644,7 @@ async def test_query_str_param_percent_escapes_are_not_double_encoded(
         req = make_client_request(meth, URL("http://python.org"), params="q=a%20b")
         raw = req.url.raw_query_string
         assert parse_qsl(raw, keep_blank_values=True) == [("q", "a b")]
-        assert raw != "q=a%2520b"
+        assert raw == "q=a%20b"
 
 
 async def test_query_str_param_from_urlencode_is_not_double_encoded(
@@ -678,13 +678,6 @@ async def test_query_str_param_non_utf8_escapes_are_preserved(
         )
         # ClientRequest drops the fragment, as it does without params.
         assert str(req.url) == f"http://python.org/?a=1&{params}"
-
-
-async def test_query_str_param_keeps_percent_encoded_space(
-    make_client_request: _RequestMaker,
-) -> None:
-    req = make_client_request("GET", URL("http://python.org"), params="q=a%20b")
-    assert req.url.raw_query_string == "q=a%20b"
 
 
 async def test_query_str_param_plain_space_is_sent_as_plus(
