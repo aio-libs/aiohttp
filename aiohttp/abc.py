@@ -232,7 +232,7 @@ class AbstractStreamWriter(ABC):
         """Write chunk into stream."""
 
     @abstractmethod
-    async def write_eof(self, chunk: bytes = b"") -> None:
+    async def write_eof(self, chunk: Byteish = b"") -> None:
         """Write last chunk."""
 
     @abstractmethod

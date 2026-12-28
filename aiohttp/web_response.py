@@ -508,7 +508,7 @@ class StreamResponse(
         )
         await self._payload_writer.drain()
 
-    async def write_eof(self, data: bytes = b"") -> None:
+    async def write_eof(self, data: Byteish = b"") -> None:
         assert isinstance(
             data, (bytes, bytearray, memoryview)
         ), "data argument must be byte-ish (%r)" % type(data)

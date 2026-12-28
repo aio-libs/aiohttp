@@ -1,0 +1,4 @@
+Fixed direct stream writes of typed, multidimensional and scalar
+memoryviews being framed and accounted by element count instead of
+byte count, which corrupted chunked responses and raised ``TypeError``
+for scalar views -- by :user:`ShyamMohanvis`.

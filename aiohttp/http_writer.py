@@ -42,6 +42,25 @@ _T_OnChunkSent = Callable[[Byteish], Awaitable[None]] | None
 _T_OnHeadersSent = Callable[["CIMultiDict[str]"], Awaitable[None]] | None
 
 
+def _as_byte_view(chunk: Byteish) -> Byteish:
+    """Return *chunk* as a flat view whose length is its byte count.
+
+    Typed, multidimensional and scalar (0-dim) memoryviews report their
+    length in elements, or have no length at all, so framing and size
+    accounting must not use ``len()`` on them directly.
+    """
+    if not isinstance(chunk, memoryview):
+        return chunk
+    if chunk.nbytes == 0:
+        # An empty multidimensional view cannot be cast to a byte view.
+        return b""
+    if chunk.ndim == 1 and chunk.itemsize == 1:
+        return chunk
+    if not chunk.c_contiguous:
+        return chunk.tobytes()
+    return chunk.cast("c")
+
+
 class StreamWriter(AbstractStreamWriter):
 
     length: int | None = None
@@ -170,11 +189,9 @@ class StreamWriter(AbstractStreamWriter):
         notify = self.on_body_write
         if isinstance(chunk, memoryview):
             body_size = chunk.nbytes
-            if body_size != len(chunk):
-                # just reshape it
-                chunk = chunk.cast("c")
         else:
             body_size = len(chunk) if notify is not None else 0
+        chunk = _as_byte_view(chunk)
 
         if self._compress is not None:
             if self._compress_cancelled:
@@ -277,12 +294,14 @@ class StreamWriter(AbstractStreamWriter):
 
         self._eof = True
 
-    async def write_eof(self, chunk: bytes = b"") -> None:
+    async def write_eof(self, chunk: Byteish = b"") -> None:
         if self._eof:
             return
 
-        if chunk and self._on_chunk_sent is not None:
+        byte_chunk = _as_byte_view(chunk)
+        if byte_chunk and self._on_chunk_sent is not None:
             await self._on_chunk_sent(chunk)
+        chunk = byte_chunk
 
         # Handle body/compression
         if self._compress:
