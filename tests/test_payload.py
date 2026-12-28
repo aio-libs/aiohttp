@@ -1475,6 +1475,34 @@ class TellOnlyStream(Pipe):
         return self._buffer.tell()
 
 
+class LosesPosition(Pipe):
+    """Knows its position only before the first read, but never refuses to seek."""
+
+    def tell(self) -> int:
+        if self._buffer.tell():
+            raise OverflowError
+        return 0
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        return self._buffer.seek(max(offset, 0))
+
+
+class PausingWriter(BufferWriter):
+    """Waits after the first chunk."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.paused = asyncio.Event()
+        self.resume = asyncio.Event()
+
+    async def write(
+        self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
+    ) -> None:
+        await super().write(chunk)
+        self.paused.set()
+        await self.resume.wait()
+
+
 def open_csv_without_header(content: bytes) -> io.TextIOWrapper:
     file = io.TextIOWrapper(io.BytesIO(b"header\n" + content), "utf-8")
     next(file)  # Python disables tell() here
@@ -1530,31 +1558,40 @@ async def test_file_payload_interrupted_write_keeps_position(
     create_payload: Callable[[io.BytesIO], payload.Payload],
 ) -> None:
     """A write must send the whole file even if it is read in between."""
-    paused = asyncio.Event()
-    resume = asyncio.Event()
-
-    class PausingWriter(BufferWriter):
-        async def write(
-            self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
-        ) -> None:
-            await super().write(chunk)
-            paused.set()
-            await resume.wait()
-
     content = b"".join(bytes((i,)) * DEFAULT_CHUNK_SIZE for i in range(3))
     p = create_payload(io.BytesIO(content))
     interrupted = PausingWriter()
     task = asyncio.create_task(p.write(interrupted))
-    await paused.wait()
+    await interrupted.paused.wait()
 
     assert await p.as_bytes() == content
     writer = BufferWriter()
     await p.write(writer)
     assert writer.buffer == content
 
-    resume.set()
+    interrupted.resume.set()
     await task
     assert interrupted.buffer == content
+
+
+async def test_file_payload_interrupted_write_fails_if_position_is_unknown() -> None:
+    """A write must not continue at a wrong position or start again."""
+    content = b"".join(bytes((i,)) * DEFAULT_CHUNK_SIZE for i in range(3))
+    p = payload.get_payload(LosesPosition(content))
+    writers = (PausingWriter(), PausingWriter())
+    tasks = []
+    for writer in writers:
+        tasks.append(asyncio.create_task(p.write(writer)))
+        await writer.paused.wait()
+
+    writers[0].resume.set()
+    with pytest.raises(io.UnsupportedOperation, match="Cannot restore the file"):
+        await tasks[0]
+    assert writers[0].buffer == content[:DEFAULT_CHUNK_SIZE]
+
+    writers[1].resume.set()
+    await tasks[1]
+    assert writers[1].buffer == content
 
 
 async def test_empty_bytes_payload_is_reusable() -> None:

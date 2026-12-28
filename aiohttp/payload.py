@@ -462,7 +462,9 @@ class IOBasePayload(Payload):
     _start_position: int | None = None
     # The writer which has read from the file last, and where the others continue
     _last_writer: weakref.ref[AbstractStreamWriter] | None = None
-    _positions: weakref.WeakKeyDictionary[AbstractStreamWriter, int] | None = None
+    _positions: weakref.WeakKeyDictionary[AbstractStreamWriter, int | None] | None = (
+        None
+    )
     _read_lock: "threading.Lock | None" = None  # Not a class before Python 3.13
     # _autoclose = False (inherited) - Has file handle that needs explicit closing
 
@@ -512,10 +514,13 @@ class IOBasePayload(Payload):
                 try:
                     self._positions[last_writer] = self._value.tell()
                 except (OSError, AttributeError, OverflowError):
-                    # Unknown, seek() refuses it (OverflowError: iso2022_kr text)
-                    self._positions[last_writer] = -1
+                    # Unknown (OverflowError: iso2022_kr text)
+                    self._positions[last_writer] = None
             if writer is not None and writer in self._positions:
-                self._value.seek(self._positions[writer])
+                position = self._positions[writer]
+                if position is None:
+                    raise io.UnsupportedOperation("Cannot restore the file position")
+                self._value.seek(position)
             elif writer is not None and not self._set_or_restore_start_position():
                 raise io.UnsupportedOperation("Cannot rewind the file to send it again")
         self._last_writer = None if writer is None else weakref.ref(writer)
