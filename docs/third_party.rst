@@ -309,3 +309,7 @@ ask to raise the status.
 
 - `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+
+- `aiohttp-nano-pay <https://github.com/dhyabi2/aiohttp-nano-pay>`_
+  Server middleware that answers 402 Payment Required and accepts Nano (XNO) payments
+  per request, checked against your own Nano node, with each payment usable once.
