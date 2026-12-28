@@ -721,7 +721,7 @@ class Response(StreamResponse):
     def content_length(self, value: int | None) -> None:
         raise RuntimeError("Content length is set automatically")
 
-    async def write_eof(self, data: bytes = b"") -> None:
+    async def write_eof(self, data: Byteish = b"") -> None:
         if self._eof_sent:
             return
         if self._compressed_body is None:

@@ -2659,7 +2659,9 @@ async def test_upload_tracker_writer_without_transport() -> None:
         ) -> None:
             """Accept and drop."""
 
-        async def write_eof(self, chunk: bytes = b"") -> None:
+        async def write_eof(
+            self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]" = b""
+        ) -> None:
             """Accept and drop."""
 
         async def drain(self) -> None:
