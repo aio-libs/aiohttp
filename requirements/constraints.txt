@@ -180,7 +180,7 @@ pydantic-core==2.50.5
     # via pydantic
 pyenchant==3.3.0
     # via sphinxcontrib-spelling
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   pytest
     #   rich
