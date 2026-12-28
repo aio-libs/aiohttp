@@ -2528,6 +2528,7 @@ async def test_tcp_connector_release_aborts_discarded_ssl(
 
     assert proto.abort.called is aborted
     assert proto.close.called is not aborted
+    assert not conn._acquired
     assert not conn._conns
     await conn.close()
 
@@ -2548,13 +2549,15 @@ async def test_tcp_connector_release_closes_discarded_non_ssl(
     await conn.close()
 
 
+@pytest.mark.parametrize("ssl_shutdown_timeout", (0.1, None))
 async def test_tcp_connector_release_closes_discarded_ssl_with_shutdown_timeout(
     ssl_key: ConnectionKey,
+    ssl_shutdown_timeout: float | None,
 ) -> None:
     with pytest.warns(
         DeprecationWarning, match="ssl_shutdown_timeout parameter is deprecated"
     ):
-        conn = aiohttp.TCPConnector(ssl_shutdown_timeout=0.1)
+        conn = aiohttp.TCPConnector(ssl_shutdown_timeout=ssl_shutdown_timeout)
     proto = create_mocked_conn()
     proto.payload_pending = True
     proto.upgraded = False

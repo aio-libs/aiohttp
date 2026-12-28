@@ -849,8 +849,8 @@ class BaseConnector:
                 protocol.abort()
             else:
                 protocol.close()
-            if key.is_ssl and not self._cleanup_closed_disabled:
-                self._cleanup_closed_transports.append(transport)
+                if key.is_ssl and not self._cleanup_closed_disabled:
+                    self._cleanup_closed_transports.append(transport)
             return
 
         self._conns[key].append((protocol, monotonic()))
