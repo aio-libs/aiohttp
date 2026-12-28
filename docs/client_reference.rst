@@ -258,11 +258,14 @@ The client session supports the context manager protocol for self closing.
       By default (``0``), SSL connections are aborted immediately when the
       connector is closed, without performing the shutdown handshake. During
       normal operation, SSL connections use Python's default SSL shutdown
-      behavior. Setting this to a positive value (e.g., ``0.1``) will perform
-      a graceful shutdown when closing the connector, notifying the remote
-      peer which can help prevent "connection reset" errors at the cost of
-      additional cleanup time. This timeout is passed to the underlying
-      :class:`TCPConnector` when one is created automatically.
+      behavior, except that a connection released before its response body
+      was read to the end (for example by :meth:`ClientResponse.close` or a
+      cancelled request) is aborted as well. Setting this to a positive value
+      (e.g., ``0.1``) will perform a graceful shutdown when closing the
+      connector, notifying the remote peer which can help prevent
+      "connection reset" errors at the cost of additional cleanup time. This
+      timeout is passed to the underlying :class:`TCPConnector` when one is
+      created automatically.
 
       .. versionadded:: 3.12.5
 
@@ -1364,10 +1367,12 @@ is controlled by *force_close* constructor's parameter).
       By default (``0``), SSL connections are aborted immediately when the
       connector is closed, without performing the shutdown handshake. During
       normal operation, SSL connections use Python's default SSL shutdown
-      behavior. Setting this to a positive value (e.g., ``0.1``) will perform
-      a graceful shutdown when closing the connector, notifying the remote
-      server which can help prevent "connection reset" errors at the cost of
-      additional cleanup time.
+      behavior, except that a connection released before its response body
+      was read to the end (for example by :meth:`ClientResponse.close` or a
+      cancelled request) is aborted as well. Setting this to a positive value
+      (e.g., ``0.1``) will perform a graceful shutdown when closing the
+      connector, notifying the remote server which can help prevent
+      "connection reset" errors at the cost of additional cleanup time.
 
         .. versionadded:: 3.12.5
 

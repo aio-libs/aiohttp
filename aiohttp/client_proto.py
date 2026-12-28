@@ -80,6 +80,10 @@ class ResponseHandler(BaseProtocol, DataQueue[tuple[RawResponseMessage, StreamRe
         return self._upgraded
 
     @property
+    def payload_pending(self) -> bool:
+        return self._payload is not None and not self._payload.is_eof()
+
+    @property
     def should_close(self) -> bool:
         return bool(
             self._should_close

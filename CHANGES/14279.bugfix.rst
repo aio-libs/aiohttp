@@ -1,0 +1,1 @@
+Fixed the client keeping a discarded TLS connection open for up to 30 seconds while waiting for the peer to finish the shutdown handshake.

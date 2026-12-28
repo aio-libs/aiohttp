@@ -2502,6 +2502,71 @@ async def test_tcp_connector_close_abort_ssl_when_shutdown_timeout_zero() -> Non
     proto.close.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("should_close", "payload_pending", "upgraded", "aborted"),
+    (
+        pytest.param(True, False, False, True, id="closed-by-caller"),
+        pytest.param(False, True, False, True, id="body-unread"),
+        pytest.param(False, False, False, False, id="body-complete"),
+        pytest.param(True, False, True, False, id="upgraded"),
+    ),
+)
+async def test_tcp_connector_release_aborts_discarded_ssl(
+    ssl_key: ConnectionKey,
+    should_close: bool,
+    payload_pending: bool,
+    upgraded: bool,
+    aborted: bool,
+) -> None:
+    conn = aiohttp.TCPConnector()
+    proto = create_mocked_conn()
+    proto.payload_pending = payload_pending
+    proto.upgraded = upgraded
+    conn._acquired.add(proto)
+
+    conn._release(ssl_key, proto, should_close=should_close)
+
+    assert proto.abort.called is aborted
+    assert proto.close.called is not aborted
+    assert not conn._conns
+    await conn.close()
+
+
+async def test_tcp_connector_release_closes_discarded_non_ssl(
+    key: ConnectionKey,
+) -> None:
+    conn = aiohttp.TCPConnector()
+    proto = create_mocked_conn()
+    proto.payload_pending = True
+    proto.upgraded = False
+    conn._acquired.add(proto)
+
+    conn._release(key, proto, should_close=True)
+
+    proto.close.assert_called_once()
+    proto.abort.assert_not_called()
+    await conn.close()
+
+
+async def test_tcp_connector_release_closes_discarded_ssl_with_shutdown_timeout(
+    ssl_key: ConnectionKey,
+) -> None:
+    with pytest.warns(
+        DeprecationWarning, match="ssl_shutdown_timeout parameter is deprecated"
+    ):
+        conn = aiohttp.TCPConnector(ssl_shutdown_timeout=0.1)
+    proto = create_mocked_conn()
+    proto.payload_pending = True
+    proto.upgraded = False
+    conn._acquired.add(proto)
+
+    conn._release(ssl_key, proto, should_close=True)
+
+    proto.close.assert_called_once()
+    proto.abort.assert_not_called()
+    await conn.close()
+
+
 async def test_tcp_connector_close_doesnt_abort_non_ssl_when_shutdown_timeout_zero() -> (
     None
 ):
