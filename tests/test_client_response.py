@@ -340,11 +340,41 @@ async def test_wait_for_close_skips_release_if_already_released(
         ),
     )
     response._released = True
+    response._connection = None
 
     with mock.patch.object(response, "release") as release:
         await response.wait_for_close()
 
     release.assert_not_called()
+
+
+async def test_wait_for_close_releases_if_connection_still_set(
+    session: ClientSession,
+) -> None:
+    loop = asyncio.get_running_loop()
+    url = URL("http://def-cl-resp.org")
+    response = ClientResponse(
+        "get",
+        url,
+        writer=None,
+        continue100=None,
+        timer=TimerNoop(),
+        traces=[],
+        loop=loop,
+        session=session,
+        request_headers=CIMultiDict[str](),
+        original_url=url,
+        stream_writer=mock.create_autospec(
+            AbstractStreamWriter, spec_set=True, instance=True
+        ),
+    )
+    response._released = True
+    response._connection = mock.Mock()
+
+    with mock.patch.object(response, "release") as release:
+        await response.wait_for_close()
+
+    release.assert_called_once()
 
 
 async def test_wait_released_skips_release_without_connection(

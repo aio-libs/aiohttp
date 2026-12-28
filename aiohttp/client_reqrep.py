@@ -866,7 +866,7 @@ class ClientResponse(HeadersMixin):
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) and task.cancelling():
                     raise
-        if not self._released:
+        if not self._released or self._connection is not None:
             self.release()
 
     async def _on_chunk_response_received(self, chunk: bytes) -> None:

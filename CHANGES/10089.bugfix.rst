@@ -1,1 +1,2 @@
-Stopped a successful client response from releasing its connection more than once.
+Avoided redundant release calls on successful client response connections
+-- by :user:`skynetwill`.
