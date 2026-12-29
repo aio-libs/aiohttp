@@ -840,16 +840,23 @@ class BaseConnector:
 
         if self._force_close or should_close or protocol.should_close:
             transport = protocol.transport
+            # key.is_ssl follows the request URL. An HTTP request through an
+            # HTTPS proxy still uses a TLS transport, which _close_immediately()
+            # already detects via sslcontext.
+            is_tls = key.is_ssl or (
+                transport is not None
+                and transport.get_extra_info("sslcontext") is not None
+            )
             if (
                 self._abort_ssl_on_discard
-                and key.is_ssl
+                and is_tls
                 and not protocol.upgraded
                 and (should_close or protocol.payload_pending)
             ):
                 protocol.abort()
             else:
                 protocol.close()
-                if key.is_ssl and not self._cleanup_closed_disabled:
+                if is_tls and not self._cleanup_closed_disabled:
                     self._cleanup_closed_transports.append(transport)
             return
 

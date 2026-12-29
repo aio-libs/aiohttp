@@ -2540,12 +2540,32 @@ async def test_tcp_connector_release_closes_discarded_non_ssl(
     proto = create_mocked_conn()
     proto.payload_pending = True
     proto.upgraded = False
+    proto.transport = mock.Mock()
+    proto.transport.get_extra_info.return_value = None
     conn._acquired.add(proto)
 
     conn._release(key, proto, should_close=True)
 
     proto.close.assert_called_once()
     proto.abort.assert_not_called()
+    await conn.close()
+
+
+async def test_tcp_connector_release_aborts_discarded_https_proxy(
+    key: ConnectionKey,
+) -> None:
+    conn = aiohttp.TCPConnector()
+    proto = create_mocked_conn()
+    proto.payload_pending = True
+    proto.upgraded = False
+    proto.transport = mock.Mock()
+    proto.transport.get_extra_info.return_value = mock.Mock()
+    conn._acquired.add(proto)
+
+    conn._release(key, proto, should_close=True)
+
+    proto.abort.assert_called_once()
+    proto.close.assert_not_called()
     await conn.close()
 
 
