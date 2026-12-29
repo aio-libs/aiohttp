@@ -24,7 +24,7 @@ def test_access_logger_format() -> None:
     log_format = '%T "%{ETag}o" %X {X} %%P'
     mock_logger = mock.Mock()
     access_logger = AccessLogger(mock_logger, log_format)
-    expected = '%s "%s" %%X {X} %%%s'
+    expected = '%s "%s" %%X {X} %%P'
     assert expected == access_logger._log_format
 
 
@@ -76,6 +76,25 @@ def test_access_logger_format() -> None:
                 "response_size": 42,
                 "response_status": 200,
                 "request_header": {"H1": "a", "H2": "b"},
+            },
+        ),
+        (
+            "%a %s 100%%",
+            "127.0.0.2 200 100%",
+            {"remote_address": "127.0.0.2", "response_status": 200},
+        ),
+        (
+            "%a %%P",
+            "127.0.0.2 %P",
+            {"remote_address": "127.0.0.2"},
+        ),
+        (
+            "%a %s 100%% %P",
+            "127.0.0.2 200 100% <42>",
+            {
+                "remote_address": "127.0.0.2",
+                "response_status": 200,
+                "process_id": "<42>",
             },
         ),
     ],

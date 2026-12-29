@@ -1,0 +1,3 @@
+Fixed access log formats containing the ``%%`` escape so they stop failing with
+"Error in logging" on every request; ``%%`` now renders a literal percent sign
+instead of feeding the next directive -- by :user:`dsribalaji`.
