@@ -917,13 +917,15 @@ async def test_handle_protocol(aiohttp_client: AiohttpClient) -> None:
 
 
 async def test_server_close_handshake(aiohttp_client: AiohttpClient) -> None:
-    closed = asyncio.get_running_loop().create_future()
+    closed: asyncio.Future[tuple[int | None, str | None]] = (
+        asyncio.get_running_loop().create_future()
+    )
 
     async def handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(protocols=("foo", "bar"))
         await ws.prepare(request)
         await ws.close()
-        closed.set_result(None)
+        closed.set_result((ws.close_code, ws.close_reason))
         return ws
 
     app = web.Application()
@@ -934,12 +936,13 @@ async def test_server_close_handshake(aiohttp_client: AiohttpClient) -> None:
 
     msg = await ws.receive()
     assert msg.type == WSMsgType.CLOSE
-    await ws.close()
-    await closed
+    assert ws.close_reason == ""
+    await ws.close(code=WSCloseCode.GOING_AWAY, message=b"client reply")
+    assert await closed == (WSCloseCode.GOING_AWAY, "client reply")
 
 
 async def test_client_close_handshake(aiohttp_client: AiohttpClient) -> None:
-    closed = asyncio.get_running_loop().create_future()
+    closed: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
 
     async def handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(autoclose=False, protocols=("foo", "bar"))
@@ -948,14 +951,14 @@ async def test_client_close_handshake(aiohttp_client: AiohttpClient) -> None:
         msg = await ws.receive()
         assert msg.type == WSMsgType.CLOSE
         assert not ws.closed
-        await ws.close()
+        await ws.close(code=WSCloseCode.GOING_AWAY, message=b"server reply")
         assert ws.closed
         assert ws.close_code == WSCloseCode.INVALID_TEXT  # type: ignore[unreachable]
 
         msg = await ws.receive()
         assert msg.type == WSMsgType.CLOSED
 
-        closed.set_result(None)
+        closed.set_result(ws.close_reason)
         return ws
 
     app = web.Application()
@@ -964,10 +967,12 @@ async def test_client_close_handshake(aiohttp_client: AiohttpClient) -> None:
 
     ws = await client.ws_connect("/", autoclose=False, protocols=("eggs", "bar"))
 
-    await ws.close(code=WSCloseCode.INVALID_TEXT)
+    assert await ws.close(code=WSCloseCode.INVALID_TEXT)
+    assert ws.close_code == WSCloseCode.GOING_AWAY
+    assert ws.close_reason == "server reply"
     msg = await ws.receive()
     assert msg.type == WSMsgType.CLOSED
-    await closed
+    assert await closed == ""
 
 
 async def test_server_close_handshake_server_eats_client_messages(
