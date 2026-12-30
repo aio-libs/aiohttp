@@ -6,6 +6,7 @@ import struct
 import sys
 import weakref
 import zlib
+from typing import assert_type
 from unittest import mock
 
 import pytest
@@ -290,6 +291,8 @@ def test_close_frame(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
 def test_close_frame_info(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
     parser._handle_frame(True, WSMsgType.CLOSE, b"\x03\xe912345", 0)
     res = out._buffer[0]
+    assert res.type is WSMsgType.CLOSE
+    assert_type(res.extra, str)
     assert res == WSMessageClose(data=1001, size=7, extra="12345")
 
 
