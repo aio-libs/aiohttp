@@ -978,8 +978,6 @@ async def test_server_close_handshake(aiohttp_client: AiohttpClient) -> None:
         asyncio.get_running_loop().create_future()
     )
 
-    closed = asyncio.get_running_loop().create_future()
-
     async def handler(request):
         ws = web.WebSocketResponse(protocols=("foo", "bar"))
         await ws.prepare(request)
@@ -1038,8 +1036,6 @@ async def test_server_close_handshake_does_not_rearm_heartbeat(
 
 async def test_client_close_handshake(aiohttp_client: AiohttpClient) -> None:
     closed: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()  #
-
-    closed = asyncio.get_running_loop().create_future()
 
     async def handler(request):
         ws = web.WebSocketResponse(autoclose=False, protocols=("foo", "bar"))
