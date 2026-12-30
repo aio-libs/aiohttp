@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import gzip
 import io
 import re
 import time
@@ -30,7 +31,7 @@ from aiohttp.client_middleware_digest_auth import (
 )
 from aiohttp.client_middlewares import ClientHandlerType
 from aiohttp.client_reqrep import ClientResponse
-from aiohttp.payload import BytesIOPayload, BytesPayload
+from aiohttp.payload import BytesIOPayload, BytesPayload, get_payload
 from aiohttp.web import Application, Request, Response, StreamResponse
 
 
@@ -679,14 +680,14 @@ def test_quote_escaping_functions(
 async def test_middleware_retry_on_401(
     aiohttp_server: AiohttpServer, digest_auth_mw: DigestAuthMiddleware
 ) -> None:
-    """Test that the middleware retries on 401 errors."""
-    request_count = 0
+    """Reuse the connection after the complete 401 response reaches EOF."""
+    transports: list[asyncio.Transport] = []
 
     async def handler(request: Request) -> Response:
-        nonlocal request_count
-        request_count += 1
+        assert request.transport is not None
+        transports.append(request.transport)
 
-        if request_count == 1:
+        if len(transports) == 1:
             # First request returns 401 with digest challenge
             challenge = 'Digest realm="test", nonce="abc123", qop="auth", algorithm=MD5'
             return Response(
@@ -714,7 +715,8 @@ async def test_middleware_retry_on_401(
             text_content = await resp.text()
             assert text_content == "OK"
 
-    assert request_count == 2  # Initial request + retry with auth
+    assert len(transports) == 2
+    assert transports[0] is transports[1]
 
 
 async def test_digest_auth_no_qop(
@@ -1965,18 +1967,62 @@ async def test_digest_auth_expect100_early_401_retry(
     assert request_count == 2
 
 
+class _NonSeekableStream(io.RawIOBase):
+    def __init__(self, data: bytes) -> None:
+        self._buf = io.BytesIO(data)
+
+    def read(self, size: int = -1) -> bytes:
+        return self._buf.read(size)
+
+
+async def test_digest_auth_int_rejects_forward_only_gzip(
+    digest_auth_mw: DigestAuthMiddleware,
+) -> None:
+    """Reject a gzip stream that cannot rewind after hashing."""
+    source = _NonSeekableStream(gzip.compress(b"hello"))
+    challenge = DigestAuthChallenge(realm="test", nonce="abc", qop="auth-int")
+    with gzip.GzipFile(fileobj=source, mode="rb") as stream:
+        body = get_payload(stream)
+        assert body.size is None  # ClientRequest checks size before sending the body.
+        with pytest.raises(ClientPayloadError, match="consumed request body"):
+            await digest_auth_mw._encode("POST", URL("http://host/"), body, challenge)
+
+    assert not digest_auth_mw._nonce_counts
+    assert not digest_auth_mw._in_flight_nonces
+
+
+async def test_digest_auth_rejects_forward_only_gzip_retry(
+    aiohttp_server: AiohttpServer, digest_auth_mw: DigestAuthMiddleware
+) -> None:
+    """Reject a replay when the first upload drained a forward-only gzip stream."""
+    bodies: list[bytes] = []
+
+    async def handler(request: Request) -> Response:
+        bodies.append(await request.read())
+        return Response(
+            status=401,
+            headers={
+                hdrs.WWW_AUTHENTICATE: 'Digest realm="test", nonce="abc", qop="auth"'
+            },
+        )
+
+    app = Application()
+    app.router.add_post("/", handler)
+    server = await aiohttp_server(app)
+
+    source = _NonSeekableStream(gzip.compress(b"hello"))
+    async with ClientSession(middlewares=(digest_auth_mw,)) as session:
+        with gzip.GzipFile(fileobj=source, mode="rb") as stream:
+            with pytest.raises(ClientPayloadError, match="consumed request body"):
+                await session.post(server.make_url("/"), data=stream)
+
+    assert bodies == [b"hello"]
+
+
 async def test_digest_auth_auth_int_raises_when_encode_consumes_body(
     aiohttp_server: AiohttpServer,
 ) -> None:
     """Raise ClientPayloadError if auth-int encoding consumes a non-seekable body."""
-
-    class _NonSeekableStream(io.RawIOBase):
-        def __init__(self, data: bytes) -> None:
-            self._buf = io.BytesIO(data)
-
-        def read(self, size: int = -1) -> bytes:
-            return self._buf.read(size)
-
     digest_auth_mw = DigestAuthMiddleware("user", "pass")
     release_401 = asyncio.Event()
     done_401 = asyncio.Event()

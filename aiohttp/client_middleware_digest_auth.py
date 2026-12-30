@@ -7,6 +7,7 @@ standard hash algorithms including MD5, SHA, SHA-256, SHA-512 and their session
 variants, as well as both 'auth' and 'auth-int' quality of protection (qop) options.
 """
 
+import asyncio
 import hashlib
 import itertools
 import os
@@ -21,7 +22,7 @@ from . import hdrs
 from .client_exceptions import ClientError, ClientPayloadError
 from .client_middlewares import ClientHandlerType
 from .client_reqrep import ClientRequest, ClientResponse
-from .payload import Payload
+from .payload import IOBasePayload, Payload
 
 
 class DigestAuthChallenge(TypedDict, total=False):
@@ -152,6 +153,22 @@ def parse_header_pairs(header: str) -> dict[str, str]:
             unescape_quotes(quoted_val) if quoted_val is not None else unquoted_val
         )
     return pairs
+
+
+async def _ensure_replayable(body: Payload, action: str) -> None:
+    # A stream may support tell() but fail to seek backwards only after a read.
+    # An early 401 with Expect: 100-continue may leave the body untouched.
+    if (
+        isinstance(body, IOBasePayload)
+        and body._start_position is not None
+        and not body.consumed
+    ):
+        await asyncio.to_thread(body._set_or_restore_start_position)
+    if body.consumed:
+        raise ClientPayloadError(
+            f"Cannot {action} digest authentication with a consumed request body. "
+            "Use bytes or a seekable file-like object."
+        )
 
 
 class DigestAuthMiddleware:
@@ -369,17 +386,11 @@ class DigestAuthMiddleware:
         pinned_for_body = False
         try:
             if qop == "auth-int":
-                if isinstance(
-                    body, Payload
-                ):  # will always be empty bytes unless Payload
+                if isinstance(body, Payload):
                     self._acquire_in_flight_nonce(nonce_bytes)
                     pinned_for_body = True
-                    entity_bytes = await body.as_bytes()  # Get bytes from Payload
-                    if body.consumed:
-                        raise ClientPayloadError(
-                            "Cannot encode digest authentication with a consumed "
-                            "request body. Use bytes or a seekable file-like object."
-                        )
+                    entity_bytes = await body.as_bytes()
+                    await _ensure_replayable(body, "encode")
                 else:
                     entity_bytes = body
                 entity_hash = H(entity_bytes)
@@ -611,11 +622,7 @@ class DigestAuthMiddleware:
                     # single-connection pools.
                     response.release()
                     await response.wait_for_close()
-                    if request.body.consumed:
-                        raise ClientPayloadError(
-                            "Cannot retry digest authentication with a consumed "
-                            "request body. Use bytes or a seekable file-like object."
-                        )
+                    await _ensure_replayable(request.body, "retry")
                     if request._continue is not None:
                         request._continue = request.loop.create_future()
         finally:
