@@ -22,7 +22,7 @@ docutils==0.21.2
     #   sphinx
 idna==3.22
     # via requests
-imagesize==2.0.1
+imagesize==2.0.2
     # via sphinx
 jinja2==3.1.6
     # via
