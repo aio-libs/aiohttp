@@ -49,7 +49,7 @@ class WSMessageContinuation(NamedTuple):
 class WSMessageText(NamedTuple):
     data: str
     size: int
-    extra: str | None = None
+    extra: Literal[""] = ""
     type: Literal[WSMsgType.TEXT] = WSMsgType.TEXT
 
     def json(
@@ -64,7 +64,7 @@ class WSMessageTextBytes(NamedTuple):
 
     data: bytes
     size: int
-    extra: str | None = None
+    extra: Literal[""] = ""
     type: Literal[WSMsgType.TEXT] = WSMsgType.TEXT
 
     def json(self, *, loads: Callable[[bytes], Any] = json.loads) -> Any:
@@ -75,7 +75,7 @@ class WSMessageTextBytes(NamedTuple):
 class WSMessageBinary(NamedTuple):
     data: bytes
     size: int
-    extra: str | None = None
+    extra: Literal[""] = ""
     type: Literal[WSMsgType.BINARY] = WSMsgType.BINARY
 
     def json(
@@ -88,42 +88,42 @@ class WSMessageBinary(NamedTuple):
 class WSMessagePing(NamedTuple):
     data: bytes
     size: int
-    extra: str | None = None
+    extra: Literal[""] = ""
     type: Literal[WSMsgType.PING] = WSMsgType.PING
 
 
 class WSMessagePong(NamedTuple):
     data: bytes
     size: int
-    extra: str | None = None
+    extra: Literal[""] = ""
     type: Literal[WSMsgType.PONG] = WSMsgType.PONG
 
 
 class WSMessageClose(NamedTuple):
     data: int
     size: int
-    extra: str | None = None
+    extra: str = ""
     type: Literal[WSMsgType.CLOSE] = WSMsgType.CLOSE
 
 
 class WSMessageClosing(NamedTuple):
     data: None = None
     size: int = 0
-    extra: str | None = None
+    extra: None = None
     type: Literal[WSMsgType.CLOSING] = WSMsgType.CLOSING
 
 
 class WSMessageClosed(NamedTuple):
     data: None = None
     size: int = 0
-    extra: str | None = None
+    extra: None = None
     type: Literal[WSMsgType.CLOSED] = WSMsgType.CLOSED
 
 
 class WSMessageError(NamedTuple):
     data: BaseException
     size: int = 0
-    extra: str | None = None
+    extra: None = None
     type: Literal[WSMsgType.ERROR] = WSMsgType.ERROR
 
 
