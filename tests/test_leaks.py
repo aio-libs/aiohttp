@@ -27,6 +27,13 @@ IS_PYPY = platform.python_implementation() == "PyPy"
             "check_for_request_leak.py",
             "Request leaked",
         ),
+        (
+            # Test that the error of a refused connection is not left
+            # in a reference cycle.
+            # https://github.com/aio-libs/aiohttp/pull/14059
+            "check_for_connect_error_leak.py",
+            "ClientConnectorError leaked",
+        ),
     ],
 )
 def test_leak(script: str, message: str) -> None:

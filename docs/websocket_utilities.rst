@@ -160,10 +160,11 @@ WebSocket utilities
 
    .. attribute:: extra
 
-      Additional info, :class:`str` if provided, otherwise defaults to ``None``.
+      For :attr:`WSMsgType.CLOSE` messages, this is the peer's close reason
+      as a :class:`str`, or ``""`` if the peer sent no reason.
 
-      Makes sense only for :attr:`WSMsgType.CLOSE` messages, contains
-      optional message description.
+      For ``TEXT``, ``BINARY``, ``PING`` and ``PONG`` messages, it is ``""``.
+      For ``CLOSING``, ``CLOSED`` and ``ERROR`` messages, it is ``None``.
 
    .. attribute:: type
 

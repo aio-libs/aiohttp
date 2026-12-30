@@ -1353,6 +1353,10 @@ async def test_empty_stream_reader() -> None:
     await s.wait_eof()
     assert await s.read() == b""
     assert await s.readline() == b""
+    assert await s.readuntil() == b""
+    assert await s.readuntil(b"\r\n", max_size=1) == b""
+    with pytest.raises(ValueError, match="Separator"):
+        await s.readuntil(b"")
     assert await s.readany() == b""
     assert await s.readchunk() == (b"", False)
     assert await s.readchunk() == (b"", True)
@@ -1360,6 +1364,7 @@ async def test_empty_stream_reader() -> None:
         await s.readexactly(10)
     assert s.read_nowait() == b""
     assert s.total_bytes == 0
+    assert s.total_raw_bytes == 0
 
 
 async def test_empty_stream_reader_iter_chunks() -> None:

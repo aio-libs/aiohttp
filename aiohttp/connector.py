@@ -60,12 +60,6 @@ try:
 except ImportError:
     aiofastnet = None  # type: ignore[assignment]
 
-
-if sys.version_info >= (3, 12):
-    from collections.abc import Buffer
-else:
-    Buffer = "bytes | bytearray | memoryview[int] | memoryview[bytes]"
-
 try:
     import ssl
 
@@ -118,21 +112,13 @@ async def create_connection(
             ssl_shutdown_timeout=ssl_shutdown_timeout,
         )
     else:
-        if sys.version_info >= (3, 11):  # type: ignore[unreachable]
-            return await loop.create_connection(
-                protocol_factory,
-                ssl=ssl,
-                sock=sock,
-                server_hostname=server_hostname,
-                ssl_shutdown_timeout=ssl_shutdown_timeout,
-            )
-        else:
-            return await loop.create_connection(
-                protocol_factory,
-                ssl=ssl,
-                sock=sock,
-                server_hostname=server_hostname,
-            )
+        return await loop.create_connection(  # type: ignore[unreachable]
+            protocol_factory,
+            ssl=ssl,
+            sock=sock,
+            server_hostname=server_hostname,
+            ssl_shutdown_timeout=ssl_shutdown_timeout,
+        )
 
 
 async def start_tls(
@@ -156,23 +142,14 @@ async def start_tls(
             ssl_shutdown_timeout=ssl_shutdown_timeout,
         )
     else:
-        if sys.version_info >= (3, 11):  # type: ignore[unreachable]
-            return await loop.start_tls(
-                transport,
-                protocol,
-                sslcontext,
-                server_hostname=server_hostname,
-                ssl_handshake_timeout=ssl_handshake_timeout,
-                ssl_shutdown_timeout=ssl_shutdown_timeout,
-            )
-        else:
-            return await loop.start_tls(
-                transport,
-                protocol,
-                sslcontext,
-                server_hostname=server_hostname,
-                ssl_handshake_timeout=ssl_handshake_timeout,
-            )
+        return await loop.start_tls(  # type: ignore[unreachable]
+            transport,
+            protocol,
+            sslcontext,
+            server_hostname=server_hostname,
+            ssl_handshake_timeout=ssl_handshake_timeout,
+            ssl_shutdown_timeout=ssl_shutdown_timeout,
+        )
 
 
 class Connection:
@@ -1000,7 +977,6 @@ class TCPConnector(BaseConnector):
                            This parameter allowed for a clean SSL shutdown by
                            notifying the remote peer of connection closure,
                            while avoiding excessive delays during connector cleanup.
-                           Note: Only takes effect on Python 3.11+.
     """
 
     allowed_protocol_schema_set = HIGH_LEVEL_SCHEMA_SET | frozenset({"tcp"})
@@ -1076,7 +1052,6 @@ class TCPConnector(BaseConnector):
         self._socket_factory = socket_factory
         self._ssl_shutdown_timeout: float | None
 
-        # Handle ssl_shutdown_timeout with warning for Python < 3.11
         if ssl_shutdown_timeout is sentinel:
             self._ssl_shutdown_timeout = 0
         else:
@@ -1086,17 +1061,6 @@ class TCPConnector(BaseConnector):
                 DeprecationWarning,
                 stacklevel=2,
             )
-            if (
-                sys.version_info < (3, 11)
-                and ssl_shutdown_timeout is not None
-                and ssl_shutdown_timeout != 0
-            ):
-                warnings.warn(
-                    f"ssl_shutdown_timeout={ssl_shutdown_timeout} is ignored on Python < 3.11; "
-                    "only ssl_shutdown_timeout=0 is supported. The timeout will be ignored.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
             self._ssl_shutdown_timeout = ssl_shutdown_timeout
 
     async def close(self, *, abort_ssl: bool = False) -> None:
@@ -1367,12 +1331,7 @@ class TCPConnector(BaseConnector):
                     loop=self._loop,
                     socket_factory=self._socket_factory,
                 )
-                # Add ssl_shutdown_timeout for Python 3.11+ when SSL is used
-                if (
-                    kwargs.get("ssl")
-                    and self._ssl_shutdown_timeout
-                    and sys.version_info >= (3, 11)
-                ):
+                if kwargs.get("ssl") and self._ssl_shutdown_timeout:
                     kwargs["ssl_shutdown_timeout"] = self._ssl_shutdown_timeout
                 return await create_connection(self._loop, *args, **kwargs, sock=sock)
         except cert_errors as exc:
@@ -1383,59 +1342,6 @@ class TCPConnector(BaseConnector):
             if exc.errno is None and isinstance(exc, asyncio.TimeoutError):
                 raise
             raise client_error(req.connection_key, exc) from exc
-
-    def _warn_about_tls_in_tls(
-        self,
-        underlying_transport: asyncio.Transport,
-        req: ClientRequest,
-    ) -> None:
-        """Issue a warning if the requested URL has HTTPS scheme."""
-        if req.url.scheme != "https":
-            return
-
-        # TLS-in-TLS only applies when the proxy itself is HTTPS.
-        # When the proxy is HTTP, start_tls upgrades a plain TCP connection,
-        # which is standard TLS and works on all event loops and Python versions.
-        if req.proxy is None or req.proxy.scheme != "https":
-            return
-
-        # Check if uvloop is being used, which supports TLS in TLS,
-        # otherwise assume that asyncio's native transport is being used.
-        if type(underlying_transport).__module__.startswith("uvloop"):
-            return
-
-        # Check if aiofastnet is being used, which supports TLS in TLS
-        if aiofastnet is not None:
-            return
-
-        # Support in asyncio was added in Python 3.11 (bpo-44011)
-        asyncio_supports_tls_in_tls = sys.version_info >= (3, 11) or getattr(  # type: ignore[unreachable]
-            underlying_transport,
-            "_start_tls_compatible",
-            False,
-        )
-
-        if asyncio_supports_tls_in_tls:
-            return
-
-        warnings.warn(
-            "An HTTPS request is being sent through an HTTPS proxy. "
-            "This support for TLS in TLS is known to be disabled "
-            "in the stdlib asyncio. This is why you'll probably see "
-            "an error in the log below.\n\n"
-            "It is possible to enable it via monkeypatching. "
-            "For more details, see:\n"
-            "* https://bugs.python.org/issue37179\n"
-            "* https://github.com/python/cpython/pull/28073\n\n"
-            "You can temporarily patch this as follows:\n"
-            "* https://docs.aiohttp.org/en/stable/client_advanced.html#proxy-support\n"
-            "* https://github.com/aio-libs/aiohttp/discussions/6044\n",
-            RuntimeWarning,
-            source=self,
-            # Why `4`? At least 3 of the calls in the stack originate
-            # from the methods in this class.
-            stacklevel=3,
-        )
 
     async def _start_tls_connection(
         self,
@@ -1457,8 +1363,7 @@ class TCPConnector(BaseConnector):
                 timeout.sock_connect, ceil_threshold=timeout.ceil_threshold
             ):
                 try:
-                    # ssl_shutdown_timeout is only available in Python 3.11+
-                    if sys.version_info >= (3, 11) and self._ssl_shutdown_timeout:
+                    if self._ssl_shutdown_timeout:
                         tls_transport = await start_tls(
                             self._loop,
                             underlying_transport,
@@ -1580,45 +1485,52 @@ class TCPConnector(BaseConnector):
 
         last_exc: Exception | None = None
         addr_infos = self._convert_hosts_to_addr_infos(hosts)
-        while addr_infos:
-            # Strip trailing dots, certificates contain FQDN without dots.
-            # See https://github.com/aio-libs/aiohttp/issues/3636
-            server_hostname = (
-                (req.server_hostname or host).rstrip(".") if sslcontext else None
-            )
-
-            try:
-                transp, proto = await self._wrap_create_connection(
-                    self._factory,
-                    timeout=timeout,
-                    ssl=sslcontext,
-                    addr_infos=addr_infos,
-                    server_hostname=server_hostname,
-                    req=req,
-                    client_error=client_error,
+        try:
+            while addr_infos:
+                # Strip trailing dots, certificates contain FQDN without dots.
+                # See https://github.com/aio-libs/aiohttp/issues/3636
+                server_hostname = (
+                    (req.server_hostname or host).rstrip(".") if sslcontext else None
                 )
-            except (ClientConnectorError, asyncio.TimeoutError) as exc:
-                last_exc = exc
-                aiohappyeyeballs.pop_addr_infos_interleave(addr_infos, self._interleave)
-                continue
 
-            if req.is_ssl() and fingerprint:
                 try:
-                    fingerprint.check(transp)
-                except ServerFingerprintMismatch as exc:
-                    transp.close()
-                    if not self._cleanup_closed_disabled:
-                        self._cleanup_closed_transports.append(transp)
+                    transp, proto = await self._wrap_create_connection(
+                        self._factory,
+                        timeout=timeout,
+                        ssl=sslcontext,
+                        addr_infos=addr_infos,
+                        server_hostname=server_hostname,
+                        req=req,
+                        client_error=client_error,
+                    )
+                except (ClientConnectorError, TimeoutError) as exc:
                     last_exc = exc
-                    # Remove the bad peer from the list of addr_infos
-                    sock: socket.socket = transp.get_extra_info("socket")
-                    bad_peer = sock.getpeername()
-                    aiohappyeyeballs.remove_addr_infos(addr_infos, bad_peer)
+                    aiohappyeyeballs.pop_addr_infos_interleave(
+                        addr_infos, self._interleave
+                    )
                     continue
 
-            return transp, proto
-        assert last_exc is not None
-        raise last_exc
+                if req.is_ssl() and fingerprint:
+                    try:
+                        fingerprint.check(transp)
+                    except ServerFingerprintMismatch as exc:
+                        transp.close()
+                        if not self._cleanup_closed_disabled:
+                            self._cleanup_closed_transports.append(transp)
+                        last_exc = exc
+                        # Remove the bad peer from the list of addr_infos
+                        sock: socket.socket = transp.get_extra_info("socket")
+                        bad_peer = sock.getpeername()
+                        aiohappyeyeballs.remove_addr_infos(addr_infos, bad_peer)
+                        continue
+
+                return transp, proto
+            assert last_exc is not None
+            raise last_exc
+        finally:
+            # The traceback of last_exc references this frame, so clear it on
+            # every way out (raise, return or cancellation) to avoid a cycle.
+            last_exc = None
 
     async def _create_proxy_connection(
         self, req: ClientRequest, traces: list["Trace"], timeout: "ClientTimeout"
@@ -1631,8 +1543,6 @@ class TCPConnector(BaseConnector):
         )
 
         if req.is_ssl():
-            self._warn_about_tls_in_tls(transport, req)
-
             # For HTTPS requests over HTTP proxy
             # we must notify proxy to tunnel connection
             # so we send CONNECT command:

@@ -6,7 +6,6 @@ import hashlib
 import json
 import socket
 import struct
-import sys
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from types import SimpleNamespace
@@ -26,16 +25,10 @@ from aiohttp import (
     web,
 )
 from aiohttp._websocket.models import WS_DEFLATE_TRAILING, WSMessageBinary
-from aiohttp._websocket.reader import WebSocketDataQueue
 from aiohttp.client_proto import ResponseHandler
 from aiohttp.client_ws import ClientWSTimeout
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE
 from aiohttp.http import WS_KEY, WebSocketError, WSCloseCode
-
-if sys.version_info >= (3, 11):
-    import asyncio as async_timeout
-else:
-    import async_timeout
 
 
 @contextlib.asynccontextmanager
@@ -78,10 +71,6 @@ async def _accept_ws(
         b"Connection: Upgrade\r\n"
         b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n"
     )
-
-
-class PatchableWebSocketDataQueue(WebSocketDataQueue):
-    """A WebSocketDataQueue that can be patched."""
 
 
 async def test_stashed_frames_survive_connection_loss(
@@ -847,7 +836,7 @@ async def test_recv_timeout(aiohttp_client: AiohttpClient) -> None:
     await resp.send_str("ask")
 
     with pytest.raises(asyncio.TimeoutError):
-        async with async_timeout.timeout(0.01):
+        async with asyncio.timeout(0.01):
             await resp.receive()
 
     await resp.close()
@@ -1157,34 +1146,53 @@ async def test_heartbeat_no_pong_concurrent_receive(
     async def handler(request: web.Request) -> NoReturn:
         nonlocal ping_received
         ws = web.WebSocketResponse(autoping=False)
-        with mock.patch(
-            "aiohttp.web_ws.WebSocketDataQueue", PatchableWebSocketDataQueue
-        ):
-            await ws.prepare(request)
+        await ws.prepare(request)
         msg = await ws.receive()
         ping_received = msg.type is aiohttp.WSMsgType.PING
-        with mock.patch.object(
-            ws._reader, "feed_eof", autospec=True, spec_set=True, return_value=None
-        ):
-            await asyncio.sleep(10.0)
+        await asyncio.sleep(10.0)
         assert False
 
     app = web.Application()
     app.router.add_route("GET", "/", handler)
 
-    with mock.patch("aiohttp.client.WebSocketDataQueue", PatchableWebSocketDataQueue):
-        client = await aiohttp_client(app)
-        resp = await client.ws_connect("/", heartbeat=0.1)
-    with mock.patch.object(
-        resp._reader, "feed_eof", autospec=True, spec_set=True, return_value=None
-    ):
-        # Connection should be closed roughly after 1.5x heartbeat.
-        msg = await resp.receive(5.0)
-        assert ping_received
-        assert resp.close_code is WSCloseCode.ABNORMAL_CLOSURE
-        assert msg.type is WSMsgType.ERROR
-        assert isinstance(msg.data, ServerTimeoutError)
-        assert str(msg.data) == "No PONG received after 0.05 seconds"
+    client = await aiohttp_client(app)
+    resp = await client.ws_connect("/", heartbeat=0.1)
+    # Connection should be closed roughly after 1.5x heartbeat.
+    msg = await resp.receive(5.0)
+    assert ping_received
+    assert resp.close_code is WSCloseCode.ABNORMAL_CLOSURE
+    assert msg.type is WSMsgType.ERROR
+    assert isinstance(msg.data, ServerTimeoutError)
+    assert str(msg.data) == "No PONG received after 0.05 seconds"
+
+
+async def test_close_handshake_does_not_rearm_heartbeat(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.receive()
+        return ws
+
+    app = web.Application()
+    app.router.add_route("GET", "/", handler)
+    client = await aiohttp_client(app)
+
+    resp = await client.ws_connect("/", heartbeat=55)
+    original_heartbeat = resp._heartbeat_cb
+    await resp.close()
+    await client.close()
+
+    assert original_heartbeat is not None
+    assert original_heartbeat.cancelled()
+    assert resp.closed
+    assert resp.close_code == WSCloseCode.OK
+    assert resp._heartbeat_cb is None
+    assert resp._pong_response_cb is None
+    assert resp._ping_task is None
+    assert resp._heartbeat_reset_handle is None
+    assert not resp._need_heartbeat_reset
 
 
 async def test_close_websocket_while_ping_inflight(
@@ -1227,7 +1235,7 @@ async def test_close_websocket_while_ping_inflight(
             raise
 
     with mock.patch.object(resp._writer, "send_frame", delayed_send_frame):
-        async with async_timeout.timeout(1):
+        async with asyncio.timeout(1):
             await ping_started
 
     await resp.close()
@@ -1924,7 +1932,7 @@ async def test_data_discarded_after_protocol_error(
             assert protocol is not None
 
             # The drain only completes if the client read it all.
-            async with async_timeout.timeout(10):
+            async with asyncio.timeout(10):
                 await flooded.wait()
 
             # Nothing the peer sent after the error was kept.
@@ -1979,7 +1987,7 @@ async def test_tail_bounded_while_a_trace_callback_suspends(
         # bound fires; an unbounded buffer never pauses, so let that case fall
         # through to the assertion below rather than raising from here.
         with contextlib.suppress(asyncio.TimeoutError):
-            async with async_timeout.timeout(5):
+            async with asyncio.timeout(5):
                 await paused.wait()
 
     trace.on_request_end.append(on_request_end)

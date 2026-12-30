@@ -1,0 +1,4 @@
+Fixed multipart reading failing with an ``AssertionError`` when a form began
+with a ``_charset_`` field and its boundary was longer than 28 characters, and
+the ``_charset_`` value being truncated when it arrived split across reads
+-- by :user:`Dreamsorcerer`.

@@ -1,0 +1,3 @@
+Fixed :py:meth:`~aiohttp.web.WebSocketResponse.set_max_msg_size` failing to
+reject a very large message in progress when using the Cython reader
+-- by :user:`Dreamsorcerer`.

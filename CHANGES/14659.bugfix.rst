@@ -1,0 +1,3 @@
+Fixed :meth:`~aiohttp.BodyPartReader.read_chunk` emitting a ``DeprecationWarning``
+about ``unread_data()`` when the data of a part arrived in pieces
+-- by :user:`Dreamsorcerer`.

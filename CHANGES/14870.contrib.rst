@@ -1,0 +1,3 @@
+Pull requests labeled ``pr-unfinished`` now receive a stale warning after
+270 days of inactivity and close automatically after another 90 days
+without activity -- by :user:`Dreamsorcerer`.

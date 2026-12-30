@@ -1,0 +1,1 @@
+Fixed ``WebSocketResponse.set_max_msg_size`` failing to reject immediately when the limit was lowered between fragments -- by :user:`Dreamsorcerer`.
