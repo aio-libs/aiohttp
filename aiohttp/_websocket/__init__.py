@@ -21,11 +21,14 @@ if os.environ.get("AIOHTTP_NO_EXTENSIONS"):
         from . import reader
     del _reader_py
 else:
-    # The compiled reader imports its mypyc helper module from C code, so
-    # static bundlers such as PyInstaller cannot see the dependency and
-    # leave reader__mypyc out of the bundle, breaking `import aiohttp`
-    # in frozen applications. Import it explicitly so it is picked up.
-    # It does not exist in pure-Python installs, hence the guard.
+    # The compiled reader imports its mypyc helper module and _wrbase
+    # from C code, so static bundlers such as PyInstaller cannot see
+    # those dependencies and leave them out of the bundle, breaking
+    # `import aiohttp` in frozen applications. Import them explicitly
+    # so they are picked up. reader__mypyc does not exist in
+    # pure-Python installs, hence the guard around it.
+    from . import _wrbase  # noqa: F401
+
     try:
         from . import reader__mypyc  # noqa: F401  # type: ignore[attr-defined]
     except ImportError:
