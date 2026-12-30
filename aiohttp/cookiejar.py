@@ -777,6 +777,11 @@ class CookieJar(AbstractCookieJar):
     ) -> _MorselEntry:
         """Build the morsel to send with its length in the Cookie header."""
         morsel = self._build_morsel(cookie)
+        if not self._limits_enabled:
+            # The length only serves the limits. These cookies skip the
+            # storage check, so an unencodable one is left for the writer to
+            # report instead of failing here.
+            return morsel, 0, jar_key + (name,)
         length = _encoded_length(f"{morsel.key}={morsel.coded_value}")
         assert length is not None  # Checked before storing.
         return morsel, length, jar_key + (name,)

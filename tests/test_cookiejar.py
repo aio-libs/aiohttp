@@ -2425,6 +2425,17 @@ def test_filter_cookies_per_request_limits_can_be_raised() -> None:
     assert set(filtered) == {"session", "sessionC1", "sessionC2", "sessionC3"}
 
 
+def test_filter_cookies_limits_disabled_tolerates_unencodable_cookie() -> None:
+    """With the limits off, an unencodable cookie is passed to the writer."""
+    jar = CookieJar(limits_enabled=False)
+    url = URL("https://app.example.com/")
+    jar.update_cookies({"good": "v", "bad": "\ud800"}, url)
+
+    filtered = jar.filter_cookies(url)
+
+    assert set(filtered) == {"good", "bad"}
+
+
 def test_filter_cookies_per_request_limits_can_be_disabled() -> None:
     """Every cookie is sent when the per-request limits are turned off."""
     jar = CookieJar(limits_enabled=False)
