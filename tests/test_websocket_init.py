@@ -1,5 +1,6 @@
 import importlib
 import os
+import subprocess
 import sys
 from unittest import mock
 
@@ -23,22 +24,41 @@ def test_no_extensions_without_reader_py_falls_back(
     """AIOHTTP_NO_EXTENSIONS must not fail when reader.py is not on disk.
 
     This is the PyInstaller bundle case: only the compiled reader ships,
-    so the package init falls back to importing it normally. The cached
-    reader is evicted first so the fallback import itself is exercised;
-    without it, the reload would leave no reader attribute behind.
+    so the package init falls back to importing it normally. The reader
+    attribute is evicted first so the fallback import itself is what
+    restores it; without the fallback, the reload would leave no reader
+    attribute behind. The compiled reader cannot be evicted from
+    sys.modules and re-imported in-process, so a fresh interpreter
+    below proves the same path from a clean import.
     """
     assert not _exists_without_reader_py("/nonexistent/reader.py")
     assert _exists_without_reader_py(__file__)
     monkeypatch.setenv("AIOHTTP_NO_EXTENSIONS", "1")
-    monkeypatch.delitem(sys.modules, "aiohttp._websocket.reader", raising=False)
     monkeypatch.delattr(websocket_pkg, "reader", raising=False)
     try:
         with mock.patch.object(os.path, "exists", _exists_without_reader_py):
             importlib.reload(websocket_pkg)
-        assert websocket_pkg.reader is sys.modules["aiohttp._websocket.reader"]
-        assert websocket_pkg.reader is not reader_module
+        assert websocket_pkg.reader is reader_module
     finally:
         monkeypatch.delenv("AIOHTTP_NO_EXTENSIONS", raising=False)
-        sys.modules["aiohttp._websocket.reader"] = reader_module
-        websocket_pkg.reader = reader_module
         importlib.reload(websocket_pkg)
+
+
+def test_no_extensions_without_reader_py_fresh_import() -> None:
+    """A fresh interpreter must import aiohttp without reader.py on disk."""
+    code = (
+        "import os, sys\n"
+        "_real_exists = os.path.exists\n"
+        "os.path.exists = lambda p: False if str(p).endswith('reader.py')"
+        " else _real_exists(p)\n"
+        "os.environ['AIOHTTP_NO_EXTENSIONS'] = '1'\n"
+        "import aiohttp._websocket as pkg\n"
+        "assert pkg.reader is sys.modules['aiohttp._websocket.reader']\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
