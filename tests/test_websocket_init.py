@@ -7,6 +7,14 @@ import pytest
 
 import aiohttp._websocket as websocket_pkg
 
+_real_exists = os.path.exists
+
+
+def _exists_without_reader_py(path: str) -> bool:
+    if path.endswith("reader.py"):
+        return False
+    return _real_exists(path)
+
 
 def test_no_extensions_without_reader_py_falls_back(
     monkeypatch: pytest.MonkeyPatch,
@@ -16,16 +24,11 @@ def test_no_extensions_without_reader_py_falls_back(
     This is the PyInstaller bundle case: only the compiled reader ships,
     so the package init falls back to importing it normally.
     """
+    assert not _exists_without_reader_py("/nonexistent/reader.py")
+    assert _exists_without_reader_py(__file__)
     monkeypatch.setenv("AIOHTTP_NO_EXTENSIONS", "1")
-    real_exists = os.path.exists
-
-    def fake_exists(path: str) -> bool:
-        if path.endswith("reader.py"):
-            return False
-        return real_exists(path)
-
     try:
-        with mock.patch.object(os.path, "exists", fake_exists):
+        with mock.patch.object(os.path, "exists", _exists_without_reader_py):
             importlib.reload(websocket_pkg)
         assert websocket_pkg.reader is sys.modules["aiohttp._websocket.reader"]
     finally:
