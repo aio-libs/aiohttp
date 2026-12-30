@@ -1,2 +1,0 @@
-Narrowed the type of :attr:`aiohttp.WSMessage.extra` based on the WebSocket message type.
-The ``extra`` argument now defaults to ``""`` when constructing close, text, binary, ping or pong messages -- by :user:`Dreamsorcerer`.
