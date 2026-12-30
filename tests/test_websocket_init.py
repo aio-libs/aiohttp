@@ -44,6 +44,9 @@ def test_no_extensions_without_reader_py_falls_back(
         importlib.reload(websocket_pkg)
 
 
+@pytest.mark.skipif(
+    sys.platform in ("android", "ios"), reason="subprocess not supported"
+)
 def test_no_extensions_without_reader_py_fresh_import() -> None:
     """A fresh interpreter must import aiohttp without reader.py on disk."""
     code = (
