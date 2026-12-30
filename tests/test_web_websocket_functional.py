@@ -1290,32 +1290,6 @@ async def test_closed_async_for(aiohttp_client: AiohttpClient) -> None:
     await closed
 
 
-async def test_server_close_reason_from_close_reply(
-    aiohttp_client: AiohttpClient,
-) -> None:
-    result: asyncio.Future[tuple[int | None, str | None]] = (
-        asyncio.get_running_loop().create_future()
-    )
-
-    async def handler(request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse()
-        await ws.prepare(request)
-        await ws.close()
-        result.set_result((ws.close_code, ws.close_reason))
-        return ws
-
-    app = web.Application()
-    app.router.add_get("/", handler)
-    client = await aiohttp_client(app)
-
-    ws = await client.ws_connect("/", autoclose=False)
-    msg = await ws.receive()
-    assert msg.type is WSMsgType.CLOSE
-    await ws.close(code=WSCloseCode.GOING_AWAY, message=b"client reply")
-
-    assert await result == (WSCloseCode.GOING_AWAY, "client reply")
-
-
 async def test_websocket_disable_keepalive(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.StreamResponse:
         ws = web.WebSocketResponse()

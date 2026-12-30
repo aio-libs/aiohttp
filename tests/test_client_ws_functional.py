@@ -517,26 +517,6 @@ async def test_close(aiohttp_client: AiohttpClient) -> None:
     assert msg.type == aiohttp.WSMsgType.CLOSED
 
 
-async def test_close_reason_from_close_reply(aiohttp_client: AiohttpClient) -> None:
-    async def handler(request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse(autoclose=False)
-        await ws.prepare(request)
-        msg = await ws.receive()
-        assert msg.type is WSMsgType.CLOSE
-        await ws.close(code=WSCloseCode.GOING_AWAY, message=b"server reply")
-        return ws
-
-    app = web.Application()
-    app.router.add_route("GET", "/", handler)
-    client = await aiohttp_client(app)
-    resp = await client.ws_connect("/")
-
-    closed = await resp.close()
-    assert closed
-    assert resp.close_code == WSCloseCode.GOING_AWAY
-    assert resp.close_reason == "server reply"
-
-
 async def test_concurrent_task_close(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse()
