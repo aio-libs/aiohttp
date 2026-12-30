@@ -78,25 +78,6 @@ def test_access_logger_format() -> None:
                 "request_header": {"H1": "a", "H2": "b"},
             },
         ),
-        (
-            "%a %s 100%%",
-            "127.0.0.2 200 100%",
-            {"remote_address": "127.0.0.2", "response_status": 200},
-        ),
-        (
-            "%a %%P",
-            "127.0.0.2 %P",
-            {"remote_address": "127.0.0.2"},
-        ),
-        (
-            "%a %s 100%% %P",
-            "127.0.0.2 200 100% <42>",
-            {
-                "remote_address": "127.0.0.2",
-                "response_status": 200,
-                "process_id": "<42>",
-            },
-        ),
     ],
 )
 def test_access_logger_atoms(
@@ -135,6 +116,58 @@ def test_access_logger_atoms(
     access_logger = AccessLogger(mock_logger, log_format)
     request = mock.Mock(
         headers={"H1": "a", "H2": "b"},
+        method="GET",
+        path_qs="/path",
+        version=aiohttp.HttpVersion(1, 1),
+        remote="127.0.0.2",
+    )
+    response = mock.Mock(headers={}, body_length=42, status=200)
+    access_logger.log(request, response, 3.1415926)
+    assert not mock_logger.exception.called, mock_logger.exception.call_args
+
+    mock_logger.info.assert_called_with(expected, extra=extra)
+
+
+@pytest.mark.parametrize(
+    "log_format,expected,extra",
+    [
+        (
+            "%a %s 100%%",
+            "127.0.0.2 200 100%",
+            {"remote_address": "127.0.0.2", "response_status": 200},
+        ),
+        (
+            "%a %%P",
+            "127.0.0.2 %P",
+            {"remote_address": "127.0.0.2"},
+        ),
+        (
+            "%a %s 100%% %P",
+            "127.0.0.2 200 100% <42>",
+            {
+                "remote_address": "127.0.0.2",
+                "response_status": 200,
+                "process_id": "<42>",
+            },
+        ),
+        (
+            "%a\x00",
+            "127.0.0.2\x00",
+            {"remote_address": "127.0.0.2"},
+        ),
+    ],
+)
+def test_access_logger_percent_escape(
+    monkeypatch: pytest.MonkeyPatch,
+    log_format: str,
+    expected: str,
+    extra: dict[str, object],
+) -> None:
+    monkeypatch.setattr("os.getpid", lambda: 42)
+    mock_logger = mock.Mock()
+    access_logger = AccessLogger(mock_logger, log_format)
+    request = mock.Mock(
+        headers={},
         method="GET",
         path_qs="/path",
         version=aiohttp.HttpVersion(1, 1),
