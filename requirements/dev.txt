@@ -98,7 +98,7 @@ idna==3.22
     #   requests
     #   trustme
     #   yarl
-imagesize==2.0.1
+imagesize==2.0.2
     # via sphinx
 iniconfig==2.3.1
     # via pytest
