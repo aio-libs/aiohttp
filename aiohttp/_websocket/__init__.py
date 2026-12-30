@@ -8,9 +8,7 @@ import sys
 if os.environ.get("AIOHTTP_NO_EXTENSIONS"):
     _reader_py = os.path.join(os.path.dirname(__file__), "reader.py")
     if os.path.exists(_reader_py):
-        _spec = importlib.util.spec_from_file_location(
-            f"{__name__}.reader", _reader_py
-        )
+        _spec = importlib.util.spec_from_file_location(f"{__name__}.reader", _reader_py)
         assert _spec is not None and _spec.loader is not None
         reader = importlib.util.module_from_spec(_spec)
         sys.modules[_spec.name] = reader
