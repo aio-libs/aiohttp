@@ -1555,21 +1555,22 @@ Response object
          be overwritten. Only the last cookie with a given name will be
          accessible via this attribute.
 
-         To access all cookies, including duplicates with the same name,
-         use :meth:`response.headers.getall('Set-Cookie') <multidict.MultiDictProxy.getall>`.
+         To read each ``Set-Cookie`` field separately, including cookies
+         with the same name, use :attr:`raw_headers`.
 
          At most 50 valid ``Set-Cookie`` fields are parsed, here and for the
          session's cookie jar.
 
    .. attribute:: headers
 
-      A case-insensitive multidict proxy with HTTP headers of
-      response, :class:`~multidict.CIMultiDictProxy`.
+      A read-only, case-insensitive mapping of response headers.
+      Iteration yields each header name once, in order of first appearance.
+      ``len(response.headers)`` counts distinct names.
 
    .. attribute:: raw_headers
 
-      Unmodified HTTP headers of response as unconverted bytes, a sequence of
-      ``(key, value)`` pairs.
+      A sequence of ``(name, value)`` byte pairs that preserves the original
+      spelling and order of all response headers, including repeated fields.
 
    .. attribute:: links
 
