@@ -245,14 +245,14 @@ and :ref:`aiohttp-web-signals` handlers.
 
    .. attribute:: headers
 
-      A case-insensitive multidict proxy with all headers.
-
-      Read-only :class:`~multidict.CIMultiDictProxy` property.
+      A read-only, case-insensitive mapping of request headers.
+      Iteration yields each header name once, in order of first appearance.
+      ``len(request.headers)`` counts distinct names.
 
    .. attribute:: raw_headers
 
-      HTTP headers of response as unconverted bytes, a sequence of
-      ``(key, value)`` pairs.
+      A sequence of ``(name, value)`` byte pairs that preserves the original
+      spelling and order of all request headers, including repeated fields.
 
    .. attribute:: keep_alive
 

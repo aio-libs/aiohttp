@@ -222,8 +222,8 @@ between multiple requests::
 Response Headers and Cookies
 ----------------------------
 
-We can view the server's response :attr:`ClientResponse.headers` using
-a :class:`~multidict.CIMultiDictProxy`::
+:attr:`ClientResponse.headers` provides a read-only mapping of the server's
+response headers::
 
     assert resp.headers == {
         'ACCESS-CONTROL-ALLOW-ORIGIN': '*',
@@ -233,13 +233,9 @@ a :class:`~multidict.CIMultiDictProxy`::
         'CONTENT-LENGTH': '331',
         'CONNECTION': 'keep-alive'}
 
-The dictionary is special, though: it's made just for HTTP
-headers. According to `RFC 7230
-<http://tools.ietf.org/html/rfc7230#section-3.2>`_, HTTP Header names
-are case-insensitive. It also supports multiple values for the same
-key as HTTP protocol does.
-
-So, we can access the headers using any capitalization we want::
+Header names are case-insensitive (:rfc:`9110#section-5.1`). If the
+server sends both ``X-Foo: 1`` and ``x-foo: 2``, iterating over the headers
+yields ``X-Foo`` once. We can look up a header using any capitalization::
 
     assert resp.headers['Content-Type'] == 'application/json'
 

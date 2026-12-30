@@ -1,0 +1,2 @@
+Raised the minimum supported version of ``multidict`` to 7.1.0
+-- by :user:`Dreamsorcerer`.

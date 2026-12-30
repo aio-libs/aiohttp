@@ -917,6 +917,17 @@ def test_headers_split_field(parser: HttpRequestParser) -> None:
     assert not msg.upgrade
 
 
+def test_mixed_case_header_names(parser: HttpRequestParser) -> None:
+    text = b"GET / HTTP/1.1\r\nx-Foo: 1\r\nHost: a\r\nX-FOO: 2\r\n\r\n"
+    messages, _, _ = parser.feed_data(text)
+    headers = messages[0][0].headers
+
+    assert list(headers) == ["x-Foo", "Host"]
+    assert len(headers) == 2
+    assert list(headers.items()) == [("x-Foo", "1, 2"), ("Host", "a")]
+    assert headers["x-foo"] == "1, 2"
+
+
 def test_parse_headers_multi(parser: HttpRequestParser) -> None:
     text = (
         b"GET /test HTTP/1.1\r\nHost: a\r\n"
