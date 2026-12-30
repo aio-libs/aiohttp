@@ -92,6 +92,7 @@ API. If only the query string is signed, use :attr:`yarl.URL.raw_query_string`.
 
     Signing the body reads all of it into memory. Don't use this with a file that can't be
     rewound, such as a pipe: it is read to make the signature, and then an empty body is sent.
+    With ``compress``, the signature covers the body before it is compressed.
 
 Server-side Request Forgery Protection
 --------------------------------------
