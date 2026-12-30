@@ -1,2 +1,0 @@
-Request and response headers now yield and count each name once,
-even when its capitalization varies -- by :user:`Dreamsorcerer`.
