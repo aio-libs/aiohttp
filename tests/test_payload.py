@@ -1367,6 +1367,35 @@ async def test_text_io_payload_multi_chunk_stateful_encoding() -> None:
     assert bytes(writer.buffer) == content.encode("iso-2022-jp")
 
 
+async def test_text_io_payload_held_back_character() -> None:
+    """A codec that holds back a character must not end the write early."""
+    content = "\u304b"
+    tiop = payload.TextIOPayload(io.StringIO(content), encoding="shift_jis_2004")
+    writer = BufferWriter()
+    await tiop.write(writer)
+    assert bytes(writer.buffer) == content.encode("shift_jis_2004")
+
+
+async def test_text_io_payload_crlf_not_short(tmp_path: Path) -> None:
+    """Newline translation shortens the body, so no length may be advertised."""
+    crlf_file = tmp_path / "crlf.txt"
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, crlf_file.write_bytes, b"a\r\nb\r\nc\r\n")
+
+    def open_file() -> TextIO:
+        return open(crlf_file)
+
+    f = await loop.run_in_executor(None, open_file)
+    try:
+        tiop = payload.TextIOPayload(f)
+        assert tiop.size is None
+        writer = BufferWriter()
+        await tiop.write(writer)
+        assert bytes(writer.buffer) == b"a\nb\nc\n"
+    finally:
+        await loop.run_in_executor(None, f.close)
+
+
 async def test_text_io_payload_reencode_not_truncated(tmp_path: Path) -> None:
     """Re-encoding to a wider form must not be truncated to the on-disk size."""
     latin1_file = tmp_path / "latin1.txt"

@@ -779,6 +779,18 @@ class TextIOPayload(IOBasePayload):
         encoder, self._encoder = self._encoder, None
         return encoder.encode("", final=True)
 
+    def _read_encoded(self, size: int) -> bytes:
+        """Read until there are encoded bytes to write, or the stream ends.
+
+        A stateful codec can hold back a character that may combine with the
+        next one, so a non-empty read can encode to nothing. Returning that
+        would end the write loop early, so read on and flush at real EOF.
+        """
+        while text := self._value.read(size):
+            if data := self._encode(text):
+                return data
+        return self._encode("")
+
     def _read_and_available_len(
         self, remaining_content_len: int | None
     ) -> tuple[int | None, bytes]:
@@ -808,13 +820,11 @@ class TextIOPayload(IOBasePayload):
         # Start of a pass over the stream, so drop any encoder left behind by a
         # previous write.
         self._encoder = None
-        return size, self._encode(
-            self._value.read(
-                min(
-                    DEFAULT_CHUNK_SIZE,
-                    size or DEFAULT_CHUNK_SIZE,
-                    remaining_content_len or DEFAULT_CHUNK_SIZE,
-                )
+        return size, self._read_encoded(
+            min(
+                DEFAULT_CHUNK_SIZE,
+                size or DEFAULT_CHUNK_SIZE,
+                remaining_content_len or DEFAULT_CHUNK_SIZE,
             )
         )
 
@@ -836,9 +846,7 @@ class TextIOPayload(IOBasePayload):
         the specified encoding (or UTF-8 if none was provided).
 
         """
-        return self._encode(
-            self._value.read(remaining_content_len or DEFAULT_CHUNK_SIZE)
-        )
+        return self._read_encoded(remaining_content_len or DEFAULT_CHUNK_SIZE)
 
     def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str:
         """
