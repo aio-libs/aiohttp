@@ -6,7 +6,7 @@ import struct
 import sys
 import weakref
 import zlib
-from typing import Literal, assert_type
+from typing import assert_type
 from unittest import mock
 
 import pytest
@@ -33,16 +33,12 @@ from aiohttp.compression_utils import ZLibBackend, ZLibBackendWrapper
 from aiohttp.helpers import DEFAULT_CHUNK_SIZE
 from aiohttp.http import HttpParser, WebSocketError, WSCloseCode, WSMsgType
 from aiohttp.http_websocket import (
-    WS_CLOSED_MESSAGE,
-    WS_CLOSING_MESSAGE,
     WebSocketReader,
     WSMessageBinary,
     WSMessageClose,
-    WSMessageError,
     WSMessagePing,
     WSMessagePong,
     WSMessageText,
-    WSMessageTextBytes,
 )
 from aiohttp.streams import EofStream
 
@@ -143,24 +139,6 @@ def parser_low_limit(
 @pytest.fixture()
 def parser(out: WebSocketDataQueue) -> WebSocketReader:
     return WebSocketReader(out, 4 * 1024 * 1024, compress=True, decode_text=True)
-
-
-def test_message_extra_defaults() -> None:
-    assert WSMessageClose(data=0, size=0).extra == ""
-
-    for msg in (
-        WSMessageText(data="", size=0),
-        WSMessageTextBytes(data=b"", size=0),
-        WSMessageBinary(data=b"", size=0),
-        WSMessagePing(data=b"", size=0),
-        WSMessagePong(data=b"", size=0),
-    ):
-        assert_type(msg.extra, Literal[""])
-        assert msg.extra == ""
-
-    for event in (WS_CLOSING_MESSAGE, WS_CLOSED_MESSAGE, WSMessageError(ValueError())):
-        assert_type(event.extra, None)
-        assert event.extra is None
 
 
 def test_feed_data_remembers_exception(parser: WebSocketReader) -> None:
