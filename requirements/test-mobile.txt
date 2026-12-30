@@ -48,6 +48,8 @@ multidict==7.3.0
     #   -r requirements/runtime-deps.in
     #   aiohttp
     #   yarl
+mypy-extensions==1.2.0
+    # via -r requirements/runtime-deps.in
 packaging==26.4
     # via pytest
 pkgconfig==1.6.0
@@ -70,7 +72,7 @@ pycares==5.2.1 ; sys_platform != "android" and sys_platform != "ios"
     #   aiodns
 pycparser==3.12
     # via cffi
-pygments==2.21.0
+pygments==2.21.1
     # via pytest
 pytest==9.2.0
     # via
