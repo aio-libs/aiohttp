@@ -1310,7 +1310,7 @@ async def test_ws_client_async_for(aiohttp_client) -> None:
         await ws.prepare(request)
         for i in items:
             await ws.send_str(i)
-        await ws.close()
+        await ws.close(code=WSCloseCode.GOING_AWAY, message=b"server shutdown")
         return ws
 
     app = web.Application()
@@ -1318,6 +1318,7 @@ async def test_ws_client_async_for(aiohttp_client) -> None:
 
     client = await aiohttp_client(app)
     resp = await client.ws_connect("/")
+    assert resp.close_reason is None
     it = iter(items)
     async for msg in resp:
         assert msg.data == next(it)
@@ -1326,6 +1327,8 @@ async def test_ws_client_async_for(aiohttp_client) -> None:
         next(it)
 
     assert resp.closed
+    assert resp.close_code == WSCloseCode.GOING_AWAY
+    assert resp.close_reason == "server shutdown"
 
 
 async def test_ws_async_with(aiohttp_server) -> None:
@@ -1477,6 +1480,7 @@ async def test_peer_connection_lost_iter(aiohttp_client) -> None:
     async for msg in resp:
         assert "answer" == msg.data
 
+    assert resp.close_reason is None
     await resp.close()
 
 
