@@ -1,0 +1,3 @@
+Fixed :func:`~aiohttp.web.normalize_path_middleware` to check the raw path
+instead of the decoded path for trailing slashes so percent-encoded trailing
+slashes (``%2F``) are not corrupted or misclassified -- by :user:`irespek`.
