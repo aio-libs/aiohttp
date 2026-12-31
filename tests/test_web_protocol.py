@@ -53,6 +53,19 @@ def test_data_received_calls_data_received_cb(
     dummy_reader[1].feed_data.assert_called_once_with(b"x")
 
 
+def test_data_received_ignored_after_close(
+    event_loop: asyncio.AbstractEventLoop,
+    dummy_manager: Server[BaseRequest],
+) -> None:
+    """Data arriving once the connection has been told to close is dropped."""
+    handler = RequestHandler(dummy_manager, loop=event_loop)
+    handler.close()
+
+    handler.data_received(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
+
+    assert not handler._messages
+
+
 def test_pause_reading_for_buffer_without_transport(
     event_loop: asyncio.AbstractEventLoop,
     dummy_manager: Server[BaseRequest],
