@@ -1,0 +1,2 @@
+Reduced memory use on idle keep-alive connections by releasing completed
+server requests, responses and unread request data sooner -- by :user:`Dreamsorcerer`.
