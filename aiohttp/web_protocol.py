@@ -795,9 +795,8 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
             pre_handler_error.__cause__ = message.exc
             message = ERROR
 
-        # Important don't hold a reference to the current task
-        # as on traceback it will prevent the task from being
-        # collected and will cause a memory leak.
+        # Pass the connection task inline. A saved traceback could otherwise
+        # retain a local reference even after we clear request._task.
         request = self._request_factory(
             message,
             payload,
@@ -824,7 +823,7 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                 self.log_debug("Ignored premature client disconnection")
                 return False
 
-            # Drop the processed task from asyncio.Task.all_tasks() early
+            # Release the handler task and its context before draining the body.
             del task
             if reset:
                 self.log_debug("Ignored premature client disconnection 2")
