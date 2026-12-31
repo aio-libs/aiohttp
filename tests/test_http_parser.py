@@ -1663,6 +1663,144 @@ def test_max_header_value_size_under_limit(parser: HttpRequestParser) -> None:
     assert msg.url == URL("/test")
 
 
+@pytest.mark.parametrize(
+    ("max_line_size", "max_field_size", "ok"),
+    ((4000, 8000, True), (8000, 4000, False)),
+)
+# The long header starts at byte 25. 10000 is past the end, so a single read.
+@pytest.mark.parametrize("first_read", (50, 5000, 10000))
+def test_max_field_size_read_boundary(
+    request_cls: type[HttpRequestParser],
+    protocol: BaseProtocol,
+    event_loop: asyncio.AbstractEventLoop,
+    max_line_size: int,
+    max_field_size: int,
+    ok: bool,
+    first_read: int,
+) -> None:
+    parser = request_cls(
+        protocol,
+        event_loop,
+        DEFAULT_CHUNK_SIZE,
+        max_line_size=max_line_size,
+        max_field_size=max_field_size,
+    )
+    value = b"v" * 6000
+    text = b"GET / HTTP/1.1\r\nHost: a\r\ndata:" + value + b"\r\n\r\n"
+
+    if ok:
+        messages = [
+            *parser.feed_data(text[:first_read])[0],
+            *parser.feed_data(text[first_read:])[0],
+        ]
+        assert len(messages) == 1
+        assert messages[0][0].raw_headers == ((b"Host", b"a"), (b"data", value))
+    else:
+        match = "400, message:\n  Got more than 4000 bytes when reading"
+        with pytest.raises(http_exceptions.LineTooLong, match=match):
+            parser.feed_data(text[:first_read])
+            parser.feed_data(text[first_read:])
+
+
+@pytest.mark.parametrize(
+    ("max_line_size", "max_field_size", "ok"),
+    ((8000, 4000, True), (4000, 8000, False)),
+)
+def test_max_line_size_pipelined_request_line(
+    request_cls: type[HttpRequestParser],
+    protocol: BaseProtocol,
+    event_loop: asyncio.AbstractEventLoop,
+    max_line_size: int,
+    max_field_size: int,
+    ok: bool,
+) -> None:
+    parser = request_cls(
+        protocol,
+        event_loop,
+        DEFAULT_CHUNK_SIZE,
+        max_line_size=max_line_size,
+        max_field_size=max_field_size,
+    )
+    path = "/" + "p" * 6000
+    text = _PIPELINED_GET + b"GET " + path.encode() + b" HTTP/1.1\r\nHost: a\r\n\r\n"
+
+    if ok:
+        messages, upgrade, tail = parser.feed_data(text)
+        assert [msg.path for msg, _ in messages] == ["/", path]
+    else:
+        match = "400, message:\n  Got more than 4000 bytes when reading"
+        with pytest.raises(http_exceptions.LineTooLong, match=match):
+            parser.feed_data(text)
+
+
+@pytest.mark.parametrize(
+    ("head", "line"),
+    (
+        (b"", b"GET /" + b"p" * 8176 + b" HTTP/1.1"),
+        (b"GET / HTTP/1.1\r\n", b"data:" + b"v" * 8185),
+    ),
+    ids=("request-line", "header"),
+)
+def test_line_at_max_size_split_between_cr_and_lf(
+    parser: HttpRequestParser, head: bytes, line: bytes
+) -> None:
+    assert len(line) == 8190
+
+    parser.feed_data(head + line + b"\r")
+    messages, upgrade, tail = parser.feed_data(b"\nHost: a\r\n\r\n")
+
+    assert len(messages) == 1
+
+
+def test_response_line_at_max_size_split_between_cr_and_lf(
+    response: HttpResponseParser,
+) -> None:
+    line = b"data:" + b"v" * 8185
+
+    response.feed_data(b"HTTP/1.1 200 OK\r\n" + line + b"\r")
+    messages, upgrade, tail = response.feed_data(b"\n\r\n")
+
+    assert len(messages) == 1
+
+
+@pytest.mark.parametrize(
+    ("before", "line", "after"),
+    (
+        (b"", b"4;" + b"e" * 8188, b"test\r\n0\r\n\r\n"),
+        (b"4\r\ntest\r\n0\r\n", b"t:" + b"v" * 8188, b"\r\n"),
+    ),
+    ids=("chunk-size", "trailer"),
+)
+async def test_chunked_line_at_max_size_split_between_cr_and_lf(
+    parser: HttpRequestParser, before: bytes, line: bytes, after: bytes
+) -> None:
+    assert len(line) == 8190
+    text = b"GET / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+    messages, upgrade, tail = parser.feed_data(text + before + line + b"\r")
+    payload = messages[0][-1]
+    parser.feed_data(b"\n" + after)
+
+    assert await payload.read() == b"test"
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    (b"data:", b"Transfer-Encoding: chunked\r\n\r\n0\r\nt:"),
+    ids=("header", "trailer"),
+)
+async def test_line_of_repeated_cr_too_long(
+    parser: HttpRequestParser, prefix: bytes
+) -> None:
+    # Only one trailing CR can belong to the line ending, the rest must count.
+    text = b"GET / HTTP/1.1\r\nHost: a\r\n" + prefix + b"\r" * 8190
+
+    with pytest.raises(http_exceptions.BadHttpMessage):
+        messages, upgrade, tail = parser.feed_data(text)
+        parser.feed_data(b"\r")
+        await messages[0][-1].read()
+
+
 async def test_chunk_splits_after_pause(parser: HttpRequestParser) -> None:
     num_chunks = 20000  # comfortably above the 16385 pause threshold
     text = (
