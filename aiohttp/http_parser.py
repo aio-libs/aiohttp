@@ -430,7 +430,9 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                     continue
 
                 # After the status/request line, everything is a header.
-                max_line_length = self.max_field_size if self._lines else self.max_line_size
+                max_line_length = (
+                    self.max_field_size if self._lines else self.max_line_size
+                )
 
                 if pos >= start_pos:
                     if should_close:
