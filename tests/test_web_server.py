@@ -3,6 +3,7 @@ import gc
 import logging
 import os
 import socket
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from typing import Any, NoReturn
@@ -28,7 +29,66 @@ async def test_simple_server(aiohttp_raw_server, aiohttp_client) -> None:
     assert txt == "/path/to"
 
 
-async def test_unsupported_upgrade(aiohttp_raw_server, aiohttp_client) -> None:
+@pytest.mark.parametrize("read_body", (True, False), ids=("read", "unread"))
+async def test_keepalive_releases_request_state(
+    aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient, read_body: bool
+) -> None:
+    """An idle connection should release the previous request's objects."""
+    refs: dict[str, weakref.ReferenceType[object]] = {}
+
+    async def handler(request: web.BaseRequest) -> web.Response:
+        if read_body:
+            await request.read()
+        else:
+            # Wait for the whole body without consuming the buffered bytes.
+            await request.content.wait_eof()
+            assert not request.content.at_eof()
+
+        response = web.Response(text="ok")
+        refs["request"] = weakref.ref(request)
+        refs["response"] = weakref.ref(response)
+        # StreamReader itself does not support weak references.
+        refs["payload buffer"] = weakref.ref(request.content._buffer)
+        return response
+
+    server = await aiohttp_raw_server(handler)
+    cli = await aiohttp_client(server)  # type: ignore[var-annotated]
+    for count in (1, 2):
+        resp = await cli.post("/", data=b"x" * 65536)
+        assert await resp.text() == "ok"
+        await asyncio.sleep(0)
+        gc.collect()
+        (connection,) = server.handler.connections
+        assert connection._request_count == count
+        assert not [name for name, ref in refs.items() if ref() is not None]
+
+
+@pytest.mark.parametrize("lingering_time", (0.0, 0.05))
+async def test_incomplete_body_ends_keepalive(
+    aiohttp_raw_server: AiohttpRawServer, lingering_time: float
+) -> None:
+    """An early response must close the connection if the body never arrives."""
+
+    async def handler(request: web.BaseRequest) -> web.Response:
+        return web.Response(text="ok")
+
+    server = await aiohttp_raw_server(handler, lingering_time=lingering_time)
+    reader, writer = await asyncio.open_connection(server.host, server.port)
+    try:
+        writer.write(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\n")
+        await writer.drain()
+        # Reading through EOF verifies the server didn't wait for another request.
+        response = await asyncio.wait_for(reader.read(), timeout=5)
+        assert response.startswith(b"HTTP/1.1 200 ")
+        assert response.endswith(b"\r\n\r\nok")
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+async def test_unsupported_upgrade(
+    aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
+) -> None:
     # don't fail if a client probes for an unsupported protocol upgrade
     # https://github.com/aio-libs/aiohttp/issues/6446#issuecomment-999032039
     async def handler(request: web.Request):
