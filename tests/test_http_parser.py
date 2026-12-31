@@ -1397,7 +1397,7 @@ def test_max_header_combined_size_fragmented(
     loop: asyncio.AbstractEventLoop,
     end: bytes,
 ) -> None:
-    parser = response_cls(protocol, event_loop, DEFAULT_CHUNK_SIZE, max_line_size=9000)
+    parser = response_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_line_size=9000)
     part = b"v" * 4095
     parser.feed_data(b"HTTP/1.1 200 OK\r\nX: a\r\nY: " + part)
     with pytest.raises(http_exceptions.LineTooLong, match="Got more than 8190 bytes"):
@@ -1464,7 +1464,7 @@ def test_max_header_value_size_under_limit(
     loop: asyncio.AbstractEventLoop,
     split_at: int,
 ) -> None:
-    parser = request_cls(protocol, event_loop, DEFAULT_CHUNK_SIZE, max_line_size=4000)
+    parser = request_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_line_size=4000)
     value = b"A" * 8185
     text = b"GET /test HTTP/1.1\r\nHost: a\r\ndata:" + value + b"\r\n\r\n"
 
@@ -2255,7 +2255,7 @@ def test_http_request_max_status_line(
     size: int,
     prefix: bytes,
 ) -> None:
-    parser = request_cls(protocol, event_loop, DEFAULT_CHUNK_SIZE, max_field_size=9000)
+    parser = request_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_field_size=9000)
     path = b"t" * (size - 5)
     match = "400, message:\n  Got more than 8190 bytes when reading"
     with pytest.raises(http_exceptions.LineTooLong, match=match):
@@ -2269,7 +2269,7 @@ def test_http_request_max_status_line_under_limit(
     loop: asyncio.AbstractEventLoop,
     prefix: bytes,
 ) -> None:
-    parser = request_cls(protocol, event_loop, DEFAULT_CHUNK_SIZE, max_field_size=4000)
+    parser = request_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_field_size=4000)
     path = b"t" * 8172
     messages, upgraded, tail = parser.feed_data(
         prefix + b"GET /path" + path + b" HTTP/1.1\r\nHost: a\r\n\r\n"
