@@ -65,6 +65,29 @@ async def test_keepalive_releases_request_state(
         assert not [name for name, ref in refs.items() if ref() is not None]
 
 
+@pytest.mark.parametrize("lingering_time", [0.0, 0.05])
+async def test_incomplete_body_ends_keepalive(
+    aiohttp_raw_server: AiohttpRawServer, lingering_time: float
+) -> None:
+    """An early response must close the connection if the body never arrives."""
+
+    async def handler(request: web.BaseRequest) -> web.Response:
+        return web.Response(text="ok")
+
+    server = await aiohttp_raw_server(handler, lingering_time=lingering_time)
+    reader, writer = await asyncio.open_connection(server.host, server.port)
+    try:
+        writer.write(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\n")
+        await writer.drain()
+        # Reading through EOF verifies the server didn't wait for another request.
+        response = await asyncio.wait_for(reader.read(), timeout=5)
+        assert response.startswith(b"HTTP/1.1 200 ")
+        assert response.endswith(b"\r\n\r\nok")
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
 async def test_unsupported_upgrade(
     aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient
 ) -> None:

@@ -772,16 +772,14 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
         assert manager is not None
         assert self._request_factory is not None
         assert self._request_handler is not None
+        assert self._parser is not None
         resp = None
 
         message, payload = self._messages.popleft()
 
         # Free a parser slot; resume reading once drained to low water so
         # pipelining keeps flowing while this request is handled.
-        # no branch: _parser is only None after connection_lost, whose path
-        # exits this loop, so the None case is not reachably exercisable.
-        if self._parser is not None:
-            self._parser.message_consumed()
+        self._parser.message_consumed()
         if self._buffer_paused and len(self._messages) <= self._msg_queue_resume_size:
             self._resume_reading_if_drained()
 
