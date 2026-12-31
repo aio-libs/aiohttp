@@ -98,9 +98,9 @@ def normalize_path_middleware(
 
             if merge_slashes:
                 paths_to_check.append(re.sub("//+", "/", path))
-            if append_slash and not request.path.endswith("/"):
+            if append_slash and not path.endswith("/"):
                 paths_to_check.append(path + "/")
-            if remove_slash and request.path.endswith("/"):
+            if remove_slash and path.endswith("/"):
                 paths_to_check.append(path[:-1])
             if merge_slashes and append_slash:
                 paths_to_check.append(re.sub("//+", "/", path + "/"))
