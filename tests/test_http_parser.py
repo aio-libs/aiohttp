@@ -1394,7 +1394,7 @@ def test_max_header_combined_size(parser: HttpRequestParser, host_first: bool) -
 def test_max_header_combined_size_fragmented(
     response_cls: type[HttpResponseParser],
     protocol: BaseProtocol,
-    event_loop: asyncio.AbstractEventLoop,
+    loop: asyncio.AbstractEventLoop,
     end: bytes,
 ) -> None:
     parser = response_cls(protocol, event_loop, DEFAULT_CHUNK_SIZE, max_line_size=9000)
@@ -1461,7 +1461,7 @@ async def test_max_headers(
 def test_max_header_value_size_under_limit(
     request_cls: type[HttpRequestParser],
     protocol: BaseProtocol,
-    event_loop: asyncio.AbstractEventLoop,
+    loop: asyncio.AbstractEventLoop,
     split_at: int,
 ) -> None:
     parser = request_cls(protocol, event_loop, DEFAULT_CHUNK_SIZE, max_line_size=4000)
@@ -2251,7 +2251,7 @@ def test_http_request_parser_ctl_in_request_target(
 def test_http_request_max_status_line(
     request_cls: type[HttpRequestParser],
     protocol: BaseProtocol,
-    event_loop: asyncio.AbstractEventLoop,
+    loop: asyncio.AbstractEventLoop,
     size: int,
     prefix: bytes,
 ) -> None:
@@ -2266,7 +2266,7 @@ def test_http_request_max_status_line(
 def test_http_request_max_status_line_under_limit(
     request_cls: type[HttpRequestParser],
     protocol: BaseProtocol,
-    event_loop: asyncio.AbstractEventLoop,
+    loop: asyncio.AbstractEventLoop,
     prefix: bytes,
 ) -> None:
     parser = request_cls(protocol, event_loop, DEFAULT_CHUNK_SIZE, max_field_size=4000)
