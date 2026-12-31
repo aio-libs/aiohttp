@@ -434,11 +434,21 @@ class DigestAuthMiddleware:
             # Failed to parse any key-value pairs
             return False  # Malformed digest header, no valid parameters
 
-        # Extract challenge parameters
-        self._challenge = {}
+        # Extract challenge parameters, rejecting values that are not
+        # valid UTF-8 (e.g. surrogates from malformed header bytes).
+        # Storing such a challenge would make every later preemptive
+        # request fail while encoding it, even after the server recovers.
+        challenge: DigestAuthChallenge = {}
         for field in CHALLENGE_FIELDS:
             if (value := header_pairs.get(field)) is not None:
-                self._challenge[field] = value
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError:
+                    self._challenge = {}
+                    self._protection_space = []
+                    return False
+                challenge[field] = value
+        self._challenge = challenge
 
         # Update protection space based on domain parameter or default to origin
         origin = response.url.origin()
