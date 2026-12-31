@@ -152,7 +152,7 @@ async def test_access_root_of_static_handler(
             b"<html>\n<head>\n<title>Index of /&lt;img src=0 onerror=alert(1)&gt;.dir</t"
             b"itle>\n</head>\n<body>\n<h1>Index of /&lt;img src=0 onerror=alert(1)&gt;.di"
             b'r</h1>\n<ul>\n<li><a href="/static/%3Cimg%20src=0%20onerror=alert(1)%3E.di'
-            b'r/my_file_in_dir">my_file_in_dir</a></li>\n</ul>\n</body>\n</html>',
+            b'r/my_file&amp;copy;">my_file&amp;copy;</a></li>\n</ul>\n</body>\n</html>',
             id="index_subdir",
         ),
     ],
@@ -175,7 +175,7 @@ async def test_access_root_of_static_handler_xss(
     my_file = tmp_path / "<img src=0 onerror=alert(1)>.txt"
     my_dir = tmp_path / "<img src=0 onerror=alert(1)>.dir"
     my_dir.mkdir()
-    my_file_in_dir = my_dir / "my_file_in_dir"
+    my_file_in_dir = my_dir / "my_file&copy;"
 
     with my_file.open("w") as fw:
         fw.write("hello")
