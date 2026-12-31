@@ -361,8 +361,30 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
         if self.on_cleanup.frozen:
             await self.on_cleanup.send(self)
         else:
-            # If an exception occurs in startup, ensure cleanup contexts are completed.
-            await self._cleanup_ctx._on_cleanup(self)
+            # If an exception occurs in startup, ensure cleanup contexts are
+            # completed, including entered sub-application contexts. The
+            # sub-application on_cleanup signals were never frozen/sent in
+            # this path, so drain their contexts directly instead of sending
+            # unrelated cleanup hooks for applications that never started.
+            errors: list[BaseException] = []
+            apps = [self]
+            seen = {id(self)}
+            for app in apps:
+                for subapp in app._subapps:
+                    if id(subapp) not in seen:
+                        seen.add(id(subapp))
+                        apps.append(subapp)
+            for app in apps:
+                try:
+                    await app._cleanup_ctx._on_cleanup(app)
+                except CleanupError as exc:
+                    errors.extend(exc.exceptions)
+                except BaseException as exc:
+                    errors.append(exc)
+            if len(errors) == 1:
+                raise errors[0]
+            if errors:
+                raise CleanupError("Multiple errors on cleanup stage", errors)
 
     def _prepare_middleware(self) -> Iterator[Middleware]:
         yield from reversed(self._middlewares)
@@ -438,7 +460,8 @@ class CleanupContext(FrozenList[_CleanupContextCallable]):
 
     async def _on_cleanup(self, app: Application) -> None:
         errors = []
-        for it in reversed(self._exits):
+        exits, self._exits = self._exits, []
+        for it in reversed(exits):
             try:
                 await it.__aexit__(None, None, None)
             except (Exception, asyncio.CancelledError) as exc:

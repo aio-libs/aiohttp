@@ -1,0 +1,1 @@
+Fixed entered sub-application cleanup contexts being skipped when a later startup hook failed, leaking resources acquired by the sub-application -- by :user:`abhishekaravindseeram`.
