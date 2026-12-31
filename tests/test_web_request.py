@@ -5,7 +5,7 @@ import ssl
 import time
 import weakref
 from collections.abc import Iterator, MutableMapping
-from typing import NoReturn
+from typing import Any, NoReturn, assert_type
 from unittest import mock
 
 import pytest
@@ -699,9 +699,13 @@ def test_requestkey() -> None:
 def test_request_get_requestkey() -> None:
     req = make_mocked_request("GET", "/")
     key = web.RequestKey("key", int)
+    assert req.get(key) is None
     assert req.get(key, "foo") == "foo"
     req[key] = 5
     assert req.get(key, "foo") == 5
+    assert_type(req.get(key), int | None)
+    assert_type(req.get(key, "foo"), int | str)
+    assert_type(req.get("key"), Any)
 
 
 def test_requestkey_repr_concrete() -> None:

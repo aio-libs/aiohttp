@@ -8,6 +8,7 @@ import re
 import weakref
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any, assert_type
 from unittest import mock
 
 import aiosignal
@@ -135,9 +136,13 @@ def test_responsekey() -> None:
 def test_response_get_responsekey() -> None:
     resp = web.StreamResponse()
     key = web.ResponseKey("key", int)
+    assert resp.get(key) is None
     assert resp.get(key, "foo") == "foo"
     resp[key] = 5
     assert resp.get(key, "foo") == 5
+    assert_type(resp.get(key), int | None)
+    assert_type(resp.get(key, "foo"), int | str)
+    assert_type(resp.get("key"), Any)
 
 
 def test_responsekey_repr_concrete() -> None:

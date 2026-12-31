@@ -1,0 +1,6 @@
+Added typed overloads of ``get()`` to :class:`~aiohttp.web.BaseRequest`
+and :class:`~aiohttp.web.StreamResponse`, so that ``request.get(key)`` and
+``response.get(key)`` return the value type of a
+:class:`~aiohttp.web.RequestKey` or :class:`~aiohttp.web.ResponseKey`,
+in the same way that ``Application.get()`` does for
+:class:`~aiohttp.web.AppKey` -- by :user:`hyzyla`.
