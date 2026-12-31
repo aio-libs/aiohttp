@@ -31,7 +31,7 @@ async def test_simple_server(
     assert txt == "/path/to"
 
 
-@pytest.mark.parametrize("read_body", [True, False], ids=["read", "unread"])
+@pytest.mark.parametrize("read_body", (True, False), ids=("read", "unread"))
 async def test_keepalive_releases_request_state(
     aiohttp_raw_server: AiohttpRawServer, aiohttp_client: AiohttpClient, read_body: bool
 ) -> None:
@@ -65,7 +65,7 @@ async def test_keepalive_releases_request_state(
         assert not [name for name, ref in refs.items() if ref() is not None]
 
 
-@pytest.mark.parametrize("lingering_time", [0.0, 0.05])
+@pytest.mark.parametrize("lingering_time", (0.0, 0.05))
 async def test_incomplete_body_ends_keepalive(
     aiohttp_raw_server: AiohttpRawServer, lingering_time: float
 ) -> None:
