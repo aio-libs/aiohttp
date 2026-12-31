@@ -1,0 +1,2 @@
+Added ``aiohttp-allswap``, an asynchronous Python SDK for the ``AllSwap``
+cryptocurrency swap API, to the third-party libraries page -- by :user:`zhangglnuo-art`.
