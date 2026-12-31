@@ -1684,6 +1684,10 @@ class ClientRequest(ClientRequestBase):
             if self._continue is not None:
                 # Force headers to be sent before waiting for 100-continue
                 writer.send_headers()
+                # sock_read covers this wait. Receiving the 100 response stops
+                # the timer, so it does not run while the body is written.
+                assert conn.protocol is not None
+                conn.protocol.start_timeout()
                 await writer.drain()
                 await self._continue
 

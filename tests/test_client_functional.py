@@ -2506,6 +2506,48 @@ async def test_expect_continue(aiohttp_client: AiohttpClient) -> None:
     assert expect_called
 
 
+async def test_expect100_sock_read_timeout(aiohttp_client: AiohttpClient) -> None:
+    """sock_read applies while waiting for the 100 Continue response."""
+
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    async def expect_handler(request: web.Request) -> NoReturn:
+        await asyncio.sleep(5)
+        assert False
+
+    app = web.Application()
+    app.router.add_post("/", handler, expect_handler=expect_handler)
+    client = await aiohttp_client(app)
+
+    timeout = aiohttp.ClientTimeout(total=3, sock_read=0.1)
+    with pytest.raises(SocketTimeoutError):
+        await client.post("/", data=b"data", expect100=True, timeout=timeout)
+
+
+async def test_expect100_sock_read_timeout_not_applied_to_body(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    """Waiting for 100 Continue does not leave sock_read running for the upload."""
+
+    async def gen_payload() -> AsyncIterator[bytes]:
+        await asyncio.sleep(0.5)
+        yield b"foo"
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(body=await request.read())
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    timeout = aiohttp.ClientTimeout(total=None, sock_read=0.1)
+    async with client.post(
+        "/", data=gen_payload(), expect100=True, timeout=timeout
+    ) as resp:
+        assert await resp.read() == b"foo"
+
+
 async def test_expect100_with_no_body(aiohttp_client: AiohttpClient) -> None:
     """Test expect100 with GET request that has no body."""
 
