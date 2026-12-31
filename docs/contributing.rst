@@ -245,7 +245,8 @@ To run spell checker on Linux box you should install it first:
 
 .. code-block:: shell
 
-   $ sudo apt-get install enchant
+   $ sudo apt-get install enchant  # Debian/Ubuntu
+   $ sudo zypper install libenchant-2-2 myspell-en  # SLES/openSUSE
    $ pip install sphinxcontrib-spelling
 
 
