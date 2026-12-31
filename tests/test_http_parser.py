@@ -1573,7 +1573,7 @@ def test_max_header_value_size(parser: HttpRequestParser, size: int) -> None:
             parser.feed_data(text[i : i + 4000])
 
 
-@pytest.mark.parametrize("host_first", [False, True])
+@pytest.mark.parametrize("host_first", (False, True))
 def test_max_header_combined_size(parser: HttpRequestParser, host_first: bool) -> None:
     k = b"t" * 4100
     header = k + b":" + k + b"\r\n"
