@@ -549,7 +549,11 @@ class CookieJar(AbstractCookieJar):
                 except ValueError:
                     cookie["max-age"] = ""
 
-            if deadline is None and expiration is None and (expires := cookie["expires"]):
+            if (
+                deadline is None
+                and expiration is None
+                and (expires := cookie["expires"])
+            ):
                 expire_time = self._parse_date(expires)
                 if expire_time is not None:
                     deadline = expire_time
