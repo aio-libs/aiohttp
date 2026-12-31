@@ -1,0 +1,2 @@
+Fixed the compiled HTTP parser to apply ``max_field_size`` to each header's
+combined name and value regardless of header order -- by :user:`Dreamsorcerer`.
