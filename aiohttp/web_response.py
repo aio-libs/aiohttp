@@ -34,7 +34,7 @@ from .helpers import (
 from .http import SERVER_SOFTWARE, HttpVersion10, HttpVersion11
 from .multipart import MultipartWriter
 from .payload import Payload
-from .typedefs import JSONBytesEncoder, JSONEncoder, LooseHeaders
+from .typedefs import Byteish, JSONBytesEncoder, JSONEncoder, LooseHeaders
 
 REASON_PHRASES = {http_status.value: http_status.phrase for http_status in HTTPStatus}
 
@@ -479,9 +479,7 @@ class StreamResponse(
         if self._send_headers_immediately:
             writer.send_headers()
 
-    async def write(
-        self, data: "bytes | bytearray | memoryview[int] | memoryview[bytes]"
-    ) -> None:
+    async def write(self, data: Byteish) -> None:
         assert isinstance(
             data, (bytes, bytearray, memoryview)
         ), "data argument must be byte-ish (%r)" % type(data)

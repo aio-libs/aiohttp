@@ -1,0 +1,4 @@
+Moved the ``cibuildwheel`` config from ``pyproject.toml`` to
+``.cibuildwheel.toml``, which is also included in the source distribution.
+Versions of ``cibuildwheel`` older than 4.4.0 do not discover this file and
+need it passed via ``--config-file`` -- by :user:`aiolibsbot`.

@@ -1,0 +1,1 @@
+Building the compiled websocket parser now requires ``mypyc`` -- by :user:`Dreamsorcerer`.

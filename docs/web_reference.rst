@@ -245,14 +245,14 @@ and :ref:`aiohttp-web-signals` handlers.
 
    .. attribute:: headers
 
-      A case-insensitive multidict proxy with all headers.
-
-      Read-only :class:`~multidict.CIMultiDictProxy` property.
+      A read-only, case-insensitive mapping of request headers.
+      Iteration yields each header name once, in order of first appearance.
+      ``len(request.headers)`` counts distinct names.
 
    .. attribute:: raw_headers
 
-      HTTP headers of response as unconverted bytes, a sequence of
-      ``(key, value)`` pairs.
+      A sequence of ``(name, value)`` byte pairs that preserves the original
+      spelling and order of all request headers, including repeated fields.
 
    .. attribute:: keep_alive
 
@@ -829,7 +829,9 @@ and :ref:`aiohttp-web-signals` handlers::
 
             .. versionadded:: 3.12
 
-   .. method:: del_cookie(name, *, path='/', domain=None)
+   .. method:: del_cookie(name, *, path='/', domain=None, \
+                          secure=None, httponly=None, samesite=None, \
+                          partitioned=None)
 
       Deletes cookie.
 
@@ -838,6 +840,20 @@ and :ref:`aiohttp-web-signals` handlers::
       :param str domain: optional cookie domain
 
       :param str path: optional cookie path, ``'/'`` by default
+
+      :param bool secure: optional ``Secure`` attribute, see :meth:`set_cookie`
+
+      :param bool httponly: optional ``HttpOnly`` attribute, see
+                            :meth:`set_cookie`
+
+      :param str samesite: optional ``SameSite`` attribute, see
+                           :meth:`set_cookie`
+
+      :param bool partitioned: ``True`` to delete a partitioned cookie.
+                               Available in Python 3.14+.
+                               Browsers store partitioned cookies separately
+                               from other cookies, so the attribute must
+                               match the one used when setting the cookie.
 
    .. attribute:: content_length
 
@@ -984,7 +1000,7 @@ and :ref:`aiohttp-web-signals` handlers::
 
    The response class used to send files, inherited from :class:`StreamResponse`.
 
-   Supports the ``Content-Range`` and ``If-Range`` HTTP Headers in requests.
+   Supports the ``Range`` and ``If-Range`` request headers for a single byte range.
 
    The actual :attr:`body` sending happens in overridden :meth:`~StreamResponse.prepare`.
 
@@ -1150,8 +1166,19 @@ and :ref:`aiohttp-web-signals` handlers::
 
    .. attribute:: close_code
 
-      Read-only property, close code from peer. It is set to ``None`` on
-      opened connection.
+      Read-only property, the WebSocket close code. Initially ``None``.
+      The code may come from the peer's :const:`~aiohttp.WSMsgType.CLOSE`
+      message or be set locally, for example to
+      :attr:`~aiohttp.WSCloseCode.ABNORMAL_CLOSURE` when closing times out
+      or the connection fails.
+
+   .. attribute:: close_reason
+
+      Read-only property, reason from the :const:`~aiohttp.WSMsgType.CLOSE`
+      message received from peer, or an empty string if the peer sent none.
+      ``None`` until such a message has been received.
+
+      .. versionadded:: 3.15
 
    .. attribute:: ws_protocol
 

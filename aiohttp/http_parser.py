@@ -406,7 +406,6 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
         data_len = len(data)
         start_pos = 0
         loop = self.loop
-        max_line_length = self.max_line_size
 
         should_close = False
         while start_pos < data_len or self._payload_has_more_data:
@@ -430,6 +429,11 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                     start_pos = pos + len(SEP)
                     continue
 
+                # After the status/request line, everything is a header.
+                max_line_length = (
+                    self.max_field_size if self._lines else self.max_line_size
+                )
+
                 if pos >= start_pos:
                     if should_close:
                         raise BadHttpMessage("Data after `Connection: close`")
@@ -442,8 +446,6 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                         raise LineTooLong(line[:100] + b"...", max_line_length)
 
                     self._lines.append(line)
-                    # After processing the status/request line, everything is a header.
-                    max_line_length = self.max_field_size
 
                     if len(self._lines) > self.max_headers:
                         raise BadHttpMessage("Too many headers received")
@@ -588,8 +590,8 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                     # bytes get appended to this line and leak in the error.
                     if b"\n" in self._tail:
                         raise BadHttpMessage("Bad line ending, expected CRLF")
-                    if len(self._tail) > self.max_line_size:
-                        raise LineTooLong(self._tail[:100] + b"...", self.max_line_size)
+                    if len(self._tail) > max_line_length:
+                        raise LineTooLong(self._tail[:100] + b"...", max_line_length)
                     data = EMPTY
                     break
 

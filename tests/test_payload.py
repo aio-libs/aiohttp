@@ -2,6 +2,7 @@ import array
 import asyncio
 import io
 import json
+import os
 import unittest.mock
 from collections.abc import AsyncIterator, Iterator
 from io import StringIO
@@ -1229,6 +1230,43 @@ def test_bytes_io_payload_size() -> None:
     bio_pos.seek(5)
     biop_pos = payload.BytesIOPayload(bio_pos)
     assert biop_pos.size == 6  # Size should be from position to end
+
+    bio_pos.seek(20)
+    assert payload.BytesIOPayload(bio_pos).size == 0
+
+
+@pytest.mark.parametrize(("mode", "buffering"), (("rb", 0), ("rb", -1), ("r+b", -1)))
+def test_binary_file_payload_size(tmp_path: Path, mode: str, buffering: int) -> None:
+    """Use the logical position even if the buffer has read ahead."""
+    path = tmp_path / "body"
+    path.write_bytes(b"abc")
+    with path.open(mode, buffering=buffering) as stream:
+        assert stream.read(1) == b"a"
+        assert payload.get_payload(stream).size == 2
+        stream.seek(3)
+        assert payload.get_payload(stream).size == 0
+        stream.seek(4)
+        assert payload.get_payload(stream).size == 0
+
+
+def test_device_payload_size() -> None:
+    """The size of a device does not indicate how many bytes it can supply."""
+    with open(os.devnull, "rb") as stream:
+        assert payload.get_payload(stream).size is None
+
+
+def test_buffered_reader_subclass_size(tmp_path: Path) -> None:
+    """A subclass can transform data even when its raw stream is a file."""
+
+    class FilteredReader(io.BufferedReader):
+        def read(self, size: int | None = -1) -> bytes:
+            return super().read(size).replace(b"\r\n", b"\n")
+
+    path = tmp_path / "body"
+    path.write_bytes(b"a\r\nb")
+    with FilteredReader(io.FileIO(path)) as stream:
+        assert payload.get_payload(stream).size is None
+        assert stream.read() == b"a\nb"
 
 
 def test_json_payload_size() -> None:

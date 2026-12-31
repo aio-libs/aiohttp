@@ -60,12 +60,6 @@ try:
 except ImportError:
     aiofastnet = None  # type: ignore[assignment]
 
-
-if sys.version_info >= (3, 12):
-    from collections.abc import Buffer
-else:
-    Buffer = "bytes | bytearray | memoryview[int] | memoryview[bytes]"
-
 try:
     import ssl
 

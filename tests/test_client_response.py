@@ -1635,7 +1635,7 @@ def test_response_duplicate_cookie_names(
     SimpleCookie uses cookie name as the key. This is documented behavior.
 
     To access all cookies including duplicates, users should use:
-    - response.headers.getall('Set-Cookie') for raw headers
+    - response.raw_headers for individual Set-Cookie fields
     - The session's cookie jar correctly stores all cookies
     """
     url = URL("http://example.com")
@@ -1731,11 +1731,11 @@ async def test_response_raw_cookie_headers_preserved(session: ClientSession) -> 
     cookie_headers = (
         "session-id=123; Domain=.example.com; Path=/; Secure",
         "session-id=456; Domain=.www.example.com; Path=/",
-        "tracking=xyz; Domain=.example.com; Path=/; HttpOnly",
+        "tracking=xyz; Expires=Wed, 09 Jun 2027 10:18:14 GMT; Path=/; HttpOnly",
     )
-    md = CIMultiDict[str]()
-    for c in cookie_headers:
-        md.add("Set-Cookie", c)
+    md = CIMultiDict(
+        zip(("Set-Cookie", "set-cookie", "SET-COOKIE"), cookie_headers, strict=True)
+    )
     raw_hdrs = tuple((k.encode(), v.encode()) for k, v in md.items())
 
     message = http.RawResponseMessage(
@@ -1757,7 +1757,9 @@ async def test_response_raw_cookie_headers_preserved(session: ClientSession) -> 
 
     await response.start(connection)
 
-    # Verify raw headers are preserved
+    assert list(response.headers) == ["Set-Cookie"]
+    assert len(response.headers) == 1
+    assert response.raw_headers == raw_hdrs
     assert response._raw_cookie_headers == cookie_headers
 
     # But SimpleCookie only has unique names

@@ -193,7 +193,7 @@ jobs:
     - name: Setup Python
       uses: actions/setup-python@v7.1.0
       with:
-        python-version: 3.11
+        python-version: 3.12
     - name: Cache PyPI
       uses: actions/cache@v6.1.0
       with:
@@ -318,6 +318,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -420,7 +422,7 @@ jobs:
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
     - name: Install cibuildwheel
-      run: uv pip install cibuildwheel==3.4.1
+      run: uv pip install cibuildwheel==4.4.0
     - name: Build wheels and test
       # cibuildwheel normally uses grouping in its outputs for its build/test steps. But the loading time when
       # expanding large groups in GitHub Actions is very high. So by unsetting GITHUB_ACTIONS, cibuildwheel does
@@ -476,6 +478,8 @@ jobs:
     - name: Install self
       env:
         AIOHTTP_NO_EXTENSIONS: ${{ matrix.no-extensions }}
+        # Save a few seconds by skipping debug info.
+        CPPFLAGS: -g0
       run: uv pip install -e .
     - name: Run unittests
       env:
@@ -569,7 +573,7 @@ jobs:
         done
         exit 1
     - name: Run benchmarks
-      uses: CodSpeedHQ/action@v5.8.0
+      uses: CodSpeedHQ/action@v5.8.3
       with:
         mode: instrumentation
         run: >-
@@ -847,7 +851,7 @@ jobs:
       # Confusingly, this action also supports updating releases, not
       # just creating them. This is what we want here, since we've manually
       # created the release above.
-      uses: softprops/action-gh-release@v3.0.4
+      uses: softprops/action-gh-release@v3.1.1
       with:
         # dist/ contains the built packages plus the Sigstore signatures
         # and certificates emitted alongside them by the signing step above.
