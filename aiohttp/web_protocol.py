@@ -729,21 +729,9 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
         return resp, reset
 
     async def start(self) -> None:
-        """Process incoming request.
-
-        It reads request line, request headers and request payload, then
-        calls handle_request() method. Subclass has to override
-        handle_request(). start() handles various exceptions in request
-        or response handling. Connection is being closed always unless
-        keep_alive(True) specified.
-        """
+        """Process requests until the connection closes."""
         loop = self._loop
-        manager = self._manager
-        assert manager is not None
         keepalive_timeout = self._keepalive_timeout
-        resp = None
-        assert self._request_factory is not None
-        assert self._request_handler is not None
 
         while not self._force_close:
             if not self._messages:
@@ -758,138 +746,144 @@ class RequestHandler(BaseProtocol, Generic[_Request]):
                     # https://github.com/python/mypy/issues/9457
                     break  # type: ignore[unreachable]
 
-            message, payload = self._messages.popleft()
-
-            # Free a parser slot; resume reading once drained to low water so
-            # pipelining keeps flowing while this request is handled.
-            # no branch: _parser is only None after connection_lost, whose path
-            # exits this loop, so the None case is not reachably exercisable.
-            if self._parser is not None:
-                self._parser.message_consumed()
-            if (
-                self._buffer_paused
-                and len(self._messages) <= self._msg_queue_resume_size
-            ):
-                self._resume_reading_if_drained()
-
-            # time is only fetched if logging is enabled as otherwise
-            # its thrown away and never used.
-            start = loop.time() if self._logging_enabled else None
-
-            manager.requests_count += 1
-            writer = StreamWriter(self, loop)
-            pre_handler_error: HTTPBadRequest | None = None
-            if isinstance(message, _ErrInfo):
-                pre_handler_error = HTTPBadRequest(
-                    text=message.message, content_type="text/plain"
-                )
-                pre_handler_error.__cause__ = message.exc
-                message = ERROR
-
-            # Important don't hold a reference to the current task
-            # as on traceback it will prevent the task from being
-            # collected and will cause a memory leak.
-            request = self._request_factory(
-                message,
-                payload,
-                self,
-                writer,
-                self._task_handler or asyncio.current_task(loop),  # type: ignore[arg-type]
-                pre_handler_error,
-            )
-            try:
-                # a new task is used for copy context vars (#3406)
-                coro = self._handle_request(request, start, self._request_handler)
-                if sys.version_info >= (3, 14):
-                    if isinstance(loop, BaseEventLoop):
-                        task = asyncio.create_task(coro, eager_start=True)
-                    else:
-                        task = asyncio.Task(coro, loop=loop, eager_start=True)
-                elif sys.version_info >= (3, 12):
-                    task = asyncio.Task(coro, loop=loop, eager_start=True)
-                else:
-                    task = loop.create_task(coro)
-                try:
-                    resp, reset = await task
-                except ConnectionError:
-                    self.log_debug("Ignored premature client disconnection")
-                    break
-
-                # Drop the processed task from asyncio.Task.all_tasks() early
-                del task
-                if reset:
-                    self.log_debug("Ignored premature client disconnection 2")
-                    break
-
-                # notify server about keep-alive
-                self._keepalive = bool(resp.keep_alive)
-
-                # check payload
-                if not payload.is_eof():
-                    lingering_time = self._lingering_time
-                    # Could be force closed while awaiting above tasks.
-                    if not self._force_close and lingering_time:  # type: ignore[redundant-expr]
-                        self.log_debug(
-                            "Start lingering close timer for %s sec.", lingering_time
-                        )
-
-                        now = loop.time()
-                        end_t = now + lingering_time
-
-                        try:
-                            while not payload.is_eof() and now < end_t:
-                                async with ceil_timeout(end_t - now):
-                                    # read and ignore
-                                    await payload.readany()
-                                now = loop.time()
-                        except (asyncio.CancelledError, TimeoutError):
-                            if (t := asyncio.current_task()) and t.cancelling():
-                                raise
-                        except RequestPayloadError:
-                            pass  # Malformed body, so the connection is closed below.
-
-                    # if payload still uncompleted
-                    if not payload.is_eof() and not self._force_close:
-                        self.log_debug("Uncompleted request.")
-                        self.close()
-
-                payload.set_exception(_PAYLOAD_ACCESS_ERROR)
-
-                # Draining the body above can have been what finally settled a
-                # deferred upgrade, seating a tail that finish_response() was
-                # too early to see.
-                self._replay_message_tail()
-            except asyncio.CancelledError:
-                self.log_debug("Ignored premature client disconnection")
-                self.force_close()
-                raise
-            except Exception as exc:
-                self.log_exception("Unhandled exception", exc_info=exc)
-                self.force_close()
-            except BaseException:
-                self.force_close()
-                raise
-            finally:
-                request._task = None  # type: ignore[assignment] # Break reference cycle in case of exception
-                if self.transport is None and resp is not None:
-                    self.log_debug("Ignored premature client disconnection.")
-
-            if self._keepalive and not self._close and not self._force_close:
-                # start keep-alive timer
-                close_time = loop.time() + keepalive_timeout
-                self._next_keepalive_close_time = close_time
-                if self._keepalive_handle is None:
-                    self._keepalive_handle = loop.call_at(
-                        close_time, self._process_keepalive
-                    )
-            else:
+            if not await self._process_one_request():
                 break
 
-        # remove handler, close transport if no handlers left
+            close_time = loop.time() + keepalive_timeout
+            self._next_keepalive_close_time = close_time
+            if self._keepalive_handle is None:
+                self._keepalive_handle = loop.call_at(
+                    close_time, self._process_keepalive
+                )
+
         if not self._force_close:
             self._task_handler = None
             if self.transport is not None:
                 self.transport.close()
+
+    async def _process_one_request(self) -> bool:
+        """Process one queued request and return whether to keep the connection open.
+
+        Keeping the request, response and payload local to this coroutine lets
+        them be collected while the connection is idle.
+        """
+        loop = self._loop
+        manager = self._manager
+        assert manager is not None
+        assert self._request_factory is not None
+        assert self._request_handler is not None
+        assert self._parser is not None
+        resp = None
+
+        message, payload = self._messages.popleft()
+
+        # Free a parser slot; resume reading once drained to low water so
+        # pipelining keeps flowing while this request is handled.
+        self._parser.message_consumed()
+        if self._buffer_paused and len(self._messages) <= self._msg_queue_resume_size:
+            self._resume_reading_if_drained()
+
+        start = loop.time() if self._logging_enabled else None
+
+        manager.requests_count += 1
+        writer = StreamWriter(self, loop)
+        pre_handler_error: HTTPBadRequest | None = None
+        if isinstance(message, _ErrInfo):
+            pre_handler_error = HTTPBadRequest(
+                text=message.message, content_type="text/plain"
+            )
+            pre_handler_error.__cause__ = message.exc
+            message = ERROR
+
+        # Important don't hold a reference to the current task
+        # as on traceback it will prevent the task from being
+        # collected and will cause a memory leak.
+        request = self._request_factory(
+            message,
+            payload,
+            self,
+            writer,
+            self._task_handler or asyncio.current_task(loop),  # type: ignore[arg-type]
+            pre_handler_error,
+        )
+        try:
+            # a new task is used for copy context vars (#3406)
+            coro = self._handle_request(request, start, self._request_handler)
+            if sys.version_info >= (3, 14):
+                if isinstance(loop, BaseEventLoop):
+                    task = asyncio.create_task(coro, eager_start=True)
+                else:
+                    task = asyncio.Task(coro, loop=loop, eager_start=True)
+            elif sys.version_info >= (3, 12):
+                task = asyncio.Task(coro, loop=loop, eager_start=True)
+            else:
+                task = loop.create_task(coro)
+            try:
+                resp, reset = await task
+            except ConnectionError:
+                self.log_debug("Ignored premature client disconnection")
+                return False
+
+            # Drop the processed task from asyncio.Task.all_tasks() early
+            del task
+            if reset:
+                self.log_debug("Ignored premature client disconnection 2")
+                return False
+
+            # notify server about keep-alive
+            self._keepalive = bool(resp.keep_alive)
+
+            # check payload
+            if not payload.is_eof():
+                lingering_time = self._lingering_time
+                # Could be force closed while awaiting above tasks.
+                if not self._force_close and lingering_time:
+                    self.log_debug(
+                        "Start lingering close timer for %s sec.", lingering_time
+                    )
+
+                    now = loop.time()
+                    end_t = now + lingering_time
+
+                    try:
+                        while not payload.is_eof() and now < end_t:
+                            async with ceil_timeout(end_t - now):
+                                # read and ignore
+                                await payload.readany()
+                            now = loop.time()
+                    except (asyncio.CancelledError, TimeoutError):
+                        if (t := asyncio.current_task()) and t.cancelling():
+                            raise
+                    except RequestPayloadError:
+                        pass  # Malformed body, so the connection is closed below.
+
+                # if payload still uncompleted
+                if not payload.is_eof() and not self._force_close:
+                    self.log_debug("Uncompleted request.")
+                    self.close()
+
+            payload.set_exception(_PAYLOAD_ACCESS_ERROR)
+
+            # Draining the body above can have been what finally settled a
+            # deferred upgrade, seating a tail that finish_response() was
+            # too early to see.
+            self._replay_message_tail()
+        except asyncio.CancelledError:
+            self.log_debug("Ignored premature client disconnection")
+            self.force_close()
+            raise
+        except Exception as exc:
+            self.log_exception("Unhandled exception", exc_info=exc)
+            self.force_close()
+        except BaseException:
+            self.force_close()
+            raise
+        finally:
+            request._task = None  # type: ignore[assignment] # Break reference cycle in case of exception
+            if self.transport is None and resp is not None:
+                self.log_debug("Ignored premature client disconnection.")
+
+        return self._keepalive and not self._close and not self._force_close
 
     async def finish_response(
         self, request: BaseRequest, resp: StreamResponse, start_time: float | None
