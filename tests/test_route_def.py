@@ -1,3 +1,4 @@
+import functools
 import pathlib
 from typing import NoReturn
 
@@ -329,6 +330,15 @@ def test_repr_route_def_with_extra_info() -> None:
 
     rd = routes[0]
     assert repr(rd) == "<RouteDef GET /path -> 'handler', extra='info'>"
+
+
+def test_repr_route_def_without_name() -> None:
+    async def handler(request: web.Request, *, value: int) -> NoReturn:
+        assert False
+
+    partial_handler = functools.partial(handler, value=1)
+    rd = web.RouteDef("GET", "/path", partial_handler, {})
+    assert repr(rd) == f"<RouteDef GET /path -> {partial_handler!r}>"
 
 
 def test_repr_static_def() -> None:
