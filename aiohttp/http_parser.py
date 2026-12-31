@@ -591,8 +591,7 @@ class HttpParser(abc.ABC, Generic[_MsgT]):
                     # bytes get appended to this line and leak in the error.
                     if b"\n" in self._tail:
                         raise BadHttpMessage("Bad line ending, expected CRLF")
-                    # A trailing CR may be the first half of the line ending.
-                    if len(self._tail.removesuffix(b"\r")) > max_line_length:
+                    if len(self._tail) > max_line_length:
                         raise LineTooLong(self._tail[:100] + b"...", max_line_length)
                     data = EMPTY
                     break
@@ -1071,8 +1070,7 @@ class HttpPayloadParser:
                     max_line_length = self._max_line_size
                     if self._chunk == ChunkState.PARSE_TRAILERS:
                         max_line_length = self._max_field_size
-                    # A trailing CR may be the first half of the line ending.
-                    if len(self._chunk_tail.removesuffix(b"\r")) > max_line_length:
+                    if len(self._chunk_tail) > max_line_length:
                         raise LineTooLong(
                             self._chunk_tail[:100] + b"...", max_line_length
                         )

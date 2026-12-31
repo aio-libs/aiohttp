@@ -1,4 +1,3 @@
 Fixed the pure-Python HTTP parser to apply ``max_line_size`` to request and
 status lines and ``max_field_size`` to header lines regardless of how the data
-is split across reads, and to accept a line of exactly the maximum size when a
-read ends between its CR and LF -- by :user:`Dreamsorcerer`.
+is split across reads -- by :user:`Dreamsorcerer`.
