@@ -22,7 +22,7 @@ import secrets
 import time
 from collections.abc import Coroutine
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from aiohttp import (
     ClientHandlerType,
@@ -73,7 +73,10 @@ class TokenRefreshMiddleware:
                 if "access_token" not in data:
                     raise ValueError("No access_token in refresh response")
 
-                self.access_token = data["access_token"]
+                access_token = data["access_token"]
+                if not isinstance(access_token, str):
+                    raise ValueError("access_token must be a string")
+                self.access_token = access_token
                 # Token expires in 5 minutes for demo, refresh 30 seconds early
                 expires_in = data.get("expires_in", 300)
                 self.token_expires_at = time.time() + expires_in - 30
@@ -81,9 +84,7 @@ class TokenRefreshMiddleware:
                 _LOGGER.info(
                     "Token refreshed successfully, expires in %s seconds", expires_in
                 )
-                if TYPE_CHECKING:
-                    assert self.access_token is not None  # Just assigned above
-                return self.access_token
+                return access_token
 
     async def __call__(
         self,

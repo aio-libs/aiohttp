@@ -43,6 +43,7 @@ from .helpers import (
     sentinel,
     set_exception,
 )
+from .http_exceptions import BadHttpMessage
 from .http_parser import RawRequestMessage
 from .http_writer import HttpVersion
 from .multipart import BodyPartReader, MultipartReader
@@ -86,6 +87,14 @@ class _CloneKwargs(TypedDict, total=False):
 _FILE_SPOOL_MAX_SIZE: Final[int] = 1024**2
 
 
+class _MultipartReader(MultipartReader):
+    async def next(self) -> MultipartReader | BodyPartReader | None:
+        try:
+            return await super().next()
+        except BadHttpMessage as exc:
+            raise HTTPBadRequest() from exc
+
+
 @frozen_dataclass_decorator
 class FileField:
     name: str
@@ -108,7 +117,7 @@ _QDTEXT: Final[str] = r"[{}]".format(
 
 # This does not have a ReDOS/performance concern as long as it used with re.match().
 _FORWARDED_PAIR: Final[str] = (
-    rf'[ \t]*({_TOKEN})=({_TOKEN}|".*")(:\d{{1,4}})?[ \t]*(?:\Z|;)'
+    rf'[ \t]*({_TOKEN})=({_TOKEN}|".*?")(:\d{{1,4}})?[ \t]*(?:\Z|;)'
 )
 _FORWARDED_PAIR_RE: Final[Pattern[str]] = re.compile(_FORWARDED_PAIR)
 
@@ -130,6 +139,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
         hdrs.METH_PUT,
         hdrs.METH_TRACE,
         hdrs.METH_DELETE,
+        hdrs.METH_QUERY,
     }
 
     _post: MultiDictProxy[str | bytes | FileField] | None = None
@@ -747,7 +757,7 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
 
     async def multipart(self) -> MultipartReader:
         """Return async iterator to process BODY as multipart."""
-        return MultipartReader(
+        return _MultipartReader(
             self._headers,
             self._payload,
             client_max_size=self._client_max_size,

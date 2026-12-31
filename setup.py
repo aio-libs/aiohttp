@@ -5,17 +5,16 @@ import sys
 from setuptools import Extension, setup
 from setuptools.command.build_ext import build_ext
 
+HERE = pathlib.Path(__file__).parent
+sys.path.insert(0, str(HERE / "tools"))
+
+from _build_config import NO_EXTENSIONS, USE_MYPYC  # noqa: E402
+
 USE_SYSTEM_DEPS = bool(
     os.environ.get("AIOHTTP_USE_SYSTEM_DEPS", os.environ.get("USE_SYSTEM_DEPS"))
 )
-NO_EXTENSIONS: bool = bool(os.environ.get("AIOHTTP_NO_EXTENSIONS"))
 CYTHON_TRACING: bool = bool(os.environ.get("AIOHTTP_CYTHON_TRACE"))
-HERE = pathlib.Path(__file__).parent
 IS_GIT_REPO = (HERE / ".git").exists()
-
-
-if sys.implementation.name != "cpython":
-    NO_EXTENSIONS = True
 
 
 if (
@@ -76,12 +75,29 @@ extensions = [
         ["aiohttp/_http_writer.c"],
         define_macros=cython_trace_macros,
     ),
-    Extension(
-        "aiohttp._websocket.reader_c",
-        ["aiohttp/_websocket/reader_c.c"],
-        define_macros=cython_trace_macros,
-    ),
 ]
+
+if USE_MYPYC:
+    from mypyc.build import mypycify
+
+    # setuptools injects its vendored packages into sys.path inside PEP 517
+    # build hooks; mypy would then find e.g. packaging under two module
+    # names and abort.  Keep the vendored directory out of mypy's search
+    # path; setuptools' already-imported vendored modules are unaffected.
+    _sys_path = sys.path
+    sys.path = [p for p in sys.path if not p.endswith("_vendor")]
+    try:
+        extensions.extend(
+            mypycify(
+                [
+                    "--follow-imports=silent",
+                    "aiohttp/_websocket/reader.py",
+                ],
+                opt_level="3",
+            )
+        )
+    finally:
+        sys.path = _sys_path
 
 
 class ParallelBuildExt(build_ext):

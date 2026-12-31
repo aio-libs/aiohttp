@@ -768,17 +768,11 @@ class HeadersDictProxy(Mapping[str, str]):
         return ", ".join(self._md.getall(key))
 
     def __iter__(self) -> Iterator[str]:
-        # We need to deduplicate keys from MultiDict
-        # But, we also need to retain ordering
-        seen = set()
-        for k in self._md.__iter__():
-            if k in seen:
-                continue
-            seen.add(k)
-            yield k
+        return iter(self._md)
 
     def __len__(self) -> int:
-        return len(set(self._md.keys()))
+        # len(self._md) counts every field line, including repeated names.
+        return len(self._md.keys())
 
     def __repr__(self) -> str:
         body = ", ".join(f"'{k}': {v!r}" for k, v in self.items())
@@ -1077,6 +1071,7 @@ class CookieMixin:
         secure: bool | None = None,
         httponly: bool | None = None,
         samesite: str | None = None,
+        partitioned: bool | None = None,
     ) -> None:
         """Delete cookie.
 
@@ -1095,6 +1090,7 @@ class CookieMixin:
             secure=secure,
             httponly=httponly,
             samesite=samesite,
+            partitioned=partitioned,
         )
 
 

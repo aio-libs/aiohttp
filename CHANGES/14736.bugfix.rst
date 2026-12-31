@@ -1,0 +1,1 @@
+Fixed a failed connection attempt leaving its error, and everything referenced by its traceback, in a reference cycle until the garbage collector ran -- by :user:`MorningLightMountain713` and :user:`Dreamsorcerer`.

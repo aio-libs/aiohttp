@@ -1,0 +1,2 @@
+Fixed :class:`aiohttp.web.FileResponse` returning HTTP 416 for requests with multiple byte ranges.
+It now ignores the range list and serves the full file -- by :user:`Dreamsorcerer`.

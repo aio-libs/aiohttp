@@ -1,0 +1,1 @@
+Fixed a second response being written to the connection when a handler raised an HTTP exception, or a different response was returned, after one had started; the connection is now closed instead -- by :user:`Dreamsorcerer`.

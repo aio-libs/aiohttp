@@ -151,7 +151,7 @@ async def test_access_root_of_static_handler(
             b"<html>\n<head>\n<title>Index of /&lt;img src=0 onerror=alert(1)&gt;.dir</t"
             b"itle>\n</head>\n<body>\n<h1>Index of /&lt;img src=0 onerror=alert(1)&gt;.di"
             b'r</h1>\n<ul>\n<li><a href="/static/%3Cimg%20src=0%20onerror=alert(1)%3E.di'
-            b'r/my_file_in_dir">my_file_in_dir</a></li>\n</ul>\n</body>\n</html>',
+            b'r/my_file&amp;copy;">my_file&amp;copy;</a></li>\n</ul>\n</body>\n</html>',
             id="index_subdir",
         ),
     ],
@@ -174,7 +174,7 @@ async def test_access_root_of_static_handler_xss(
     my_file = tmp_path / "<img src=0 onerror=alert(1)>.txt"
     my_dir = tmp_path / "<img src=0 onerror=alert(1)>.dir"
     my_dir.mkdir()
-    my_file_in_dir = my_dir / "my_file_in_dir"
+    my_file_in_dir = my_dir / "my_file&copy;"
 
     with my_file.open("w") as fw:
         fw.write("hello")
@@ -607,17 +607,16 @@ async def test_access_mock_special_resource(
     my_special.touch()
 
     real_result = my_special.stat()
-    real_stat = os.stat
+    real_stat = pathlib.Path.stat
 
-    def mock_stat(path: Any, **kwargs: Any) -> os.stat_result:
-        s = real_stat(path, **kwargs)
+    def mock_stat(self: pathlib.Path, **kwargs: Any) -> os.stat_result:
+        s = real_stat(self, **kwargs)
         if os.path.samestat(s, real_result):
             mock_mode = S_IFIFO | S_IMODE(s.st_mode)
             s = os.stat_result([mock_mode] + list(s)[1:])
         return s
 
     monkeypatch.setattr("pathlib.Path.stat", mock_stat)
-    monkeypatch.setattr("os.stat", mock_stat)
 
     app = web.Application()
     app.router.add_static("/", str(tmp_path))
@@ -818,6 +817,44 @@ async def test_web_view(aiohttp_client: AiohttpClient) -> None:
 
     async with client.put("/a") as r:
         assert r.status == 405
+
+
+async def test_add_query(aiohttp_client: AiohttpClient) -> None:
+    app = web.Application()
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text="query response")
+
+    app.router.add_query("/a", handler)
+
+    client = await aiohttp_client(app)
+
+    async with client.request("QUERY", "/a") as r:
+        assert r.status == 200
+        assert await r.text() == "query response"
+
+    async with client.get("/a") as r:
+        assert r.status == 405
+
+
+async def test_view_query_method(aiohttp_client: AiohttpClient) -> None:
+    app = web.Application()
+
+    class MyView(web.View):
+        async def query(self) -> web.Response:
+            return web.Response(text="view query")
+
+    app.router.add_view("/a", MyView)
+
+    client = await aiohttp_client(app)
+
+    async with client.request("QUERY", "/a") as r:
+        assert r.status == 200
+        assert await r.text() == "view query"
+
+    async with client.get("/a") as r:
+        assert r.status == 405
+        assert "QUERY" in r.headers["Allow"]
 
 
 async def test_static_absolute_url(

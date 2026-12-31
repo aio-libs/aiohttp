@@ -1,0 +1,3 @@
+Fixed the server logging a malformed request body as an unhandled exception
+while draining it after the handler returns, even when the handler had dealt
+with the error -- by :user:`Dreamsorcerer`.

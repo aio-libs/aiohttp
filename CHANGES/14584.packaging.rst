@@ -1,0 +1,4 @@
+Started requiring ``llhttp`` 9.5.0 or newer when building against the system
+library with :envvar:`AIOHTTP_USE_SYSTEM_DEPS`: the C parser now reads its
+HTTP method names through ``HTTP_ALL_METHOD_COUNT``, which older versions
+lack -- by :user:`Dreamsorcerer`.
