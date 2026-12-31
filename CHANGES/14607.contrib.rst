@@ -1,0 +1,3 @@
+Fixed flaky coverage of the server keepalive and WebSocket heartbeat timers
+by adding tests for a timer that fires before its deadline
+-- by :user:`Dreamsorcerer`.
