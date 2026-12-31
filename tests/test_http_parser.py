@@ -1390,11 +1390,18 @@ def test_max_header_combined_size(parser: HttpRequestParser, host_first: bool) -
         parser.feed_data(b"GET /test HTTP/1.1\r\n" + headers + b"\r\n")
 
 
-def test_max_header_combined_size_fragmented(response: HttpResponseParser) -> None:
+@pytest.mark.parametrize("end", (b"", b"\r\n\r\n"), ids=("partial", "complete"))
+def test_max_header_combined_size_fragmented(
+    response_cls: type[HttpResponseParser],
+    protocol: BaseProtocol,
+    loop: asyncio.AbstractEventLoop,
+    end: bytes,
+) -> None:
+    parser = response_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_line_size=9000)
     part = b"v" * 4095
-    response.feed_data(b"HTTP/1.1 200 OK\r\nX: a\r\nY: " + part)
-    with pytest.raises(http_exceptions.LineTooLong):
-        response.feed_data(part + b"\r\n\r\n")
+    parser.feed_data(b"HTTP/1.1 200 OK\r\nX: a\r\nY: " + part)
+    with pytest.raises(http_exceptions.LineTooLong, match="Got more than 8190 bytes"):
+        parser.feed_data(part + end)
 
 
 def test_max_header_size_independent_names(response: HttpResponseParser) -> None:
@@ -1450,11 +1457,21 @@ async def test_max_headers(
         await messages[0][-1].read()
 
 
-def test_max_header_value_size_under_limit(parser: HttpRequestParser) -> None:
+@pytest.mark.parametrize("split_at", (0, 5000), ids=("single", "split"))
+def test_max_header_value_size_under_limit(
+    request_cls: type[HttpRequestParser],
+    protocol: BaseProtocol,
+    loop: asyncio.AbstractEventLoop,
+    split_at: int,
+) -> None:
+    parser = request_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_line_size=4000)
     value = b"A" * 8185
     text = b"GET /test HTTP/1.1\r\nHost: a\r\ndata:" + value + b"\r\n\r\n"
 
-    messages, upgrade, tail = parser.feed_data(text)
+    if split_at:
+        # The unfinished header already exceeds max_line_size.
+        parser.feed_data(text[:split_at])
+    messages, upgrade, tail = parser.feed_data(text[split_at:])
     msg = messages[0][0]
     assert msg.method == "GET"
     assert msg.path == "/test"
@@ -2227,20 +2244,38 @@ def test_http_request_parser_ctl_in_request_target(
         parser.feed_data(b"GET " + target + b" HTTP/1.1\r\nHost: a\r\n\r\n")
 
 
-@pytest.mark.parametrize("size", [40965, 8191])
-def test_http_request_max_status_line(parser, size) -> None:
+@pytest.mark.parametrize(
+    "size,prefix",
+    [(40965, b""), (8191, b""), pytest.param(8191, _PIPELINED_GET, id="pipelined")],
+)
+def test_http_request_max_status_line(
+    request_cls: type[HttpRequestParser],
+    protocol: BaseProtocol,
+    loop: asyncio.AbstractEventLoop,
+    size: int,
+    prefix: bytes,
+) -> None:
+    parser = request_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_field_size=9000)
     path = b"t" * (size - 5)
     match = "400, message:\n  Got more than 8190 bytes when reading"
     with pytest.raises(http_exceptions.LineTooLong, match=match):
-        parser.feed_data(b"GET /path" + path + b" HTTP/1.1\r\n\r\n")
+        parser.feed_data(prefix + b"GET /path" + path + b" HTTP/1.1\r\nHost: a\r\n\r\n")
 
 
-def test_http_request_max_status_line_under_limit(parser: HttpRequestParser) -> None:
+@pytest.mark.parametrize("prefix", (b"", _PIPELINED_GET), ids=("single", "pipelined"))
+def test_http_request_max_status_line_under_limit(
+    request_cls: type[HttpRequestParser],
+    protocol: BaseProtocol,
+    loop: asyncio.AbstractEventLoop,
+    prefix: bytes,
+) -> None:
+    parser = request_cls(protocol, loop, DEFAULT_CHUNK_SIZE, max_field_size=4000)
     path = b"t" * 8172
     messages, upgraded, tail = parser.feed_data(
-        b"GET /path" + path + b" HTTP/1.1\r\nHost: a\r\n\r\n"
+        prefix + b"GET /path" + path + b" HTTP/1.1\r\nHost: a\r\n\r\n"
     )
-    msg = messages[0][0]
+    assert len(messages) == (2 if prefix else 1)
+    msg = messages[-1][0]
 
     assert msg.method == "GET"
     assert msg.path == "/path" + path.decode()
