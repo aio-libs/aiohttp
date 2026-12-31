@@ -752,7 +752,10 @@ async def test_proxy_from_env_https_with_auth(
     url = "https://aiohttp.io/path"
     expected_header = aiohttp.encode_basic_auth("user", "pass")
     proxy_url = tunnel_proxy.url.with_user("user").with_password("pass")
-    mocker.patch.dict(os.environ, {"https_proxy": str(proxy_url)})
+    mocker.patch.dict(
+        os.environ,
+        {"https_proxy": str(proxy_url), "no_proxy": "", "NO_PROXY": ""},
+    )
 
     await get_request(url=url, trust_env=True)
 
