@@ -6,6 +6,15 @@ from pathlib import Path
 import pytest
 
 
+def test_request_options_is_public() -> None:
+    import aiohttp
+    from aiohttp.client import RequestOptions
+
+    assert aiohttp.RequestOptions is RequestOptions
+    assert "RequestOptions" in aiohttp.__all__
+    assert "RequestOptions" in aiohttp.client.__all__
+
+
 def test___all__(pytester: pytest.Pytester) -> None:
     """See https://github.com/aio-libs/aiohttp/issues/6197"""
     pytester.makepyfile(test_a="""

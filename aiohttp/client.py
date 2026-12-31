@@ -159,6 +159,7 @@ __all__ = (
     "ClientSession",
     "ClientTimeout",
     "ClientWSTimeout",
+    "RequestOptions",
     "request",
     "WSMessageTypeError",
 )
@@ -185,7 +186,7 @@ def _has_no_authority(location: str, scheme: str) -> bool:
     return rest[:1] not in ("/", "\\") or rest[1:] not in ("/", "\\")
 
 
-class _RequestOptions(TypedDict, total=False):
+class RequestOptions(TypedDict, total=False):
     params: Query
     data: Any
     json: Any
@@ -495,7 +496,7 @@ class ClientSession:
             self,
             method: str,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
     else:
@@ -1332,43 +1333,43 @@ class ClientSession:
         def get(
             self,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
         def options(
             self,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
         def head(
             self,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
         def post(
             self,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
         def put(
             self,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
         def patch(
             self,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
         def delete(
             self,
             url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
+            **kwargs: Unpack[RequestOptions],
         ) -> "_RequestContextManager": ...
 
     else:
@@ -1623,7 +1624,7 @@ if TYPE_CHECKING:
         *,
         version: HttpVersion = http.HttpVersion11,
         connector: BaseConnector | None = None,
-        **kwargs: Unpack[_RequestOptions],
+        **kwargs: Unpack[RequestOptions],
     ) -> _SessionRequestContextManager: ...
 
 else:

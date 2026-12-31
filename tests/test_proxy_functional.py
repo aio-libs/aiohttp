@@ -18,7 +18,7 @@ from yarl import URL
 
 import aiohttp
 from aiohttp import ClientResponse, web
-from aiohttp.client import _RequestOptions
+from aiohttp.client import RequestOptions
 from aiohttp.test_utils import TestServer
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ if TYPE_CHECKING:
         *,
         url: str | URL,
         trust_env: bool = False,
-        **kwargs: Unpack[_RequestOptions],
+        **kwargs: Unpack[RequestOptions],
     ) -> ClientResponse: ...
 
 else:
