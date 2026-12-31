@@ -1378,13 +1378,32 @@ def test_max_header_value_size(parser, size) -> None:
             parser.feed_data(text[i : i + 4000])
 
 
-def test_max_header_combined_size(parser: HttpRequestParser) -> None:
+@pytest.mark.parametrize("host_first", (False, True))
+def test_max_header_combined_size(parser: HttpRequestParser, host_first: bool) -> None:
     k = b"t" * 4100
-    text = b"GET /test HTTP/1.1\r\n" + k + b":" + k + b"\r\n\r\n"
+    header = k + b":" + k + b"\r\n"
+    host = b"Host: a\r\n"
+    headers = host + header if host_first else header + host
 
     match = "400, message:\n  Got more than 8190 bytes when reading"
     with pytest.raises(http_exceptions.LineTooLong, match=match):
-        parser.feed_data(text)
+        parser.feed_data(b"GET /test HTTP/1.1\r\n" + headers + b"\r\n")
+
+
+def test_max_header_combined_size_fragmented(response: HttpResponseParser) -> None:
+    part = b"v" * 4095
+    response.feed_data(b"HTTP/1.1 200 OK\r\nX: a\r\nY: " + part)
+    with pytest.raises(http_exceptions.LineTooLong):
+        response.feed_data(part + b"\r\n\r\n")
+
+
+def test_max_header_size_independent_names(response: HttpResponseParser) -> None:
+    first = b"a" * 8000
+    second = b"b" * 200
+    messages, _, _ = response.feed_data(
+        b"HTTP/1.1 200 OK\r\n" + first + b":\r\n" + second + b": b\r\n\r\n"
+    )
+    assert messages[0][0].raw_headers == ((first, b""), (second, b"b"))
 
 
 @pytest.mark.parametrize("size", [40960, 8191])
