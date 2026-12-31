@@ -1,0 +1,1 @@
+Fixed a race causing ``TypeError`` to be raised -- by :user:`intertermux-code`.

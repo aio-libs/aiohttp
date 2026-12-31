@@ -1,0 +1,3 @@
+In debug mode, WebSocket clients and servers now raise :exc:`ValueError` for
+control frame payloads over 125 bytes, invalid close codes and invalid UTF-8
+close reasons, leaving the connection open -- by :user:`Dreamsorcerer`.

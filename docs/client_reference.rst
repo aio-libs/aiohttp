@@ -1555,21 +1555,22 @@ Response object
          be overwritten. Only the last cookie with a given name will be
          accessible via this attribute.
 
-         To access all cookies, including duplicates with the same name,
-         use :meth:`response.headers.getall('Set-Cookie') <multidict.MultiDictProxy.getall>`.
+         To read each ``Set-Cookie`` field separately, including cookies
+         with the same name, use :attr:`raw_headers`.
 
          At most 50 valid ``Set-Cookie`` fields are parsed, here and for the
          session's cookie jar.
 
    .. attribute:: headers
 
-      A case-insensitive multidict proxy with HTTP headers of
-      response, :class:`~multidict.CIMultiDictProxy`.
+      A read-only, case-insensitive mapping of response headers.
+      Iteration yields each header name once, in order of first appearance.
+      ``len(response.headers)`` counts distinct names.
 
    .. attribute:: raw_headers
 
-      Unmodified HTTP headers of response as unconverted bytes, a sequence of
-      ``(key, value)`` pairs.
+      A sequence of ``(name, value)`` byte pairs that preserves the original
+      spelling and order of all response headers, including repeated fields.
 
    .. attribute:: links
 
@@ -1739,6 +1740,22 @@ manually.
 
       Read-only property, ``True`` if :meth:`close` has been called or
       :const:`~aiohttp.WSMsgType.CLOSE` message has been received from peer.
+
+   .. attribute:: close_code
+
+      Read-only property, the WebSocket close code. Initially ``None``.
+      The code may come from the peer's :const:`~aiohttp.WSMsgType.CLOSE`
+      message or be set locally, for example to
+      :attr:`~aiohttp.WSCloseCode.ABNORMAL_CLOSURE` when closing times out
+      or the connection fails.
+
+   .. attribute:: close_reason
+
+      Read-only property, reason from the :const:`~aiohttp.WSMsgType.CLOSE`
+      message received from peer, or an empty string if the peer sent none.
+      ``None`` until such a message has been received.
+
+      .. versionadded:: 3.15
 
    .. attribute:: protocol
 

@@ -1,0 +1,1 @@
+Fixed compression and decompression running on the event loop when a typed or multidimensional memoryview exceeded the byte threshold -- by :user:`Dreamsorcerer`.

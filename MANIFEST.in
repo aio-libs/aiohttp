@@ -3,6 +3,7 @@ include CHANGES.rst
 include README.rst
 include CONTRIBUTORS.txt
 include Makefile
+include .cibuildwheel.toml
 include .mypy.ini
 include pytest.ini
 include .coveragerc.toml

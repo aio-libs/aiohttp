@@ -31,7 +31,11 @@ from .http_exceptions import (
     PayloadEncodingError,
     TransferEncodingError,
 )
-from .http_parser import DeflateBuffer as _DeflateBuffer, _has_authority
+from .http_parser import (
+    DeflateBuffer as _DeflateBuffer,
+    _has_authority,
+    parse_content_encoding as _parse_content_encoding,
+)
 from .http_writer import (
     HttpVersion as _HttpVersion,
     HttpVersion10 as _HttpVersion10,
@@ -72,6 +76,7 @@ cdef object CONTENT_ENCODING = hdrs.CONTENT_ENCODING
 cdef object EMPTY_PAYLOAD = _EMPTY_PAYLOAD
 cdef object StreamReader = _StreamReader
 cdef object DeflateBuffer = _DeflateBuffer
+cdef object parse_content_encoding = _parse_content_encoding
 cdef tuple EMPTY_FEED_DATA_RESULT = ((), False, b"")
 
 # RFC 9110 singleton headers — duplicates are rejected in strict mode.
@@ -101,28 +106,14 @@ cdef inline object extend(object buf, const char* at, size_t length):
     memcpy(ptr + s, at, length)
 
 
-# The method-name table and its length come straight from llhttp's canonical
-# HTTP_ALL_METHOD_MAP, so they track the vendored llhttp version automatically
-# instead of relying on a hand-maintained method count.
-cdef extern from *:
-    """
-    #include "llhttp.h"
-
-    #define _AIOHTTP_METHOD_NAME(NUM, NAME, STRING) [NUM] = #STRING,
-    static const char* const _aiohttp_method_names[] = {
-        HTTP_ALL_METHOD_MAP(_AIOHTTP_METHOD_NAME)
-    };
-    #undef _AIOHTTP_METHOD_NAME
-    """
-    const char* _aiohttp_method_names[]
-    const int METHODS_COUNT "((int)(sizeof(_aiohttp_method_names) / sizeof(_aiohttp_method_names[0])))"
-
-
 cdef list _http_method = []
+cdef const char* _method_name
 
-for i in range(METHODS_COUNT):
-    assert _aiohttp_method_names[i] is not NULL
-    _http_method.append(_aiohttp_method_names[i].decode('ascii'))
+for i in range(cparser.HTTP_ALL_METHOD_COUNT):
+    _method_name = cparser.llhttp_method_name(<cparser.llhttp_method_t> i)
+    # NULL means llhttp has no method with this id, so the parser never reports it.
+    _http_method.append(
+        None if _method_name is NULL else _method_name.decode('ascii'))
 
 
 # Header names missing from hdrs, as the istr that CIMultiDict would build
@@ -325,7 +316,6 @@ cdef class HttpParser:
         object _name
         bytes _raw_value
         bint      _has_value
-        int _header_name_size
 
         readonly object protocol
         object _loop
@@ -364,6 +354,7 @@ cdef class HttpParser:
         int     _limit
 
         str     _content_encoding
+        bint    _content_encoding_repeated
 
         Py_buffer py_buf
 
@@ -417,7 +408,6 @@ cdef class HttpParser:
         self._raw_value = b""
         self._tail = b""
         self._has_value = False
-        self._header_name_size = 0
 
         self._max_line_size = max_line_size
         self._max_headers = max_headers
@@ -428,6 +418,7 @@ cdef class HttpParser:
         self._pending_upgrade = False
         self._auto_decompress = auto_decompress
         self._content_encoding = None
+        self._content_encoding_repeated = False
         self._lax = False
         self._seen_singletons = set()
 
@@ -471,24 +462,37 @@ cdef class HttpParser:
                 raise BadHttpMessage("Too many headers received")
 
             if name is CONTENT_ENCODING:
-                self._content_encoding = value
+                if self._content_encoding is None:
+                    self._content_encoding = value
+                else:
+                    # Joined once in _on_headers_complete: concatenating here
+                    # copies the whole accumulated value for every repeat.
+                    # https://www.rfc-editor.org/info/rfc9110/#section-5.3-1
+                    self._content_encoding_repeated = True
 
             self._has_value = False
-            self._header_name_size = 0
             self._raw_headers.append((self._raw_name, raw_value))
             self._raw_name = b""
             self._raw_value = b""
 
-    cdef _on_header_field(self, char* at, size_t length):
+    cdef _on_header_field(self, const char* at, size_t length):
         if self._has_value:
             self._process_header()
+
+        if len(self._raw_name) + length > self._max_field_size:
+            name = self._raw_name + at[:length]
+            raise LineTooLong(name[:100] + b"...", self._max_field_size)
 
         if self._raw_name == b"":
             self._raw_name = at[:length]
         else:
             self._raw_name += at[:length]
 
-    cdef _on_header_value(self, char* at, size_t length):
+    cdef _on_header_value(self, const char* at, size_t length):
+        if len(self._raw_name) + len(self._raw_value) + length > self._max_field_size:
+            value = self._raw_value + at[:length]
+            raise LineTooLong(value[:100] + b"...", self._max_field_size)
+
         if self._raw_value == b"":
             self._raw_value = at[:length]
         else:
@@ -531,11 +535,9 @@ cdef class HttpParser:
         encoding = None
         enc = self._content_encoding
         if enc is not None:
-            self._content_encoding = None
-            if enc.isascii():  # Must be checked before .lower()
-                enc = enc.lower()
-                if enc in {"gzip", "deflate", "br", "zstd"}:
-                    encoding = enc
+            if self._content_encoding_repeated:
+                enc = headers[CONTENT_ENCODING]
+            encoding = parse_content_encoding(enc, self._auto_decompress)
 
         if self._cparser.type == cparser.HTTP_REQUEST:
             method = <str>_http_method[self._cparser.method]
@@ -579,8 +581,19 @@ cdef class HttpParser:
         # The payload is None when feed_eof() already completed a fully
         # received content-length body.
         if self._payload is not None:
-            self._payload.feed_eof()
+            payload = self._payload
             self._payload = None
+            try:
+                payload.feed_eof()
+            except BaseException as underlying_exc:
+                # A reader may already be waiting on this body: hand it the
+                # error before dropping the reference, or it waits forever.
+                reraised_exc = underlying_exc
+                if self._payload_exception is not None:
+                    reraised_exc = self._payload_exception(str(underlying_exc))
+                set_exception(payload, reraised_exc, underlying_exc)
+                self._payload_error = 1
+                raise
 
     cdef _on_chunk_header(self):
         self._payload.begin_http_chunk_receiving()
@@ -723,7 +736,13 @@ cdef class HttpParser:
 
                     pointer = " " * (len(repr(before))-1) + "^"
                     ex = parser_error_from_errno(self._cparser, data, pointer)
+                payload = self._payload
                 self._payload = None
+                if payload is not None:
+                    reraised_exc = ex
+                    if self._payload_exception is not None:
+                        reraised_exc = self._payload_exception(str(ex))
+                    set_exception(payload, reraised_exc, ex)
                 raise ex
 
         if self._messages:
@@ -866,6 +885,11 @@ cdef int cb_on_message_begin(cparser.llhttp_t* parser) except? -1:
     PyByteArray_Resize(pyparser._buf, 0)
     pyparser._path = None
     pyparser._reason = None
+    pyparser._raw_name = b""
+    pyparser._raw_value = b""
+    pyparser._has_value = False
+    pyparser._content_encoding = None
+    pyparser._content_encoding_repeated = False
     return 0
 
 
@@ -902,14 +926,8 @@ cdef int cb_on_status(cparser.llhttp_t* parser,
 cdef int cb_on_header_field(cparser.llhttp_t* parser,
                             const char *at, size_t length) except? -1:
     cdef HttpParser pyparser = <HttpParser>parser.data
-    cdef Py_ssize_t size
     try:
         pyparser._on_status_complete()
-        size = len(pyparser._raw_name) + length
-        if size > pyparser._max_field_size:
-            name = pyparser._raw_name + at[:length]
-            raise LineTooLong(name[:100] + b"...", pyparser._max_field_size)
-        pyparser._header_name_size = size
         pyparser._on_header_field(at, length)
     except BaseException as ex:
         pyparser._last_error = ex
@@ -921,12 +939,7 @@ cdef int cb_on_header_field(cparser.llhttp_t* parser,
 cdef int cb_on_header_value(cparser.llhttp_t* parser,
                             const char *at, size_t length) except? -1:
     cdef HttpParser pyparser = <HttpParser>parser.data
-    cdef Py_ssize_t size
     try:
-        size = len(pyparser._raw_value) + length
-        if pyparser._header_name_size + size > pyparser._max_field_size:
-            value = pyparser._raw_value + at[:length]
-            raise LineTooLong(value[:100] + b"...", pyparser._max_field_size)
         pyparser._on_header_value(at, length)
     except BaseException as ex:
         pyparser._last_error = ex
@@ -982,7 +995,10 @@ cdef int cb_on_message_complete(cparser.llhttp_t* parser) except? -1:
         pyparser._started = False
         pyparser._on_message_complete()
     except BaseException as exc:
-        pyparser._last_error = exc
+        # _payload_error means _on_message_complete() already handed the error
+        # to the body reader; feed_data() then returns quietly, as for cb_on_body.
+        if not pyparser._payload_error:
+            pyparser._last_error = exc
         return -1
     else:
         if (
