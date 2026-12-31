@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from http.cookies import BaseCookie, SimpleCookie
 from types import MappingProxyType, SimpleNamespace
-from typing import Any, Literal, NoReturn, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypedDict, assert_type, cast
 from unittest import mock
 from uuid import uuid4
 
@@ -38,6 +38,33 @@ from aiohttp.tracing import (
     TraceRequestStartParams,
     TraceResponseChunkReceivedParams,
 )
+
+if TYPE_CHECKING:
+
+    async def _check_response_class(
+        url: str, middleware: aiohttp.ClientMiddlewareType
+    ) -> None:
+        class CustomResponse(aiohttp.ClientResponse):
+            pass
+
+        async with ClientSession() as default:
+            assert_type(await default.get(url), aiohttp.ClientResponse)
+
+        async with ClientSession(response_class=CustomResponse) as custom:
+            assert_type(await custom.post(url), CustomResponse)
+            async with custom.request("GET", url) as response:
+                assert_type(response, CustomResponse)
+            async with await custom.get(url) as awaited:
+                assert_type(awaited, CustomResponse)
+            assert_type(await custom.put(url, middlewares=()), CustomResponse)
+            assert_type(
+                await custom.get(url, middlewares=[middleware]), aiohttp.ClientResponse
+            )
+
+        async with ClientSession(
+            response_class=CustomResponse, middlewares=[middleware]
+        ) as wrapped:
+            assert_type(await wrapped.post(url), aiohttp.ClientResponse)
 
 
 class _Params(TypedDict):
@@ -960,7 +987,7 @@ async def test_default_ssl_invalid_type() -> None:
     with pytest.raises(
         TypeError, match="ssl should be SSLContext, Fingerprint, or bool"
     ):
-        ClientSession(ssl="/some/cert.pem")  # type: ignore[arg-type]
+        ClientSession(ssl="/some/cert.pem")  # type: ignore[call-overload]
 
 
 async def test_request_tracing(aiohttp_client: AiohttpClient) -> None:
@@ -1482,9 +1509,9 @@ async def test_client_session_timeout_zero(
 
 async def test_client_session_timeout_bad_argument() -> None:
     with pytest.raises(ValueError):
-        ClientSession(timeout="test_bad_argumnet")  # type: ignore[arg-type]
+        ClientSession(timeout="test_bad_argumnet")  # type: ignore[call-overload]
     with pytest.raises(ValueError):
-        ClientSession(timeout=100)  # type: ignore[arg-type]
+        ClientSession(timeout=100)  # type: ignore[call-overload]
 
 
 async def test_requote_redirect_url_default() -> None:
@@ -1585,7 +1612,7 @@ async def test_instantiation_with_invalid_timeout_value() -> None:
     logs = []
     loop.set_exception_handler(lambda loop, ctx: logs.append(ctx))
     with pytest.raises(ValueError, match="timeout parameter cannot be .*"):
-        ClientSession(timeout=1)  # type: ignore[arg-type]
+        ClientSession(timeout=1)  # type: ignore[call-overload]
     # should not have "Unclosed client session" warning
     assert not logs
 

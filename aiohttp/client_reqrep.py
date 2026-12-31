@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Sequence
 from hashlib import md5, sha1, sha256
 from http.cookies import BaseCookie, SimpleCookie
 from types import MappingProxyType, TracebackType
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self, TypedDict
 
 from multidict import CIMultiDict, CIMultiDictProxy, MultiDict, MultiDictProxy
 from yarl import URL, Query
@@ -950,7 +950,7 @@ class ClientResponse(HeadersMixin):
 
         return loads(self._body.decode(encoding))  # type: ignore[union-attr]
 
-    async def __aenter__(self) -> "ClientResponse":
+    async def __aenter__(self) -> Self:
         self._in_context = True
         return self
 
