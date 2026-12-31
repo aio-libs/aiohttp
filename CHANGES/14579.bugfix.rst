@@ -1,0 +1,1 @@
+Fixed :py:meth:`aiohttp.FormData.add_field` mutating ``_is_multipart`` before argument validation completes -- by :user:`xtianWang`.
