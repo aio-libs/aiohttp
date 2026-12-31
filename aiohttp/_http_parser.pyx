@@ -327,7 +327,6 @@ cdef class HttpParser:
         object _name
         bytes _raw_value
         bint      _has_value
-        int _header_name_size
 
         readonly object protocol
         object _loop
@@ -419,7 +418,6 @@ cdef class HttpParser:
         self._raw_value = b""
         self._tail = b""
         self._has_value = False
-        self._header_name_size = 0
 
         self._max_line_size = max_line_size
         self._max_headers = max_headers
@@ -476,21 +474,28 @@ cdef class HttpParser:
                 self._content_encoding = value
 
             self._has_value = False
-            self._header_name_size = 0
             self._raw_headers.append((self._raw_name, raw_value))
             self._raw_name = b""
             self._raw_value = b""
 
-    cdef _on_header_field(self, char* at, size_t length):
+    cdef _on_header_field(self, const char* at, size_t length):
         if self._has_value:
             self._process_header()
+
+        if len(self._raw_name) + length > self._max_field_size:
+            name = self._raw_name + at[:length]
+            raise LineTooLong(name[:100] + b"...", self._max_field_size)
 
         if self._raw_name == b"":
             self._raw_name = at[:length]
         else:
             self._raw_name += at[:length]
 
-    cdef _on_header_value(self, char* at, size_t length):
+    cdef _on_header_value(self, const char* at, size_t length):
+        if len(self._raw_name) + len(self._raw_value) + length > self._max_field_size:
+            value = self._raw_value + at[:length]
+            raise LineTooLong(value[:100] + b"...", self._max_field_size)
+
         if self._raw_value == b"":
             self._raw_value = at[:length]
         else:
@@ -881,7 +886,6 @@ cdef int cb_on_message_begin(cparser.llhttp_t* parser) except? -1:
     pyparser._raw_name = b""
     pyparser._raw_value = b""
     pyparser._has_value = False
-    pyparser._header_name_size = 0
     pyparser._content_encoding = None
     return 0
 
@@ -919,14 +923,8 @@ cdef int cb_on_status(cparser.llhttp_t* parser,
 cdef int cb_on_header_field(cparser.llhttp_t* parser,
                             const char *at, size_t length) except? -1:
     cdef HttpParser pyparser = <HttpParser>parser.data
-    cdef Py_ssize_t size
     try:
         pyparser._on_status_complete()
-        size = len(pyparser._raw_name) + length
-        if size > pyparser._max_field_size:
-            name = pyparser._raw_name + at[:length]
-            raise LineTooLong(name[:100] + b"...", pyparser._max_field_size)
-        pyparser._header_name_size = size
         pyparser._on_header_field(at, length)
     except BaseException as ex:
         pyparser._last_error = ex
@@ -938,12 +936,7 @@ cdef int cb_on_header_field(cparser.llhttp_t* parser,
 cdef int cb_on_header_value(cparser.llhttp_t* parser,
                             const char *at, size_t length) except? -1:
     cdef HttpParser pyparser = <HttpParser>parser.data
-    cdef Py_ssize_t size
     try:
-        size = len(pyparser._raw_value) + length
-        if pyparser._header_name_size + size > pyparser._max_field_size:
-            value = pyparser._raw_value + at[:length]
-            raise LineTooLong(value[:100] + b"...", pyparser._max_field_size)
         pyparser._on_header_value(at, length)
     except BaseException as ex:
         pyparser._last_error = ex
