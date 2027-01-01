@@ -879,6 +879,18 @@ class ClientSession:
                             resp.release()
 
                         try:
+                            # A non-UTF-8 Location byte is a surrogate. Map
+                            # only those back to ISO-8859-1 so a valid UTF-8
+                            # character beside one is left as it is.
+                            if any(0xDC80 <= ord(char) <= 0xDCFF for char in r_url):
+                                r_url = "".join(
+                                    (
+                                        chr(ord(char) - 0xDC00)
+                                        if 0xDC80 <= ord(char) <= 0xDCFF
+                                        else char
+                                    )
+                                    for char in r_url
+                                )
                             parsed_redirect_url = URL(
                                 r_url, encoded=not self._requote_redirect_url
                             )
