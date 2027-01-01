@@ -346,6 +346,21 @@ async def test_eof_received() -> None:
     assert proto._read_timeout_handle is None
 
 
+async def test_payload_pending() -> None:
+    proto = ResponseHandler(loop=asyncio.get_running_loop())
+    proto.connection_made(mock.Mock())
+    pending = [proto.payload_pending]
+
+    proto.set_response_params()
+    proto.data_received(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab")
+    pending.append(proto.payload_pending)
+
+    proto.data_received(b"cd")
+    pending.append(proto.payload_pending)
+
+    assert pending == [False, True, False]
+
+
 async def test_connection_lost_sets_transport_to_none(mocker: MockerFixture) -> None:
     """Ensure that the transport is set to None when the connection is lost.
 
