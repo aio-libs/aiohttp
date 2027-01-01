@@ -1,0 +1,1 @@
+Added ``aiohttp-veerswap`` to third-party libraries documentation -- by :user:`naonao7k7k-cloud`.

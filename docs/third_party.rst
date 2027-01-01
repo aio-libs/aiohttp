@@ -309,3 +309,6 @@ ask to raise the status.
 
 - `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+
+- `aiohttp-veerswap <https://github.com/naonao7k7k-cloud/aiohttp-veerswap>`_
+  Zero-auth async client for VeerSwap read-only multi-chain catalog API and address/memo validation.
