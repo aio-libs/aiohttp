@@ -309,3 +309,7 @@ ask to raise the status.
 
 - `aiohttp-ai-chatbot <https://asyntai.com/documentation/integrations/aiohttp/>`_
   Server middleware that adds the Asyntai AI chat assistant to every HTML page.
+
+- `proxmint <https://proxmint.com/docs/python>`_
+  Client middleware that rotates requests through a pool of proxies, dropping
+  any that fail and retrying through the next.
