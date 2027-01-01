@@ -1,0 +1,1 @@
+Fixed ``ClientSession.close()`` hanging when an active connection could not drain its write buffer -- by :user:`Valexander7`.
