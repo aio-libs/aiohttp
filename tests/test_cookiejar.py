@@ -763,6 +763,17 @@ class TestCookieJarSafe:
         cookie = cookies_sent["invalid-expires-cookie"]
         assert cookie["expires"] == ""
 
+    def test_invalid_max_age_falls_back_to_expires(self) -> None:
+        jar = CookieJar()
+        url = URL("https://example.com/")
+
+        jar.update_cookies_from_headers(
+            ["session=deleted; Max-Age=invalid; Expires=Thu, 01 Jan 1970 00:00:00 GMT"],
+            url,
+        )
+
+        assert "session" not in jar.filter_cookies(url)
+
     async def test_cookie_not_expired_when_added_after_removal(self) -> None:
         # Test case for https://github.com/aio-libs/aiohttp/issues/2084
         timestamps = [
