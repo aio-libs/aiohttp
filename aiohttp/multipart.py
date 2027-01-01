@@ -72,6 +72,10 @@ _BASE64_CHARS = frozenset(
 _NON_BASE64_BYTES = bytes(b for b in range(256) if b not in _BASE64_CHARS)
 _QP_BLOCK_SIZE = 4096
 _QP_SOFT_BREAK = b"=\r\n"
+_QP_DEPRECATION_MESSAGE = (
+    "The quoted-printable Content-Transfer-Encoding is deprecated since 4.0 "
+    "and scheduled for removal in 5.0"
+)
 
 
 if TYPE_CHECKING:
@@ -704,6 +708,7 @@ class BodyPartReader:
         if encoding == "base64":
             return base64.b64decode(data)
         elif encoding == "quoted-printable":
+            warnings.warn(_QP_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
             return binascii.a2b_qp(data)
         elif encoding in ("binary", "8bit", "7bit"):
             return data
@@ -1166,6 +1171,8 @@ class MultipartWriter(Payload):
             te_encoding = payload.headers.get(CONTENT_TRANSFER_ENCODING, "").lower()
             if te_encoding not in ("", "base64", "quoted-printable", "binary"):
                 raise RuntimeError(f"unknown content transfer encoding: {te_encoding}")
+            if te_encoding == "quoted-printable":
+                warnings.warn(_QP_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
             if te_encoding == "binary":
                 te_encoding = None
 

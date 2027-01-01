@@ -1,0 +1,5 @@
+Deprecated the ``quoted-printable`` ``Content-Transfer-Encoding`` of multipart body
+parts, scheduled for removal in 5.0 -- by :user:`evgpisarchik`.
+
+Decoding such a part, or appending one to :class:`~aiohttp.MultipartWriter`, now
+emits a ``DeprecationWarning``.
