@@ -255,7 +255,7 @@ def proxies_from_env() -> dict[str, ProxyInfo]:
     ret = {}
     for proto, val in stripped.items():
         proxy, auth = val
-        if proxy.scheme in ("https", "wss"):
+        if proxy.scheme == "wss":
             client_logger.warning(
                 "%s proxies %s are not supported, ignoring", proxy.scheme.upper(), proxy
             )

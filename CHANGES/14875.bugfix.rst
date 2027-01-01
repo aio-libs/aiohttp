@@ -1,0 +1,1 @@
+HTTPS proxies set in the ``HTTP_PROXY`` and ``HTTPS_PROXY`` environment variables are now used with ``trust_env=True`` instead of being ignored -- by :user:`tugayabdulla`.
