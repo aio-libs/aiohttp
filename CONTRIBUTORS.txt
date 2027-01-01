@@ -378,6 +378,7 @@ Sergey Skripnick
 Serhii Charykov
 Serhii Kostel
 Serhiy Storchaka
+shencike
 Shensheng Shen
 Shubh Agarwal
 Simon Kennedy

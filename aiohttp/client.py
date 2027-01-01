@@ -70,7 +70,7 @@ from .client_exceptions import (
     WSMessageTypeError,
     WSServerHandshakeError,
 )
-from .client_middlewares import ClientMiddlewareType, _cached_build_client_middlewares
+from .client_middlewares import ClientMiddlewareType, _get_client_middleware_handler
 from .client_reqrep import (
     SSL_ALLOWED_TYPES,
     ClientRequest,
@@ -781,7 +781,7 @@ class ClientSession:
                     )
 
                     if effective_middlewares:
-                        handler = _cached_build_client_middlewares(
+                        handler = _get_client_middleware_handler(
                             _connect_and_send_request, effective_middlewares
                         )
                     else:

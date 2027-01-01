@@ -2,6 +2,7 @@
 
 import json
 import socket
+from dataclasses import dataclass
 from typing import NoReturn
 
 import pytest
@@ -61,6 +62,54 @@ async def test_client_middleware_called(aiohttp_server: AiohttpServer) -> None:
 
     assert middleware_called is True
     assert request_count == 1
+
+
+@pytest.mark.parametrize("per_request", [False, True], ids=["session", "request"])
+@pytest.mark.parametrize("multiple", [False, True], ids=["single", "multiple"])
+async def test_unhashable_client_middleware(
+    aiohttp_server: AiohttpServer, per_request: bool, multiple: bool
+) -> None:
+    @dataclass
+    class CountingMiddleware:
+        calls: int = 0
+
+        async def __call__(
+            self, request: ClientRequest, handler: ClientHandlerType
+        ) -> ClientResponse:
+            self.calls += 1
+            prefix = request.headers.get("X-Call-Count", "")
+            request.headers["X-Call-Count"] = f"{prefix}{self.calls}"
+            return await handler(request)
+
+    async def prefix_middleware(
+        request: ClientRequest, handler: ClientHandlerType
+    ) -> ClientResponse:
+        request.headers["X-Call-Count"] = "call-"
+        return await handler(request)
+
+    async def server_handler(request: web.Request) -> web.Response:
+        return web.Response(text=request.headers["X-Call-Count"])
+
+    app = web.Application()
+    app.router.add_get("/", server_handler)
+    server = await aiohttp_server(app)
+    middleware = CountingMiddleware()
+    middlewares = (prefix_middleware, middleware) if multiple else (middleware,)
+
+    async with ClientSession(middlewares=() if per_request else middlewares) as session:
+        for count in (1, 2):
+            if per_request:
+                response = await session.get(
+                    server.make_url("/"), middlewares=middlewares
+                )
+            else:
+                response = await session.get(server.make_url("/"))
+            async with response:
+                assert await response.text() == (
+                    f"call-{count}" if multiple else str(count)
+                )
+
+    assert middleware.calls == 2
 
 
 async def test_client_middleware_retry(aiohttp_server: AiohttpServer) -> None:
