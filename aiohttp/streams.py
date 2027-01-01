@@ -388,7 +388,11 @@ class StreamReader:
         if self._exception is not None:
             raise self._exception
 
-        chunk = b""
+        # Joined once at the end: appending each piece to the line would copy
+        # it again for every piece, and the peer chooses how small they are.
+        chunks: list[bytes] = []
+        # The last seplen - 1 bytes read, to find a separator split between pieces.
+        tail = b""
         chunk_size = 0
         not_enough = True
         max_size = max_size or self._high_water
@@ -397,11 +401,10 @@ class StreamReader:
             while self._buffer and not_enough:
                 offset = self._buffer_offset
                 n = -1
-                if chunk and seplen > 1:
+                if tail:
                     # The separator may straddle data already read and this chunk.
                     # tail and head are each shorter than the separator, so a match
                     # in tail + head must span both; n counts its bytes in head.
-                    tail = chunk[1 - seplen :]
                     head = self._buffer[0][offset : offset + seplen - 1]
                     ichar = (tail + head).find(separator)
                     if ichar != -1:
@@ -412,13 +415,15 @@ class StreamReader:
                         n = ichar - offset + seplen
                 # Read from current offset to found separator or to the end.
                 data = self._read_nowait_chunk(n)
-                chunk += data
+                chunks.append(data)
                 chunk_size += len(data)
                 if n != -1:
                     not_enough = False
+                elif seplen > 1:
+                    tail = (tail + data[1 - seplen :])[1 - seplen :]
 
                 if chunk_size > max_size:
-                    raise LineTooLong(chunk[:100] + b"...", max_size)
+                    raise LineTooLong(b"".join(chunks)[:100] + b"...", max_size)
 
             if self._eof:
                 break
@@ -426,6 +431,7 @@ class StreamReader:
             if not_enough:
                 await self._wait("readuntil")
 
+        chunk = b"".join(chunks)
         if chunk and self._on_chunk_received is not None:
             await self._fire_chunk_received(chunk)
         return chunk
