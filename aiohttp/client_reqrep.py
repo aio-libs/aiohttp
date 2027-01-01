@@ -76,6 +76,7 @@ __all__ = ("ClientRequest", "ClientResponse", "RequestInfo", "Fingerprint")
 
 
 if TYPE_CHECKING:
+    from .circuit_breaker import CircuitBreakerConfig
     from .client import ClientSession
     from .connector import Connection
     from .tracing import Trace
@@ -988,6 +989,7 @@ class ClientRequestBase:
 
     _upload_tracker: UploadTracker | None = None
     _upload_gen = 0
+    _circuit_breaker: "CircuitBreakerConfig | None" = None
 
     _skip_auto_headers: "CIMultiDict[None] | None" = None
 
