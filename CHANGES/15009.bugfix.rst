@@ -1,0 +1,1 @@
+Rejected ``punycode`` as a response charset, since decoding a large body with it is quadratic and can stall the event loop -- by :user:`mekismekdon`.
