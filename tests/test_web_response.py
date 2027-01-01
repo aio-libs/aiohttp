@@ -514,6 +514,66 @@ async def test_compression_default_coding() -> None:
 
 
 @pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_negotiated_compression_varies_on_accept_encoding() -> None:
+    req = make_request("GET", "/", headers=CIMultiDict({hdrs.ACCEPT_ENCODING: "gzip"}))
+    resp = web.StreamResponse()
+    resp.enable_compression()
+
+    await resp.prepare(req)
+
+    assert resp.headers[hdrs.CONTENT_ENCODING] == "gzip"
+    assert resp.headers.getall(hdrs.VARY) == ["Accept-Encoding"]
+
+
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_negotiated_compression_keeps_existing_vary_fields() -> None:
+    req = make_request("GET", "/", headers=CIMultiDict({hdrs.ACCEPT_ENCODING: "gzip"}))
+    resp = web.StreamResponse(headers={hdrs.VARY: "Origin"})
+    resp.enable_compression()
+
+    await resp.prepare(req)
+
+    assert resp.headers.getall(hdrs.VARY) == ["Origin, Accept-Encoding"]
+
+
+@pytest.mark.parametrize("vary", ["Accept-Encoding", "accept-encoding", "*"])
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_negotiated_compression_does_not_repeat_vary(vary: str) -> None:
+    req = make_request("GET", "/", headers=CIMultiDict({hdrs.ACCEPT_ENCODING: "gzip"}))
+    resp = web.StreamResponse(headers={hdrs.VARY: vary})
+    resp.enable_compression()
+
+    await resp.prepare(req)
+
+    assert resp.headers.getall(hdrs.VARY) == [vary]
+
+
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_identity_coding_does_not_vary_on_accept_encoding() -> None:
+    req = make_request(
+        "GET", "/", headers=CIMultiDict({hdrs.ACCEPT_ENCODING: "identity"})
+    )
+    resp = web.StreamResponse()
+    resp.enable_compression()
+
+    await resp.prepare(req)
+
+    assert hdrs.VARY not in resp.headers
+
+
+@pytest.mark.usefixtures("parametrize_zlib_backend")
+async def test_forced_compression_does_not_vary_on_accept_encoding() -> None:
+    req = make_request("GET", "/", headers=CIMultiDict({hdrs.ACCEPT_ENCODING: "gzip"}))
+    resp = web.StreamResponse()
+    resp.enable_compression(web.ContentCoding.gzip)
+
+    await resp.prepare(req)
+
+    assert resp.headers[hdrs.CONTENT_ENCODING] == "gzip"
+    assert hdrs.VARY not in resp.headers
+
+
+@pytest.mark.usefixtures("parametrize_zlib_backend")
 async def test_force_compression_deflate() -> None:
     req = make_request(
         "GET", "/", headers=CIMultiDict({hdrs.ACCEPT_ENCODING: "gzip, deflate"})

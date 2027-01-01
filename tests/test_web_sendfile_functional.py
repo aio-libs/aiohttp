@@ -13,7 +13,7 @@ from _pytest.fixtures import SubRequest
 from pytest_aiohttp import AiohttpClient, AiohttpServer
 
 import aiohttp
-from aiohttp import web
+from aiohttp import hdrs, web
 from aiohttp.compression_utils import ZLibBackend
 from aiohttp.typedefs import PathLike
 from aiohttp.web_fileresponse import NOSENDFILE
@@ -431,6 +431,31 @@ async def test_static_file_custom_content_type_compress(
     assert resp.headers.get("Content-Encoding") == expect_encoding
     assert resp.headers["Content-Type"] == "application/pdf"
     assert await resp.read() == HELLO_AIOHTTP
+    resp.close()
+    resp.release()
+    await client.close()
+
+
+async def test_static_file_compress_keeps_existing_vary(
+    hello_txt: pathlib.Path,
+    aiohttp_client: AiohttpClient,
+    sender: _Sender,
+) -> None:
+    """Test that a precompressed file keeps the Vary fields set by the handler."""
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        resp = sender(hello_txt)
+        resp.headers[hdrs.VARY] = "Origin"
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    resp = await client.get("/", headers={"Accept-Encoding": "gzip"})
+    assert resp.status == 200
+    assert resp.headers["Content-Encoding"] == "gzip"
+    assert resp.headers[hdrs.VARY] == "Origin, Accept-Encoding"
     resp.close()
     resp.release()
     await client.close()

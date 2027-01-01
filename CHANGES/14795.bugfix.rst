@@ -1,0 +1,5 @@
+Added ``Accept-Encoding`` to the ``Vary`` header when the content coding is picked from
+the request, and kept the ``Vary`` fields a handler already set when
+:class:`~aiohttp.web.FileResponse` serves a precompressed file, so a shared cache no
+longer serves a compressed body to a client that did not ask for one
+-- by :user:`insaf021`.
