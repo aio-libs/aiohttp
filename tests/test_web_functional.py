@@ -2426,6 +2426,27 @@ async def test_app_max_client_size(aiohttp_client: AiohttpClient) -> None:
     resp.release()
 
 
+async def test_app_max_client_size_form(aiohttp_client: AiohttpClient) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        await request.post()
+        assert False
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    # Verify that entire multipart form can't exceed client size (not just each field).
+    # The values are str, as bytes would be sent as files before v4.
+    form = aiohttp.FormData(default_to_multipart=True)
+    for i in range(3):
+        form.add_field(f"f{i}", "A" * 512000)
+
+    async with client.post("/", data=form) as resp:
+        assert resp.status == 413
+        resp_text = await resp.text()
+    assert "Maximum request body size 1048576 exceeded" in resp_text
+
+
 def _multipart_form(count: int) -> aiohttp.FormData:
     form = aiohttp.FormData(default_to_multipart=True)
     for i in range(count):
