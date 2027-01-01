@@ -545,7 +545,7 @@ client-side, the writer adds masks to outgoing frames.
 
 | # | Threat | Existing | Recommended |
 | :--- | :--- | :--- | :--- |
-| 3.1 | Unmasked client frames accepted | None — the reader is direction-agnostic; `web_ws.py` does not enforce client-mask either. | **Recommended hardening: Enforce RFC 6455 §5.1 mask direction in strict mode only (gated on `DEBUG`, mirroring the HTTP parser's lenient-default / strict-DEBUG asymmetry): server reader rejects frames with `has_mask == 0`, client reader rejects masked server frames, both with a `PROTOCOL_ERROR`-style close. Production default stays lenient for interop.** |
+| 3.1 | Unmasked client frames accepted | The reader takes an explicit `expect_mask` direction (`web_ws.py` passes `True`, `client.py` passes `False`) and, in strict mode only (gated on `DEBUG`, mirroring the HTTP parser's lenient-default / strict-DEBUG asymmetry), rejects frames whose mask bit disagrees with that direction with a `PROTOCOL_ERROR` close. Production default stays lenient for interop. | None. |
 | 3.2 | Non-cryptographic mask RNG | `partial(random.getrandbits, 32)` per writer instance. | Documented design decision: WebSocket masking exists for cache-poisoning resistance against intermediaries, not as a confidentiality primitive. The mask needs to be performant — called once per outbound frame on a hot path — and does not need to be cryptographically unpredictable. `random.getrandbits(32)` is the deliberate choice. |
 | 3.3 | RSV bits | `reader_py.py:WebSocketReader._feed_data` gates RSV1 on the PMCE-negotiated `_compress` flag; RSV2/3 always rejected. RSV1 on a control frame is always rejected (RFC 7692 §6.1); 3.x ignores it once PMCE is negotiated, see #14007. | None. |
 | 3.4 | Unknown opcode | Rejected. | None. |

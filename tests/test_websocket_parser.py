@@ -30,7 +30,7 @@ from aiohttp._websocket.reader import (
 )
 from aiohttp.base_protocol import BaseProtocol
 from aiohttp.compression_utils import ZLibBackend, ZLibBackendWrapper
-from aiohttp.helpers import DEFAULT_CHUNK_SIZE
+from aiohttp.helpers import DEBUG, DEFAULT_CHUNK_SIZE
 from aiohttp.http import HttpParser, WebSocketError, WSCloseCode, WSMsgType
 from aiohttp.http_websocket import (
     WebSocketReader,
@@ -132,13 +132,34 @@ def parser_low_limit(
     out_low_limit: WebSocketDataQueue,
 ) -> WebSocketReader:
     return WebSocketReader(
-        out_low_limit, 4 * 1024 * 1024, compress=True, decode_text=True
+        out_low_limit,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
     )
 
 
 @pytest.fixture()
 def parser(out: WebSocketDataQueue) -> WebSocketReader:
-    return WebSocketReader(out, 4 * 1024 * 1024, compress=True, decode_text=True)
+    return WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
+    )
+
+
+@pytest.fixture()
+def parser_masked(out: WebSocketDataQueue) -> WebSocketReader:
+    return WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=True,
+    )
 
 
 def test_feed_data_remembers_exception(parser: WebSocketReader) -> None:
@@ -222,13 +243,13 @@ def test_parse_frame_length4(parser: WebSocketReader) -> None:
     assert parser._partial == b"1234"
 
 
-def test_parse_frame_mask(parser: WebSocketReader) -> None:
-    parser._feed_data(struct.pack("!BB", 0b00000001, 0b10000001))
-    parser._feed_data(b"0001")
-    parser._feed_data(b"1")
+def test_parse_frame_mask(parser_masked: WebSocketReader) -> None:
+    parser_masked._feed_data(struct.pack("!BB", 0b00000001, 0b10000001))
+    parser_masked._feed_data(b"0001")
+    parser_masked._feed_data(b"1")
 
-    assert_frame(parser, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
-    assert parser._partial == b"\x01"
+    assert_frame(parser_masked, fin=False, opcode=1, compressed=COMPRESSED_FALSE)
+    assert parser_masked._partial == b"\x01"
 
 
 def test_parse_frame_header_reversed_bits(
@@ -403,34 +424,36 @@ def test_large_message(out: WebSocketDataQueue, parser: WebSocketReader) -> None
     assert res == WSMessageBinary(data=large_payload, size=131072, extra="")
 
 
-def test_large_masked_message(out: WebSocketDataQueue, parser: WebSocketReader) -> None:
+def test_large_masked_message(
+    out: WebSocketDataQueue, parser_masked: WebSocketReader
+) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY, mask=True)
-    parser._feed_data(data)
+    parser_masked._feed_data(data)
 
     res = out._buffer[0]
     assert res == WSMessageBinary(data=large_payload, size=131072, extra="")
 
 
 def test_fragmented_masked_message(
-    out: WebSocketDataQueue, parser: WebSocketReader
+    out: WebSocketDataQueue, parser_masked: WebSocketReader
 ) -> None:
     large_payload = b"b" * 100
     data = build_frame(large_payload, WSMsgType.BINARY, mask=True)
     for i in range(len(data)):
-        parser._feed_data(data[i : i + 1])
+        parser_masked._feed_data(data[i : i + 1])
 
     res = out._buffer[0]
     assert res == WSMessageBinary(data=large_payload, size=100, extra="")
 
 
 def test_large_fragmented_masked_message(
-    out: WebSocketDataQueue, parser: WebSocketReader
+    out: WebSocketDataQueue, parser_masked: WebSocketReader
 ) -> None:
     large_payload = b"b" * 131072
     data = build_frame(large_payload, WSMsgType.BINARY, mask=True)
     for i in range(0, len(data), 16384):
-        parser._feed_data(data[i : i + 16384])
+        parser_masked._feed_data(data[i : i + 16384])
     res = out._buffer[0]
     assert res == WSMessageBinary(data=large_payload, size=131072, extra="")
 
@@ -679,7 +702,13 @@ EMPTY_DEFLATE_MEMBER = b"\x03\x00"
 @pytest.mark.usefixtures("parametrize_zlib_backend")
 def test_compressed_multi_block_message(out: WebSocketDataQueue) -> None:
     """Blocks that leave BFINAL unset stay a single member."""
-    reader = WebSocketReader(out, 4 * 1024 * 1024, compress=True, decode_text=True)
+    reader = WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
+    )
     compressobj = zlib.compressobj(wbits=-15)
     payload = b"".join(
         compressobj.compress(b"block %d " % i)
@@ -706,7 +735,13 @@ def test_compressed_multi_member_message(out: WebSocketDataQueue) -> None:
     A block following a BFINAL one starts a fresh deflate member, so this must
     keep working well below the member limit.
     """
-    reader = WebSocketReader(out, 4 * 1024 * 1024, compress=True, decode_text=True)
+    reader = WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
+    )
     payload = b""
     for i in range(50):
         compressobj = zlib.compressobj(wbits=-15)
@@ -732,7 +767,13 @@ def test_compressed_member_flood_rejected(out: WebSocketDataQueue) -> None:
     to bound, so must be limited by member count.
     """
     max_msg_size = 262144
-    reader = WebSocketReader(out, max_msg_size, compress=True, decode_text=True)
+    reader = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
+    )
     payload = EMPTY_DEFLATE_MEMBER * (2 * max_msg_size // 256)
 
     with pytest.raises(WebSocketError) as ctx:
@@ -748,7 +789,13 @@ def test_compressed_member_flood_across_messages_rejected(
     out: WebSocketDataQueue,
 ) -> None:
     """Spreading the members over messages does not get them through."""
-    reader = WebSocketReader(out, 4 * 1024 * 1024, compress=True, decode_text=True)
+    reader = WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
+    )
     # Few enough members for any one message to pass. The last octet opens the
     # block that the trailer the reader appends completes, so that the next
     # message finds the stream intact.
@@ -778,7 +825,13 @@ async def test_compressed_member_per_message() -> None:
         count * MSG_SIZE_OVERHEAD,
         loop=asyncio.get_running_loop(),
     )
-    reader = WebSocketReader(out, 4 * 1024 * 1024, compress=True, decode_text=True)
+    reader = WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
+    )
     compressobj = zlib.compressobj(wbits=-15)
     payload = compressobj.compress(b"hello world") + compressobj.flush() + b"\x00"
     frame = PACK_LEN1(0x80 | 0x40 | WSMsgType.BINARY, len(payload)) + payload
@@ -803,7 +856,13 @@ def test_control_frame_with_rsv1(parser: WebSocketReader, opcode: WSMsgType) -> 
 def test_control_frame_with_rsv1_no_compress(
     out: WebSocketDataQueue, opcode: WSMsgType
 ) -> None:
-    parser_no_compress = WebSocketReader(out, 0, compress=False, decode_text=True)
+    parser_no_compress = WebSocketReader(
+        out,
+        0,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     with pytest.raises(WebSocketError) as ctx:
         parser_no_compress._feed_data(PACK_LEN1(0xC0 | opcode, 0))
 
@@ -832,7 +891,13 @@ def test_parse_compress_error_frame(parser: WebSocketReader) -> None:
 
 
 def test_parse_no_compress_frame_single(out: WebSocketDataQueue) -> None:
-    parser_no_compress = WebSocketReader(out, 0, compress=False, decode_text=True)
+    parser_no_compress = WebSocketReader(
+        out,
+        0,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     with pytest.raises(WebSocketError) as ctx:
         parser_no_compress._feed_data(struct.pack("!BB", 0b11000001, 0b00000001))
 
@@ -840,7 +905,13 @@ def test_parse_no_compress_frame_single(out: WebSocketDataQueue) -> None:
 
 
 def test_msg_too_large(out: WebSocketDataQueue) -> None:
-    parser = WebSocketReader(out, 256, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        256,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     data = build_frame(b"text" * 256, WSMsgType.TEXT)
     with pytest.raises(WebSocketError) as ctx:
         parser._feed_data(data)
@@ -848,7 +919,13 @@ def test_msg_too_large(out: WebSocketDataQueue) -> None:
 
 
 def test_msg_too_large_not_fin(out: WebSocketDataQueue) -> None:
-    parser = WebSocketReader(out, 256, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        256,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     data = build_frame(b"text" * 256, WSMsgType.TEXT, is_fin=False)
     with pytest.raises(WebSocketError) as ctx:
         parser._feed_data(data)
@@ -857,7 +934,13 @@ def test_msg_too_large_not_fin(out: WebSocketDataQueue) -> None:
 
 @pytest.mark.usefixtures("parametrize_zlib_backend")
 def test_compressed_msg_too_large(out: WebSocketDataQueue) -> None:
-    parser = WebSocketReader(out, 256, compress=True, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        256,
+        compress=True,
+        decode_text=True,
+        expect_mask=False,
+    )
     data = build_frame(b"aaa" * 256, WSMsgType.TEXT, ZLibBackend=ZLibBackend)
     with pytest.raises(WebSocketError) as ctx:
         parser._feed_data(data)
@@ -867,7 +950,13 @@ def test_compressed_msg_too_large(out: WebSocketDataQueue) -> None:
 @pytest.mark.parametrize("fin", (0x80, 0x00), ids=("fin", "non-fin"))
 def test_msg_too_large_at_header(out: WebSocketDataQueue, fin: int) -> None:
     max_msg_size = 256
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
 
     # Header alone: TEXT, 64-bit length, declares 1 MiB of payload.
     header = PACK_LEN3(fin | WSMsgType.TEXT, 127, 1024 * 1024)
@@ -881,7 +970,13 @@ def test_msg_too_large_at_header(out: WebSocketDataQueue, fin: int) -> None:
 def test_msg_too_large_across_fragments(out: WebSocketDataQueue) -> None:
     # Individual fragments fit under max_msg_size but accumulate past it.
     max_msg_size = 256
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
 
     first = build_frame(b"a" * 100, WSMsgType.TEXT, is_fin=False)
     parser._feed_data(first)
@@ -898,7 +993,13 @@ def test_msg_too_large_across_fragments(out: WebSocketDataQueue) -> None:
 
 
 def test_set_max_msg_size_lowers_limit(out: WebSocketDataQueue) -> None:
-    parser = WebSocketReader(out, 4 * 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     parser.set_max_msg_size(256)
 
     header = PACK_LEN3(0x80 | WSMsgType.TEXT, 127, 1024 * 1024)
@@ -910,7 +1011,13 @@ def test_set_max_msg_size_lowers_limit(out: WebSocketDataQueue) -> None:
 
 
 def test_set_max_msg_size_raises_limit(out: WebSocketDataQueue) -> None:
-    parser = WebSocketReader(out, 256, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        256,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     parser.set_max_msg_size(4096)
 
     parser._feed_data(build_frame(b"a" * 1000, WSMsgType.TEXT))
@@ -929,7 +1036,13 @@ def test_set_max_msg_size_raises_limit(out: WebSocketDataQueue) -> None:
 def test_set_max_msg_size_rejects_buffered_fragments(
     out: WebSocketDataQueue, pending: bytes
 ) -> None:
-    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        64,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     parser._feed_data(build_frame(b"hello", WSMsgType.TEXT, is_fin=False) + pending)
 
     parser.set_max_msg_size(4)
@@ -945,7 +1058,13 @@ def test_set_max_msg_size_rejects_buffered_fragments(
 def test_set_max_msg_size_excludes_interleaved_ping(
     out: WebSocketDataQueue, limit: int
 ) -> None:
-    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        64,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     ping = build_frame(b"ping", WSMsgType.PING)
     parser._feed_data(build_frame(b"hello", WSMsgType.TEXT, is_fin=False) + ping[:-1])
 
@@ -958,7 +1077,13 @@ def test_set_max_msg_size_excludes_interleaved_ping(
 
 
 def test_set_max_msg_size_rejects_frame_in_progress(out: WebSocketDataQueue) -> None:
-    parser = WebSocketReader(out, 4 * 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     frame = build_frame(b"a" * 1024, WSMsgType.TEXT)
     assert parser.feed_data(frame[:100]) == (False, b"")
 
@@ -976,7 +1101,13 @@ def test_set_max_msg_size_rejects_frame_in_progress(out: WebSocketDataQueue) -> 
 def test_set_max_msg_size_during_continuation(
     out: WebSocketDataQueue, limit: int
 ) -> None:
-    parser = WebSocketReader(out, 64, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        64,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     parser._feed_data(build_frame(b"hello", WSMsgType.TEXT, is_fin=False))
     frame = build_frame(b"!!", WSMsgType.CONTINUATION)
     parser._feed_data(frame[:-1])
@@ -997,7 +1128,13 @@ def test_set_max_msg_size_during_continuation(
 def test_set_max_msg_size_in_progress_above_ssize_t_max(
     out: WebSocketDataQueue,
 ) -> None:
-    parser = WebSocketReader(out, 0, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        0,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     parser._feed_data(build_frame(b"a", WSMsgType.TEXT, is_fin=False))
     parser._feed_data(PACK_LEN3(0x80 | WSMsgType.CONTINUATION, 127, sys.maxsize))
 
@@ -1013,7 +1150,13 @@ def test_set_max_msg_size_in_progress_above_ssize_t_max(
 def test_set_max_msg_size_raised_for_frame_in_progress(
     out: WebSocketDataQueue,
 ) -> None:
-    parser = WebSocketReader(out, 2048, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        2048,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
     frame = build_frame(b"a" * 1024, WSMsgType.TEXT)
     parser.feed_data(frame[:100])
 
@@ -1028,7 +1171,13 @@ def test_msg_too_large_text_after_non_fin_text(out: WebSocketDataQueue) -> None:
     # Protocol-violating sequence: a fresh TEXT arrives while a fragmented
     # message is still open.
     max_msg_size = 256
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
 
     first = build_frame(b"a" * 200, WSMsgType.TEXT, is_fin=False)
     parser._feed_data(first)
@@ -1052,7 +1201,13 @@ def test_msg_too_large_declared_length_near_ssize_t_max(
     # addition can wrap around to a negative number and bypass the limit
     # entirely once anything is already buffered in `partial`.
     max_msg_size = 4 * 1024 * 1024
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
 
     # Buffer one byte in `partial` via a non-fin fragment.
     first = build_frame(b"a", WSMsgType.TEXT, is_fin=False)
@@ -1087,7 +1242,13 @@ def test_msg_too_large_declared_length_above_ssize_t_max(
     # and escapes as an abnormal closure instead of MESSAGE_TOO_BIG. Such a
     # frame can never be buffered, so an unlimited max_msg_size is checked
     # too.
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
 
     header = PACK_LEN3(0x80 | WSMsgType.TEXT, 127, declared)
     with pytest.raises(
@@ -1105,7 +1266,13 @@ def test_msg_too_large_above_ssize_t_max_reports_buffered_fragments(
     # same whether the declared length is caught by the Py_ssize_t range check
     # or by the max_msg_size comparison below it.
     max_msg_size = 4 * 1024 * 1024
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
 
     parser._feed_data(build_frame(b"a", WSMsgType.TEXT, is_fin=False))
 
@@ -1126,12 +1293,64 @@ def test_reserved_opcode_rejected_at_header(
     out: WebSocketDataQueue, opcode: int
 ) -> None:
     # RFC 6455 reserves opcodes 0x3-0x7 (non-control) and 0xB-0xF (control).
-    parser = WebSocketReader(out, max_msg_size=256, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        max_msg_size=256,
+        compress=False,
+        decode_text=True,
+        expect_mask=False,
+    )
 
     header = PACK_LEN3(0x80 | opcode, 127, 1024 * 1024)
     with pytest.raises(WebSocketError, match=rf"^Unexpected opcode={opcode}$") as ctx:
         parser._feed_data(header)
     assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
+
+
+@pytest.mark.dev_mode
+@pytest.mark.parametrize(
+    ("expect_mask", "mask"),
+    [(True, False), (False, True)],
+    ids=["unmasked-client-frame", "masked-server-frame"],
+)
+def test_incorrect_masking_rejected_in_dev_mode(
+    out: WebSocketDataQueue, expect_mask: bool, mask: bool
+) -> None:
+    # RFC 6455 section 5.1: clients mask every frame, servers never do.
+    parser = WebSocketReader(
+        out,
+        max_msg_size=256,
+        compress=False,
+        decode_text=True,
+        expect_mask=expect_mask,
+    )
+    with pytest.raises(
+        WebSocketError, match="^Received frame with incorrect masking$"
+    ) as ctx:
+        parser._feed_data(build_frame(b"hi", WSMsgType.TEXT, mask=mask))
+    assert ctx.value.code == WSCloseCode.PROTOCOL_ERROR
+
+
+@pytest.mark.skipif(DEBUG, reason="masking direction is enforced in dev mode")
+@pytest.mark.parametrize(
+    ("expect_mask", "mask"),
+    [(True, False), (False, True)],
+    ids=["unmasked-client-frame", "masked-server-frame"],
+)
+def test_incorrect_masking_accepted_outside_dev_mode(
+    out: WebSocketDataQueue, expect_mask: bool, mask: bool
+) -> None:
+    # Production stays lenient for non-conformant peers; only dev mode
+    # enforces the masking direction.
+    parser = WebSocketReader(
+        out,
+        max_msg_size=256,
+        compress=False,
+        decode_text=True,
+        expect_mask=expect_mask,
+    )
+    error, _ = parser.feed_data(build_frame(b"hi", WSMsgType.TEXT, mask=mask))
+    assert error is False
 
 
 class TestWebSocketError:
@@ -1187,7 +1406,13 @@ async def test_incomplete_frame_retained_objects_stay_bounded(
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=False,
+        expect_mask=False,
+    )
 
     payload_len = 32 * 1024
     parser.feed_data(PACK_LEN2(0x80 | WSMsgType.BINARY, 126, payload_len))
@@ -1212,7 +1437,13 @@ async def test_frame_split_across_many_reads_is_delivered_intact(
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=False,
+        expect_mask=mask,
+    )
 
     payload = bytes(range(256)) * 32  # 8 KiB of varied, distinctive bytes
     frame = build_frame(payload, WSMsgType.BINARY, mask=mask)
@@ -1237,7 +1468,13 @@ async def test_consecutive_folded_frames_do_not_bleed(
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     first = bytes(range(256)) * 32  # 8 KiB
     second = bytes(reversed(range(256))) * 24  # 6 KiB, distinct content
@@ -1260,7 +1497,13 @@ async def test_fragmented_message_survives_fold(protocol: BaseProtocol) -> None:
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     first = bytes(range(256)) * 32  # 8 KiB
     second = bytes(reversed(range(256))) * 24  # 6 KiB
@@ -1282,7 +1525,13 @@ async def test_compressed_frame_survives_fold(protocol: BaseProtocol) -> None:
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, max_msg_size, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     # Incompressible, so the deflated frame stays large enough to fold.
     rng = random.Random(0)
@@ -1303,7 +1552,13 @@ async def test_frame_split_under_cap_uses_list_without_folding(
     max_msg_size = 64 * 1024
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, max_msg_size, compress=False, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        max_msg_size,
+        compress=False,
+        decode_text=False,
+        expect_mask=False,
+    )
 
     payload_len = 32 * 1024
     parser.feed_data(PACK_LEN2(0x80 | WSMsgType.BINARY, 126, payload_len))
@@ -1324,7 +1579,13 @@ async def test_max_msg_size_zero_opts_out_of_the_fold(
     """max_msg_size=0 disables every limit, including the fold."""
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 0, compress=False, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        0,
+        compress=False,
+        decode_text=False,
+        expect_mask=False,
+    )
     assert parser._max_fragments == 0
 
     payload_len = 4096  # well past the 1024 floor
@@ -1354,7 +1615,13 @@ async def test_empty_messages_apply_backpressure(protocol: BaseProtocol) -> None
     # frames forever without the transport ever being paused.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 4 * 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        4 * 1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=True,
+    )
 
     sent = 10000
     parser.feed_data(build_frame(b"", WSMsgType.TEXT, mask=True) * sent)
@@ -1372,7 +1639,13 @@ async def test_compressed_burst_stops_at_high_water(protocol: BaseProtocol) -> N
     # too, or the whole read is inflated into the queue in one go.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     payload = b"\0" * (512 * 1024)
     burst = _compressed_burst(payload, 32)
@@ -1396,7 +1669,13 @@ async def test_read_arriving_over_high_water_inflates_nothing(
     # buy the peer one more inflated message before the parser stops again.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     payload = b"\0" * (512 * 1024)
     parser.feed_data(_compressed_burst(payload, 2))
@@ -1419,7 +1698,13 @@ async def test_backpressure_does_not_drop_stashed_frames(
     # application drains the queue, with no further socket data to drive it.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     payload = b"\0" * (512 * 1024)
     parser.feed_data(_compressed_burst(payload, 32))
@@ -1444,7 +1729,13 @@ async def test_drain_resumes_parsing_in_batches(protocol: BaseProtocol) -> None:
     # make draining a burst of tiny messages quadratic in its size.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=True,
+    )
 
     sent = 8000
     parser.feed_data(build_frame(b"", WSMsgType.TEXT, mask=True) * sent)
@@ -1471,7 +1762,13 @@ async def test_transport_stays_paused_while_stash_remains(
     # moving the memory bound from the queue into the tail.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=True,
+    )
 
     sent = 8000
     parser.feed_data(build_frame(b"", WSMsgType.TEXT, mask=True) * sent)
@@ -1498,7 +1795,13 @@ async def test_read_ending_on_frame_boundary_does_not_stall(
     # mark reserved for draining a stash.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 1024, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=True,
+    )
 
     # 17 empty frames * MSG_SIZE_OVERHEAD crosses out._limit (2048); the whole
     # burst is complete frames, so parsing ends with an empty tail.
@@ -1520,7 +1823,13 @@ async def test_backpressure_stash_survives_eof(protocol: BaseProtocol) -> None:
     # there is no resume to ride on, so draining has to keep driving the parser.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     payload = b"\0" * (512 * 1024)
     parser.feed_data(_compressed_burst(payload, 8))
@@ -1542,7 +1851,13 @@ async def test_stalled_reader_reference_released_after_drain(
     # connection, reclaimable only by the collector rather than by refcounting.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     payload = b"\0" * (512 * 1024)
     parser.feed_data(_compressed_burst(payload, 4))
@@ -1564,7 +1879,13 @@ async def test_set_exception_still_delivers_stashed_frames(
     # as they were before the parser learned to stall.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, DEFAULT_CHUNK_SIZE, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=True,
+    )
 
     sent = 8000
     parser.feed_data(build_frame(b"", WSMsgType.TEXT, mask=True) * sent)
@@ -1584,7 +1905,13 @@ async def test_parse_error_abandons_the_stash(protocol: BaseProtocol) -> None:
     # no-op and the error surfaces once the buffer is empty.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     payload = b"\0" * (512 * 1024)
     # The reserved opcode sits behind the stash, so it is only reached on a
@@ -1608,7 +1935,13 @@ async def test_queue_does_not_keep_stalled_reader_alive(
     # survives as a cycle that only the collector can reclaim.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
 
     parser.feed_data(_compressed_burst(b"\0" * (512 * 1024), 4))
     parser.feed_eof()
@@ -1636,7 +1969,13 @@ def _queue_with_collected_reader(
 ) -> WebSocketDataQueue:
     """A queue whose reader stalled on a burst and was then collected."""
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=True, decode_text=False)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=True,
+        decode_text=False,
+        expect_mask=True,
+    )
     parser.feed_data(_compressed_burst(b"\0" * (512 * 1024), 4))
     if eof:
         parser.feed_eof()
@@ -1685,7 +2024,13 @@ async def test_burst_under_high_water_is_parsed_in_one_read(
     # or split across reads by the backpressure check.
     loop = asyncio.get_running_loop()
     out = WebSocketDataQueue(protocol, 2**16, loop=loop)
-    parser = WebSocketReader(out, 1024 * 1024, compress=False, decode_text=True)
+    parser = WebSocketReader(
+        out,
+        1024 * 1024,
+        compress=False,
+        decode_text=True,
+        expect_mask=True,
+    )
 
     parser.feed_data(build_frame(b"hello", WSMsgType.TEXT, mask=True) * 50)
 
