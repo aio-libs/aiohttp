@@ -204,7 +204,7 @@ Multipart reference
       Returns the next body part reader.
 
 
-.. class:: MultipartWriter(subtype='mixed', boundary=None, close_boundary=True)
+.. class:: MultipartWriter(subtype='mixed', boundary=None)
    :canonical: aiohttp.multipart.MultipartWriter
 
    Multipart body writer.
