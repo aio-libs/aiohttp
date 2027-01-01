@@ -3273,6 +3273,31 @@ async def test_stream_response_headers_204(aiohttp_client: AiohttpClient) -> Non
     resp.release()
 
 
+@pytest.mark.parametrize("status", (200, 204, 304))
+async def test_compression_middleware_bodyless_response(
+    aiohttp_client: AiohttpClient, status: int
+) -> None:
+    """Compression middleware can enable compression on bodyless responses."""
+
+    async def compress_middleware(
+        request: web.Request, handler: Handler
+    ) -> web.StreamResponse:
+        resp = await handler(request)
+        resp.enable_compression()
+        return resp
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(status=status)
+
+    app = web.Application(middlewares=[compress_middleware])
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+    async with client.get("/", headers={"Accept-Encoding": "gzip"}) as resp:
+        assert resp.status == status
+        assert "Content-Encoding" not in resp.headers
+        assert await resp.read() == b""
+
+
 async def test_httpfound_cookies_302(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> NoReturn:
         resp = web.HTTPFound("/")

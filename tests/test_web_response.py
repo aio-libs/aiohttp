@@ -699,6 +699,28 @@ async def test_force_compression_identity_response() -> None:
     assert resp.content_length == 6
 
 
+@pytest.mark.parametrize("status", (200, 204, 304))
+@pytest.mark.parametrize("force", (None, web.ContentCoding.gzip))
+async def test_enable_compression_bodyless_response(
+    status: int, force: web.ContentCoding | None
+) -> None:
+    """Ensure enabling compression on a bodyless Response does not fail."""
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    req = make_request(
+        "GET", "/", headers=CIMultiDict({hdrs.ACCEPT_ENCODING: "gzip"}), writer=writer
+    )
+    resp = web.Response(status=status)
+    resp.enable_compression(force)
+
+    await resp.prepare(req)
+    assert resp._compressed_body is None
+    assert hdrs.CONTENT_ENCODING not in resp.headers
+    if status == 200:
+        assert resp.headers[hdrs.CONTENT_LENGTH] == "0"
+    else:
+        assert hdrs.CONTENT_LENGTH not in resp.headers
+
+
 async def test_enable_compression_with_existing_encoding() -> None:
     """Test that enable_compression does not override existing content encoding."""
     writer = mock.Mock()
