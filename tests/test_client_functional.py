@@ -623,10 +623,12 @@ async def test_post_gzip_file(
     client = await aiohttp_client(app)
 
     compressed = gzip.open(path, "rb")
-    with io.BufferedReader(compressed) if buffered else compressed as stream:
-        stream.seek(position)
-        async with client.post("/", data=stream, chunked=chunked) as response:
-            assert response.status == 200
+    stream = io.BufferedReader(compressed) if buffered else compressed
+    stream.seek(position)
+    # No ``with`` block: the client closes the stream from an executor thread,
+    # and a second close in this thread can race with it.
+    async with client.post("/", data=stream, chunked=chunked) as response:
+        assert response.status == 200
 
 
 async def test_post_data_zipfile_filelike(aiohttp_client: AiohttpClient) -> None:

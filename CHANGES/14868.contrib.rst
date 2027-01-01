@@ -1,0 +1,2 @@
+Fixed a race in ``test_post_gzip_file`` that could cause intermittent CI
+failures on PyPy -- by :user:`Dreamsorcerer`.
