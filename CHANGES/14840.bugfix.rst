@@ -1,0 +1,1 @@
+Added ``max_cookie_header_length`` and ``max_cookies_per_request`` parameters to :class:`~aiohttp.CookieJar` and raised the omitted-cookie log level from ``DEBUG`` to ``WARNING`` -- by :user:`Shashankcodelover`.
