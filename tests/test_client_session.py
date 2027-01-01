@@ -499,6 +499,33 @@ async def test_del_debug(connector: BaseConnector) -> None:
     assert logs[0] == expected
 
 
+@pytest.mark.parametrize("debug", (False, True))
+async def test_del_called_directly(connector: BaseConnector, debug: bool) -> None:
+    """Test every branch of __del__() without relying on the garbage collector.
+
+    PyPy runs most finalizers from inside the trace function, hidden from coverage.
+    """
+    loop = asyncio.get_running_loop()
+    # Debug mode is only needed while the source traceback is captured.
+    loop.set_debug(debug)
+    session = ClientSession(connector=connector)
+    loop.set_debug(False)
+    exc_handler = mock.Mock()
+    loop.set_exception_handler(exc_handler)
+
+    with pytest.warns(ResourceWarning, match="Unclosed client session"):
+        session.__del__()
+
+    msg = {"client_session": session, "message": "Unclosed client session"}
+    if debug:
+        msg["source_traceback"] = mock.ANY
+    exc_handler.assert_called_once_with(loop, msg)
+
+    await session.close()
+    session.__del__()
+    exc_handler.assert_called_once()
+
+
 async def test_borrow_connector_loop(
     connector: BaseConnector, create_session: Callable[..., Awaitable[ClientSession]]
 ) -> None:

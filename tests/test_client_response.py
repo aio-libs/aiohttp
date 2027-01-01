@@ -97,6 +97,61 @@ def test_del(session: ClientSession) -> None:
     connection.release.assert_called_with()
 
 
+@pytest.mark.parametrize("debug", (False, True))
+def test_del_called_directly(session: ClientSession, debug: bool) -> None:
+    """Test every branch of __del__() without relying on the garbage collector.
+
+    PyPy runs most finalizers from inside the trace function, hidden from coverage.
+    """
+    loop = mock.Mock()
+    # The source traceback is only captured in debug mode.
+    loop.get_debug.return_value = debug
+    url = URL("http://del-cl-resp.org")
+    response = ClientResponse(
+        "get",
+        url,
+        writer=WriterMock(),
+        continue100=None,
+        timer=TimerNoop(),
+        traces=[],
+        loop=loop,
+        session=session,
+        request_headers=CIMultiDict[str](),
+        original_url=url,
+        stream_writer=mock.create_autospec(
+            AbstractStreamWriter, spec_set=True, instance=True
+        ),
+    )
+    loop.get_debug.return_value = False
+    connection = mock.Mock()
+
+    # Never started, so still marked as closed.
+    response._connection = connection
+    response.__del__()
+    connection.release.assert_not_called()
+
+    response._closed = False
+    response._connection = None
+    response.__del__()
+    connection.release.assert_not_called()
+
+    response._connection = connection
+    response.__del__()
+    connection.release.assert_called_once_with()
+    loop.call_exception_handler.assert_not_called()
+
+    loop.get_debug.return_value = True
+    with pytest.warns(ResourceWarning, match="Unclosed response"):
+        response.__del__()
+
+    assert connection.release.call_count == 2
+    msg = {"client_response": response, "message": "Unclosed response"}
+    if debug:
+        msg["source_traceback"] = mock.ANY
+    loop.call_exception_handler.assert_called_once_with(msg)
+    response.close()
+
+
 def test_close(event_loop: asyncio.AbstractEventLoop, session: ClientSession) -> None:
     url = URL("http://def-cl-resp.org")
     response = ClientResponse(

@@ -123,6 +123,44 @@ def test_del(
     loop.call_exception_handler.assert_called_with(msg)
 
 
+@pytest.mark.parametrize("debug", (False, True))
+def test_del_called_directly(
+    connector: mock.Mock,
+    key: ConnectionKey,
+    protocol: ResponseHandler,
+    loop: mock.Mock,
+    debug: bool,
+) -> None:
+    """Test every branch of __del__() without relying on the garbage collector.
+
+    PyPy runs most finalizers from inside the trace function, hidden from coverage.
+    """
+    # The source traceback is only captured in debug mode.
+    loop.get_debug.return_value = debug
+    conn = Connection(connector, key, protocol, loop)
+
+    loop.is_closed.return_value = True
+    with pytest.warns(ResourceWarning, match="Unclosed connection"):
+        conn.__del__()
+
+    connector._release.assert_not_called()
+    loop.call_exception_handler.assert_not_called()
+
+    loop.is_closed.return_value = False
+    with pytest.warns(ResourceWarning, match="Unclosed connection"):
+        conn.__del__()
+
+    connector._release.assert_called_once_with(key, protocol, should_close=True)
+    msg = {"client_connection": conn, "message": "Unclosed connection"}
+    if debug:
+        msg["source_traceback"] = mock.ANY
+    loop.call_exception_handler.assert_called_once_with(msg)
+
+    conn.close()
+    conn.__del__()
+    loop.call_exception_handler.assert_called_once()
+
+
 def test_close(
     connector: BaseConnector,
     key: ConnectionKey,
