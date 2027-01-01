@@ -1,0 +1,4 @@
+Fixed the server handling every pipelined request it had buffered back to
+back on Python 3.12+ when the handlers did not suspend, which kept other tasks
+from running; it now yields to the event loop after every 32 of them
+-- by :user:`Dreamsorcerer`.
