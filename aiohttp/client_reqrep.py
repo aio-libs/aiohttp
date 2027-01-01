@@ -897,7 +897,7 @@ class ClientResponse(HeadersMixin):
         encoding = mimetype.parameters.get("charset")
         if encoding:
             with contextlib.suppress(LookupError, ValueError):
-                    codec = codecs.lookup(encoding)
+                codec = codecs.lookup(encoding)
                 # Punycode is not a valid HTTP charset and decoding a large
                 # body with it is quadratic, stalling the event loop.
                 if codec.name != "punycode":
