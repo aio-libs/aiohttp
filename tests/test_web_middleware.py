@@ -1,4 +1,6 @@
 import asyncio
+import gc
+import weakref
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from typing import NoReturn
@@ -7,7 +9,7 @@ import pytest
 from pytest_aiohttp import AiohttpClient, AiohttpServer
 from yarl import URL
 
-from aiohttp import web, web_app
+from aiohttp import web
 from aiohttp.test_utils import TestClient
 from aiohttp.typedefs import Handler, Middleware
 
@@ -603,8 +605,33 @@ async def test_middleware_does_not_leak(aiohttp_client: AiohttpClient) -> None:
 
     client = await aiohttp_client(app)
 
-    web_app._cached_build_middleware.cache_clear()
+    app._middlewares_cache.cache_clear()
     for _ in range(10):
         resp = await client.get("/any")
         assert resp.status == 405
-    assert web_app._cached_build_middleware.cache_info().currsize < 10
+    assert app._middlewares_cache.cache_info().currsize < 10
+
+
+async def test_middleware_cache_does_not_keep_application_alive() -> None:
+    class Marker:
+        pass
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response()
+
+    async def middleware(request: web.Request, handler: Handler) -> web.StreamResponse:
+        return await handler(request)
+
+    app = web.Application(middlewares=[middleware])
+    marker = Marker()
+    marker_ref = weakref.ref(marker)
+    marker_key = web.AppKey("marker", Marker)
+    app[marker_key] = marker
+    app.pre_freeze()
+    app._middlewares_cache(handler, (app,))
+
+    del app
+    del marker
+    gc.collect()
+
+    assert marker_ref() is None

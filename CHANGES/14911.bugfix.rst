@@ -1,0 +1,1 @@
+Middleware caches are scoped to their application so closed applications are not retained by a process-wide cache -- by :user:`OmarElbadawy665`.
