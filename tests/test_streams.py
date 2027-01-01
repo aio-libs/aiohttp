@@ -295,11 +295,18 @@ class TestStreamReader:
         data = await stream.read()
         assert b" chunk4" == data
 
-    async def test_readline_limit_with_existing_data(self) -> None:
+    @pytest.mark.parametrize(
+        "read_chunk_size", (None, 1024), ids=("default", "after-large-reads")
+    )
+    async def test_readline_limit_with_existing_data(
+        self, read_chunk_size: int | None
+    ) -> None:
         # Read one line. The data is in StreamReader's buffer
         # before the event loop is run.
 
         stream = self._make_one(limit=2)
+        if read_chunk_size is not None:
+            stream.set_read_chunk_size(read_chunk_size)
         stream.feed_data(b"li")
         stream.feed_data(b"ne1\nline2\n")
 

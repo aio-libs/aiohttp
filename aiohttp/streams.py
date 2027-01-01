@@ -86,6 +86,7 @@ class StreamReader:
         "_protocol",
         "_low_water",
         "_high_water",
+        "_max_line_length",
         "_low_water_chunks",
         "_high_water_chunks",
         "_loop",
@@ -117,6 +118,9 @@ class StreamReader:
         self._protocol = protocol
         self._low_water = limit
         self._high_water = limit * 2
+        # set_read_chunk_size() raises the water marks for large reads, but not
+        # this cap: otherwise a peer could send lines as large as those reads.
+        self._max_line_length = limit * 2
         # Use max(4, ...) because there's always at least 1 chunk split remaining
         # (the current position), so we need low_water >= 2 to allow resume.
         # limit // 16 gets us a reasonable value of 16k with default 256KiB limit.
@@ -391,7 +395,7 @@ class StreamReader:
         chunk = b""
         chunk_size = 0
         not_enough = True
-        max_size = max_size or self._high_water
+        max_size = max_size or self._max_line_length
 
         while not_enough:
             while self._buffer and not_enough:
