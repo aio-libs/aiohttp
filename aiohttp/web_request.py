@@ -50,6 +50,7 @@ from .multipart import BodyPartReader, MultipartReader
 from .streams import EmptyStreamReader, StreamReader
 from .typedefs import (
     DEFAULT_JSON_DECODER,
+    JSONBytesDecoder,
     JSONDecoder,
     LooseHeaders,
     RawHeaders,
@@ -744,16 +745,30 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
     ) -> Any:
         """Return BODY as JSON."""
         body = await self.text()
-        if content_type:
-            if not is_expected_content_type(self.content_type, content_type):
-                raise HTTPBadRequest(
-                    text=(
-                        "Attempt to decode JSON with "
-                        "unexpected mimetype: %s" % self.content_type
-                    )
-                )
-
+        self._check_json_content_type(content_type)
         return loads(body)
+
+    async def json_bytes(
+        self,
+        *,
+        loads: JSONBytesDecoder,
+        content_type: str | None = "application/json",
+    ) -> Any:
+        """Return BODY as JSON, decoded by a decoder that accepts bytes."""
+        body = await self.read()
+        self._check_json_content_type(content_type)
+        return loads(body)
+
+    def _check_json_content_type(self, content_type: str | None) -> None:
+        if content_type and not is_expected_content_type(
+            self.content_type, content_type
+        ):
+            raise HTTPBadRequest(
+                text=(
+                    "Attempt to decode JSON with "
+                    "unexpected mimetype: %s" % self.content_type
+                )
+            )
 
     async def multipart(self) -> MultipartReader:
         """Return async iterator to process BODY as multipart."""

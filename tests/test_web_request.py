@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import json
 import logging
 import ssl
 import time
@@ -1594,6 +1595,48 @@ async def test_json_invalid_content_type(aiohttp_client: AiohttpClient) -> None:
     json_data = {"some": "data"}
     headers = {"Content-Type": "text/plain"}
     async with client.post("/", json=json_data, headers=headers) as resp:
+        assert 400 == resp.status
+        resp_text = await resp.text()
+        assert resp_text == (
+            "Attempt to decode JSON with unexpected mimetype: text/plain"
+        )
+
+
+async def test_json_bytes(aiohttp_client: AiohttpClient) -> None:
+    body = '{"тест": "пройден"}'.encode()
+    received: list[bytes] = []
+
+    def loads(body: bytes) -> object:
+        received.append(body)
+        return json.loads(body)
+
+    async def handler(request: web.Request) -> web.Response:
+        body_json = await request.json_bytes(loads=loads)
+        assert body_json == {"тест": "пройден"}
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    headers = {"Content-Type": "application/json"}
+    async with client.post("/", data=body, headers=headers) as resp:
+        assert 200 == resp.status
+
+    assert received == [body]
+
+
+async def test_json_bytes_invalid_content_type(aiohttp_client: AiohttpClient) -> None:
+    async def handler(request: web.Request) -> NoReturn:
+        await request.json_bytes(loads=json.loads)  # raises HTTP 400
+        assert False
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+
+    headers = {"Content-Type": "text/plain"}
+    async with client.post("/", json={"some": "data"}, headers=headers) as resp:
         assert 400 == resp.status
         resp_text = await resp.text()
         assert resp_text == (

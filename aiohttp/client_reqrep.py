@@ -62,7 +62,7 @@ from .http import (
     StreamWriter,
 )
 from .streams import EMPTY_PAYLOAD, StreamReader
-from .typedefs import DEFAULT_JSON_DECODER, JSONDecoder, RawHeaders
+from .typedefs import DEFAULT_JSON_DECODER, JSONBytesDecoder, JSONDecoder, RawHeaders
 
 try:
     import ssl
@@ -931,24 +931,38 @@ class ClientResponse(HeadersMixin):
     ) -> Any:
         """Read and decodes JSON response."""
         await self.read()
-
-        if content_type:
-            if not is_expected_content_type(self.content_type, content_type):
-                raise ContentTypeError(
-                    self.request_info,
-                    self.history,
-                    status=self.status,
-                    message=(
-                        "Attempt to decode JSON with "
-                        "unexpected mimetype: %s" % self.content_type
-                    ),
-                    headers=self.headers,
-                )
+        self._check_json_content_type(content_type)
 
         if encoding is None:
             encoding = self.get_encoding()
 
         return loads(self._body.decode(encoding))  # type: ignore[union-attr]
+
+    async def json_bytes(
+        self,
+        *,
+        loads: JSONBytesDecoder,
+        content_type: str | None = "application/json",
+    ) -> Any:
+        """Read JSON response and decode it with a decoder that accepts bytes."""
+        body = await self.read()
+        self._check_json_content_type(content_type)
+        return loads(body)
+
+    def _check_json_content_type(self, content_type: str | None) -> None:
+        if content_type and not is_expected_content_type(
+            self.content_type, content_type
+        ):
+            raise ContentTypeError(
+                self.request_info,
+                self.history,
+                status=self.status,
+                message=(
+                    "Attempt to decode JSON with "
+                    "unexpected mimetype: %s" % self.content_type
+                ),
+                headers=self.headers,
+            )
 
     async def __aenter__(self) -> "ClientResponse":
         self._in_context = True

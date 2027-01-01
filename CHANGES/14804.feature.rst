@@ -1,0 +1,4 @@
+Added :meth:`~aiohttp.ClientResponse.json_bytes` and
+:meth:`~aiohttp.web.BaseRequest.json_bytes`, which pass the body to a JSON
+decoder that accepts :class:`bytes` (like ``orjson.loads``) without decoding
+it to :class:`str` first -- by :user:`Malkiz223`.
