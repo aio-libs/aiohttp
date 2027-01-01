@@ -928,14 +928,20 @@ and :ref:`aiohttp-web-signals` handlers::
 
       Raises :exc:`RuntimeError` if :meth:`write_eof` has been called.
 
-   .. method:: write_eof()
+   .. method:: write_eof(data=b"")
       :async:
+
+      :param bytes data: byte-ish data to send as the last part of
+                         *response BODY* before the terminator.
 
       A :ref:`coroutine<coroutine>` *may* be called as a mark of the
       *HTTP response* processing finish.
 
       *Internal machinery* will call this method at the end of
       the request processing if needed.
+
+      Raises :exc:`TypeError` if data is not :class:`bytes`,
+      :class:`bytearray` or :class:`memoryview` instance.
 
       After :meth:`write_eof` call any manipulations with the *response*
       object are forbidden.
