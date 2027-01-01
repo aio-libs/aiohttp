@@ -1,0 +1,1 @@
+Accelerated Cython HTTP header serialization (`_serialize_headers`) with a SIMD ASCII fast path -- by :user:`barisser`.

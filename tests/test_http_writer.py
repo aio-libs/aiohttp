@@ -1098,6 +1098,41 @@ def test_serialize_headers_allows_htab_in_value() -> None:
     assert b"text/plain\tcharset=utf-8" in result
 
 
+@pytest.mark.parametrize("pos", [0, 1, 7, 15, 16, 17, 31, 32, 47, 48])
+@pytest.mark.parametrize("bad_char", ["\x00", "\x08", "\n", "\r", "\x1f", "\x7f"])
+def test_serialize_headers_simd_boundary_control_char(pos: int, bad_char: str) -> None:
+    """Verify forbidden CTLs are detected across 16-byte SIMD and tail lanes."""
+    val = "a" * pos + bad_char + "b" * (50 - pos)
+    with pytest.raises(
+        ValueError,
+        match="Forbidden control character detected in headers",
+    ):
+        _serialize_headers("HTTP/1.1 200 OK", CIMultiDict({"X-Test": val}))
+
+
+def test_serialize_headers_large_heap_buffer_and_htab_simd() -> None:
+    """Verify headers exceeding the 16 KiB stack buffer and long HTAB values."""
+    long_val = "abcdefgh\tijklmnop" * 1200  # > 20 KiB
+    headers = CIMultiDict({hdrs.CONTENT_TYPE: "text/plain", "X-Large": long_val})
+    res = _serialize_headers("HTTP/1.1 200 OK", headers)
+    expected = (
+        f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Large: {long_val}\r\n\r\n"
+    ).encode("ascii")
+    assert res == expected
+
+
+def test_serialize_headers_str_subclass_and_unicode() -> None:
+    """Verify str subclasses and non-ASCII headers serialize cleanly."""
+
+    class CustomStr(str):
+        pass
+
+    headers = CIMultiDict({"X-Sub": CustomStr("subclass-value"), "X-Utf8": "café"})
+    res = _serialize_headers("HTTP/1.1 200 OK", headers)
+    assert b"X-Sub: subclass-value\r\n" in res
+    assert "X-Utf8: café\r\n".encode() in res
+
+
 async def test_write_compressed_data_with_headers_coalescing(
     buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
 ) -> None:
