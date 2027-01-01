@@ -1633,7 +1633,8 @@ async def test_max_trailer_size(parser: HttpRequestParser, size: int) -> None:
         await payload.read()
 
 
-@pytest.mark.parametrize("headers,trailers", ((129, 0), (0, 129), (64, 65)))
+# Host and Transfer-Encoding count too, so each case is one over max_headers=128.
+@pytest.mark.parametrize("headers,trailers", ((127, 0), (0, 127), (64, 63)))
 async def test_max_headers(
     parser: HttpRequestParser, headers: int, trailers: int
 ) -> None:
@@ -3103,24 +3104,6 @@ def test_request_chunked_error_reaches_payload(
         parser.feed_data(b"zz\r\n")
     # A handler may already be waiting on the body, so it must get the error.
     assert isinstance(payload.exception(), RequestPayloadError)
-
-
-@pytest.mark.skipif(NO_EXTENSIONS, reason="Python parser sets this on the payload")
-def test_c_parser_final_trailer_validated(
-    event_loop: asyncio.AbstractEventLoop, server: Server[Request]
-) -> None:
-    protocol = RequestHandler(server, loop=event_loop)
-    parser = HttpRequestParserC(
-        protocol, event_loop, 2**16, max_line_size=8190, max_field_size=8190
-    )
-    # With the 2 headers, only the last trailer exceeds max_headers=128.
-    trailers = b"".join(b"X-%d: 1\r\n" % i for i in range(127))
-    text = (
-        b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
-        b"0\r\n" + trailers + b"\r\n"
-    )
-    with pytest.raises(http_exceptions.BadHttpMessage, match="Too many headers"):
-        parser.feed_data(text)
 
 
 def test_parse_no_length_or_te_on_post(
