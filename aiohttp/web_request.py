@@ -238,6 +238,11 @@ class BaseRequest(MutableMapping[str | RequestKey[Any], Any], HeadersMixin):
             dct["method"] = method
         if rel_url is not sentinel:
             new_url: URL = URL(rel_url)
+            if new_url.absolute:
+                # An authority lands in the clone's host, scheme and url,
+                # pointing it at a foreign origin, and leaves raw_path with
+                # an absolute-form target the parser never produced.
+                raise ValueError(f"rel_url must be relative, got {new_url}")
             dct["url"] = new_url
             dct["path"] = str(new_url)
         if headers is not sentinel:

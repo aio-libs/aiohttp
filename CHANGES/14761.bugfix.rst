@@ -1,0 +1,4 @@
+Fixed :py:meth:`~aiohttp.web.BaseRequest.clone` accepting a ``rel_url`` that
+carries an authority, such as ``//example.com/path``; the authority was copied
+into the clone's ``host``, ``scheme`` and ``url``, and left ``raw_path``
+raising :exc:`AssertionError` -- by :user:`insaf021`.

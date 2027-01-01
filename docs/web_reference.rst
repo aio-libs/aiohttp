@@ -420,7 +420,9 @@ and :ref:`aiohttp-web-signals` handlers.
 
       :param str method: http method
 
-      :param rel_url: url to use, :class:`str` or :class:`~yarl.URL`
+      :param rel_url: relative url to use, :class:`str` or :class:`~yarl.URL`.
+                      A url carrying an authority, such as
+                      ``//example.com/path``, raises :exc:`ValueError`.
 
       :param headers: :class:`~multidict.CIMultiDict` or compatible
                       headers container.

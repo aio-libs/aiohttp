@@ -1043,6 +1043,22 @@ def test_clone_rel_url_str() -> None:
     assert req2.rel_url == URL("/path2")
 
 
+@pytest.mark.parametrize(
+    "rel_url",
+    (
+        "//evil.example.net/path2",
+        "//evil.example.net",
+        "https://evil.example.net/path2",
+        "http://user:pw@evil.example.net/path2",
+    ),
+)
+def test_clone_rel_url_rejects_authority(rel_url: str) -> None:
+    req = make_mocked_request("GET", "/path", headers={"Host": "example.com"})
+
+    with pytest.raises(ValueError, match="rel_url must be relative"):
+        req.clone(rel_url=rel_url)
+
+
 def test_clone_headers() -> None:
     req = make_mocked_request("GET", "/path", headers={"A": "B"})
     req2 = req.clone(headers=CIMultiDict({"B": "C"}))
