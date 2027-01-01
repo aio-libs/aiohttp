@@ -221,6 +221,38 @@ def netrc_from_env() -> netrc.netrc | None:
     return None
 
 
+NETRC_TTL = 1.0
+"""Seconds a parsed netrc file is reused before it is read again."""
+
+# The environment that selected the netrc file, the time of the read and its result.
+_netrc_cache: tuple[tuple[str | None, ...], float, netrc.netrc | None] | None = None
+
+
+def _netrc_key() -> tuple[str | None, ...]:
+    return tuple(map(os.environ.get, ("NETRC", "HOME", "USERPROFILE")))
+
+
+def _read_netrc() -> netrc.netrc | None:
+    global _netrc_cache
+    # The environment can change while the read waits for a worker thread.
+    key = _netrc_key()
+    netrc_obj = netrc_from_env()
+    _netrc_cache = (key, time.monotonic(), netrc_obj)
+    return netrc_obj
+
+
+async def cached_netrc_from_env() -> netrc.netrc | None:
+    """Return the parsed netrc file, reusing a result younger than NETRC_TTL.
+
+    The file is read in a worker thread to avoid blocking I/O on the event loop.
+    """
+    if _netrc_cache is not None:
+        key, read_at, netrc_obj = _netrc_cache
+        if time.monotonic() - read_at < NETRC_TTL and key == _netrc_key():
+            return netrc_obj
+    return await asyncio.to_thread(_read_netrc)
+
+
 @frozen_dataclass_decorator
 class ProxyInfo:
     proxy: URL
@@ -244,13 +276,12 @@ def _auth_header_from_netrc(netrc_obj: netrc.netrc | None, host: str) -> str:
     return encode_basic_auth(login or account, password)
 
 
-def proxies_from_env() -> dict[str, ProxyInfo]:
+def proxies_from_env(netrc_obj: netrc.netrc | None) -> dict[str, ProxyInfo]:
     proxy_urls = {
         k: URL(v)
         for k, v in getproxies().items()
         if k in ("http", "https", "ws", "wss")
     }
-    netrc_obj = netrc_from_env()
     stripped = {k: strip_auth_from_url(v) for k, v in proxy_urls.items()}
     ret = {}
     for proto, val in stripped.items():
@@ -270,12 +301,14 @@ def proxies_from_env() -> dict[str, ProxyInfo]:
     return ret
 
 
-def get_env_proxy_for_url(url: URL) -> tuple[URL, str | None]:
+def get_env_proxy_for_url(
+    url: URL, netrc_obj: netrc.netrc | None
+) -> tuple[URL, str | None]:
     """Get a permitted proxy for the given URL from the env."""
     if url.host is not None and proxy_bypass(url.host):
         raise LookupError(f"Proxying is disallowed for `{url.host!r}`")
 
-    proxies_in_env = proxies_from_env()
+    proxies_in_env = proxies_from_env(netrc_obj)
     try:
         proxy_info = proxies_in_env[url.scheme]
     except KeyError:

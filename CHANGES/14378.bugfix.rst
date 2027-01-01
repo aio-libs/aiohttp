@@ -1,0 +1,5 @@
+Fixed :py:class:`~aiohttp.ClientSession` with ``trust_env=True`` reading
+and parsing the netrc file in a worker thread on every request, which
+delayed each request by tens of milliseconds under high concurrency.
+The parsed file is now reused for up to one second
+-- by :user:`oscar030406`.
