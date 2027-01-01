@@ -1,0 +1,4 @@
+Fixed :py:attr:`~aiohttp.ClientTimeout.sock_read` not being applied while
+waiting for an HTTP proxy's response to ``CONNECT``, which could leave a
+request hanging when ``total`` and ``connect`` were unset
+-- by :user:`pooja28895`.
