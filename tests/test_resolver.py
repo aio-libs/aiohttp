@@ -488,6 +488,24 @@ async def test_async_resolver_error_messages_passed() -> None:
         await resolver.close()
 
 
+@pytest.mark.usefixtures("check_no_lingering_resolvers")
+async def test_async_resolver_single_arg_dns_error() -> None:
+    class FakeDNSError(Exception):
+        pass
+
+    fake_aiodns = Mock()
+    fake_aiodns.error.DNSError = FakeDNSError
+    fake_aiodns.DNSResolver().getaddrinfo = AsyncMock(side_effect=FakeDNSError(1))
+
+    with patch("aiohttp.resolver.aiodns", fake_aiodns):
+        resolver = AsyncResolver()
+        with pytest.raises(OSError, match="DNS lookup failed") as excinfo:
+            await resolver.resolve("x.org")
+
+        assert excinfo.value.strerror == "DNS lookup failed"
+        await resolver.close()
+
+
 @pytest.mark.skipif(not getaddrinfo, reason="aiodns >=3.2.0 required")
 @pytest.mark.usefixtures("check_no_lingering_resolvers")
 async def test_async_resolver_error_messages_passed_no_hosts() -> None:
