@@ -897,7 +897,11 @@ class ClientResponse(HeadersMixin):
         encoding = mimetype.parameters.get("charset")
         if encoding:
             with contextlib.suppress(LookupError, ValueError):
-                return codecs.lookup(encoding).name
+                codec = codecs.lookup(encoding)
+            # Punycode is not a valid HTTP charset and decoding a large
+            # body with it is quadratic, stalling the event loop.
+            if codec.name != "punycode":
+                return codec.name
 
         if mimetype.type == "application" and (
             mimetype.subtype == "json" or mimetype.subtype == "rdap"
