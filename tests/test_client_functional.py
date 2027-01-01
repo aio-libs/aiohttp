@@ -1305,7 +1305,10 @@ async def test_read_timeout_on_reading_chunks(
             await resp.content.read()
 
 
-async def test_read_timeout_on_write(aiohttp_client: AiohttpClient) -> None:
+@pytest.mark.parametrize("expect100", (False, True))
+async def test_read_timeout_on_write(
+    aiohttp_client: AiohttpClient, expect100: bool
+) -> None:
     async def gen_payload() -> AsyncIterator[bytes]:
         # Delay writing to ensure read timeout isn't triggered before writing completes.
         await asyncio.sleep(0.5)
@@ -1319,7 +1322,9 @@ async def test_read_timeout_on_write(aiohttp_client: AiohttpClient) -> None:
 
     timeout = aiohttp.ClientTimeout(total=None, sock_read=0.1)
     client = await aiohttp_client(app)
-    async with client.put("/", data=gen_payload(), timeout=timeout) as resp:
+    async with client.put(
+        "/", data=gen_payload(), expect100=expect100, timeout=timeout
+    ) as resp:
         result = await resp.read()  # Should not trigger a read timeout.
     assert result == b"foo"
 
@@ -2504,6 +2509,25 @@ async def test_expect_continue(aiohttp_client: AiohttpClient) -> None:
     async with client.post("/", data={"some": "data"}, expect100=True) as resp:
         assert 200 == resp.status
     assert expect_called
+
+
+async def test_expect100_sock_read_timeout(aiohttp_client: AiohttpClient) -> None:
+    """sock_read applies while waiting for the 100 Continue response."""
+
+    async def handler(request: web.Request) -> NoReturn:
+        assert False
+
+    async def expect_handler(request: web.Request) -> NoReturn:
+        await asyncio.sleep(5)
+        assert False
+
+    app = web.Application()
+    app.router.add_post("/", handler, expect_handler=expect_handler)
+    client = await aiohttp_client(app)
+
+    timeout = aiohttp.ClientTimeout(total=3, sock_read=0.1)
+    with pytest.raises(SocketTimeoutError):
+        await client.post("/", data=b"data", expect100=True, timeout=timeout)
 
 
 async def test_expect100_with_no_body(aiohttp_client: AiohttpClient) -> None:
