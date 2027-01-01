@@ -1,0 +1,1 @@
+Documented the arguments passed to the client and server factory methods of ``AioHTTPTestCase`` -- by :user:`Kissmetothemoon`.
