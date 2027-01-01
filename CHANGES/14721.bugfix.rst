@@ -1,0 +1,5 @@
+Extended the non-canonical numeric IPv4 host rejection in
+:class:`~aiohttp.TCPConnector` to the hexadecimal ``inet_aton()`` forms, so
+hosts such as ``0x7f000001``, ``127.0x1`` and ``0xa.0.0.0`` now raise
+:exc:`~aiohttp.InvalidUrlClientError` instead of being resolved as host
+names -- by :user:`insaf021`.

@@ -245,6 +245,35 @@ def test_host_addresses() -> None:
         assert not helpers.is_ip_address(host)
 
 
+def test_is_ip_address_numeric_ipv4_aliases() -> None:
+    """Every form inet_aton() maps onto an address counts as a literal."""
+    hosts = [
+        "2130706433",  # decimal form of 127.0.0.1
+        "017700000001",  # octal form of 127.0.0.1
+        "0x7f000001",  # hexadecimal form of 127.0.0.1
+        "0X7F000001",
+        "0x7f.0.0.1",  # mixed hexadecimal and decimal parts
+        "127.0x1",
+        "0xa.0.0.0",
+        "0xa9fea9fe",  # hexadecimal form of 169.254.169.254
+    ]
+    for host in hosts:
+        assert helpers.is_ip_address(host), host
+
+
+def test_is_ip_address_hex_lookalike_hosts() -> None:
+    """A host name is still a host name when a part looks hexadecimal."""
+    hosts = [
+        "0xdeadbeef.example.com",
+        "node0x1.example.com",
+        "0x.example.com",
+        "0xzz",
+        "0x",
+    ]
+    for host in hosts:
+        assert not helpers.is_ip_address(host), host
+
+
 def test_is_ip_address_invalid_type() -> None:
     with pytest.raises(TypeError):
         helpers.is_ip_address(123)  # type: ignore[arg-type]
