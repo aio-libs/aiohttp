@@ -1,0 +1,6 @@
+Added `limits_enabled`, `max_cookies_per_request` and
+`max_cookie_header_length` keyword arguments to `CookieJar`, allowing
+the per-request cookie limits (including the 8,190-octet `Cookie`
+header cap) to be raised or disabled, and cookies omitted over the
+limits are now logged at `WARNING` level instead of `DEBUG` -- by
+:user:`dsribalaji`.

@@ -2355,7 +2355,7 @@ def test_filter_cookies_logs_cookies_over_the_limits(
     jar = CookieJar()
     jar.update_cookies({"small": "v", "big": "x" * 8200}, url)
 
-    with caplog.at_level(logging.DEBUG, logger="aiohttp.internal"):
+    with caplog.at_level(logging.WARNING, logger="aiohttp.internal"):
         assert set(jar.filter_cookies(url)) == {"small"}
         jar.update_cookies({"big": "x"}, url)
         assert set(jar.filter_cookies(url)) == {"small", "big"}
@@ -2364,6 +2364,95 @@ def test_filter_cookies_logs_cookies_over_the_limits(
         "Omitted 1 cookie(s) for example.com over the 150-cookie"
         " or 8190-octet Cookie header limit"
     ]
+    assert caplog.records[0].levelno == logging.WARNING
+
+
+def test_filter_cookies_per_request_cookie_count_can_be_raised() -> None:
+    """Raising the cookie-count cap admits more cookies for one request."""
+    jar = CookieJar(max_cookies_per_request=4)
+    url = URL("https://app.example.com/")
+    jar.update_cookies({f"c{i}": "v" for i in range(6)}, url)
+
+    assert len(jar.filter_cookies(url)) == 4
+
+
+def test_load_keeps_configured_per_request_limits(tmp_path: Path) -> None:
+    """A raised header cap still applies to cookies loaded from a file."""
+    url = URL("https://app.example.com/")
+    raised = cookiejar_module._MAX_COOKIE_HEADER_LENGTH * 4
+    jar = CookieJar(max_cookie_header_length=raised)
+    jar.update_cookies(
+        {
+            "session": "chunks-3",
+            "sessionC1": "a" * 3976,
+            "sessionC2": "b" * 3976,
+            "sessionC3": "c" * 267,
+        },
+        url,
+    )
+    path = tmp_path / "cookies.json"
+    jar.save(path)
+
+    loaded = CookieJar(max_cookie_header_length=raised)
+    loaded.load(path)
+
+    assert set(loaded.filter_cookies(url)) == {
+        "session",
+        "sessionC1",
+        "sessionC2",
+        "sessionC3",
+    }
+
+
+def test_filter_cookies_per_request_limits_can_be_raised() -> None:
+    """Chunked (ASP.NET) auth cookies are sent when the header cap is raised."""
+    jar = CookieJar(
+        max_cookie_header_length=cookiejar_module._MAX_COOKIE_HEADER_LENGTH * 4
+    )
+    url = URL("https://app.example.com/")
+    jar.update_cookies(
+        {
+            "session": "chunks-3",
+            "sessionC1": "a" * 3976,
+            "sessionC2": "b" * 3976,
+            "sessionC3": "c" * 267,
+        },
+        url,
+    )
+
+    filtered = jar.filter_cookies(url)
+
+    assert set(filtered) == {"session", "sessionC1", "sessionC2", "sessionC3"}
+
+
+def test_filter_cookies_limits_disabled_tolerates_unencodable_cookie() -> None:
+    """With the limits off, an unencodable cookie is passed to the writer."""
+    jar = CookieJar(limits_enabled=False)
+    url = URL("https://app.example.com/")
+    jar.update_cookies({"good": "v", "bad": "\ud800"}, url)
+
+    filtered = jar.filter_cookies(url)
+
+    assert set(filtered) == {"good", "bad"}
+
+
+def test_filter_cookies_per_request_limits_can_be_disabled() -> None:
+    """Every cookie is sent when the per-request limits are turned off."""
+    jar = CookieJar(limits_enabled=False)
+    url = URL("https://app.example.com/")
+    jar.update_cookies(
+        {
+            "session": "chunks-3",
+            "sessionC1": "a" * 3976,
+            "sessionC2": "b" * 3976,
+            "sessionC3": "c" * 267,
+        },
+        url,
+    )
+
+    filtered = jar.filter_cookies(url)
+
+    assert set(filtered) == {"session", "sessionC1", "sessionC2", "sessionC3"}
 
 
 def test_filter_cookies_limits_complete_header_length() -> None:
