@@ -579,6 +579,9 @@ class BodyPartReader:
             next_line = await self._content.readline()
             if next_line.startswith(self._boundary):
                 line = line[:-2]  # strip CRLF but only once
+                if not line:
+                    # The line was just the newline before the boundary.
+                    self._at_eof = True
             self._unread.append(next_line)
 
         return line
