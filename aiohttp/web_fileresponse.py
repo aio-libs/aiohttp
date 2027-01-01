@@ -99,7 +99,10 @@ class FileResponse(StreamResponse):
     ) -> None:
         super().__init__(status=status, reason=reason, headers=headers)
 
-        self._path = pathlib.Path(path)
+        # Keep pathlib.Path subclasses (e.g. custom path implementations that
+        # map onto storage outside of the local filesystem) instead of
+        # coercing them to a base Path, which would discard their behaviour.
+        self._path = path if isinstance(path, pathlib.Path) else pathlib.Path(path)
         self._chunk_size = chunk_size
         if text_charset == "":
             raise ValueError("text_charset must not be an empty string")
