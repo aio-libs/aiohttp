@@ -353,6 +353,25 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
         """
         await self.on_shutdown.send(self)
 
+    def _iter_apps(self) -> Iterator["Application"]:
+        yield self
+        for subapp in self._subapps:
+            yield from subapp._iter_apps()
+
+    async def _cleanup_contexts(self) -> None:
+        errors: list[BaseException] = []
+        for app in self._iter_apps():
+            try:
+                await app._cleanup_ctx._on_cleanup(app)
+            except CleanupError as exc:
+                errors.extend(exc.exceptions)
+            except (Exception, asyncio.CancelledError) as exc:
+                errors.append(exc)
+        if errors:
+            if len(errors) == 1:
+                raise errors[0]
+            raise CleanupError("Multiple errors on cleanup stage", errors)
+
     async def cleanup(self) -> None:
         """Causes on_cleanup signal
 
@@ -362,7 +381,7 @@ class Application(MutableMapping[str | AppKey[Any], Any]):
             await self.on_cleanup.send(self)
         else:
             # If an exception occurs in startup, ensure cleanup contexts are completed.
-            await self._cleanup_ctx._on_cleanup(self)
+            await self._cleanup_contexts()
 
     def _prepare_middleware(self) -> Iterator[Middleware]:
         yield from reversed(self._middlewares)

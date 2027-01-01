@@ -1,0 +1,3 @@
+Unwound entered ``cleanup_ctx`` contexts on sub-applications when
+:meth:`aiohttp.web.Application.cleanup` runs after a failed startup -- by
+:user:`wanwujiehuyi-web`.
