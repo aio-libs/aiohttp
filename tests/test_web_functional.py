@@ -2399,6 +2399,37 @@ async def test_unread_compressed_body_drain_is_bounded(
     assert max(drain_reads) < decompressed_size
 
 
+async def test_response_version_is_not_taken_from_request(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """A chunked response must not be announced under a version without chunking."""
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        resp = web.StreamResponse()
+        await resp.prepare(request)
+        await resp.write(b"body")
+        await resp.write_eof()
+        return resp
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    server = await aiohttp_server(app)
+
+    reader, writer = await asyncio.open_connection(server.host, server.port)
+    try:
+        # llhttp accepts HTTP/2.0 in a request line, so a peer picks the token.
+        writer.write(b"GET / HTTP/2.0\r\nHost: localhost\r\n\r\n")
+        await writer.drain()
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+    finally:
+        writer.close()
+        with suppress(ConnectionResetError, BrokenPipeError):
+            await writer.wait_closed()
+
+    assert head.startswith(b"HTTP/1.1 200 ")
+    assert b"Transfer-Encoding: chunked\r\n" in head
+
+
 async def test_absolute_form_target_does_not_spoof_scheme(
     aiohttp_server: AiohttpServer,
 ) -> None:

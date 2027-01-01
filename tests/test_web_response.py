@@ -1294,6 +1294,31 @@ async def test_send_headers_for_empty_body(
     assert lines[4] == lines[5] == ""
 
 
+@pytest.mark.parametrize(
+    ("request_version", "status_line"),
+    [
+        (HttpVersion(0, 9), "HTTP/1.0 200 OK"),
+        (HttpVersion10, "HTTP/1.0 200 OK"),
+        (HttpVersion11, "HTTP/1.1 200 OK"),
+        (HttpVersion(1, 3), "HTTP/1.1 200 OK"),
+        (HttpVersion(2, 0), "HTTP/1.1 200 OK"),
+    ],
+)
+async def test_status_line_version_not_taken_from_request(
+    buf: bytearray,
+    writer: AbstractStreamWriter,
+    request_version: HttpVersion,
+    status_line: str,
+) -> None:
+    req = make_request("GET", "/", version=request_version, writer=writer)
+    resp = web.Response()
+
+    await resp.prepare(req)
+    await resp.write_eof()
+
+    assert buf.decode("utf8").split("\r\n")[0] == status_line
+
+
 async def test_render_with_body(buf: bytearray, writer: AbstractStreamWriter) -> None:
     req = make_request("GET", "/", writer=writer)
     resp = web.Response(body=b"data")

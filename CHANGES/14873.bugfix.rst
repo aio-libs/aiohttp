@@ -1,0 +1,3 @@
+Stopped copying the request's HTTP version into the response status line;
+the server now announces ``HTTP/1.0`` for a request below HTTP/1.1 and
+``HTTP/1.1`` otherwise, per :rfc:`9112` section 2.3 -- by :user:`insaf021`.
