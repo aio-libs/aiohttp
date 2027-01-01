@@ -1,0 +1,1 @@
+Fixed ``WebSocketWriter`` losing compression sliding-window synchronization when a per-message ``compress`` value is passed on a connection with context takeover enabled -- by :user:`ApacheWang`.
