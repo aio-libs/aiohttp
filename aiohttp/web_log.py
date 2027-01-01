@@ -107,21 +107,30 @@ class AccessLogger(AbstractAccessLogger):
         # can repeat the same key more than once
         methods = list()
 
-        for atom in self.FORMAT_RE.findall(log_format):
-            if atom[1] == "":
-                format_key1 = self.LOG_FORMAT_MAP[atom[0]]
-                m = getattr(AccessLogger, "_format_%s" % atom[0])
-                key_method = KeyMethod(format_key1, m)
-            else:
-                format_key2 = (self.LOG_FORMAT_MAP[atom[2]], atom[1])
-                m = getattr(AccessLogger, "_format_%s" % atom[2])
-                key_method = KeyMethod(format_key2, functools.partial(m, atom[1]))
+        # "%%" is an escape for a literal percent sign, not an atom, so the
+        # format is compiled in the segments between escapes: an escape must
+        # not feed atom parsing, and it must survive the pass-through of
+        # unknown directives below. Joining the parts with "%%" keeps it as
+        # the %-formatting escape for a literal percent sign.
+        compiled_parts = []
+        for part in log_format.split("%%"):
+            for atom in self.FORMAT_RE.findall(part):
+                if atom[1] == "":
+                    format_key1 = self.LOG_FORMAT_MAP[atom[0]]
+                    m = getattr(AccessLogger, "_format_%s" % atom[0])
+                    key_method = KeyMethod(format_key1, m)
+                else:
+                    format_key2 = (self.LOG_FORMAT_MAP[atom[2]], atom[1])
+                    m = getattr(AccessLogger, "_format_%s" % atom[2])
+                    key_method = KeyMethod(format_key2, functools.partial(m, atom[1]))
 
-            methods.append(key_method)
+                methods.append(key_method)
 
-        log_format = self.FORMAT_RE.sub(r"%s", log_format)
-        log_format = self.CLEANUP_RE.sub(r"%\1", log_format)
-        return log_format, methods
+            part = self.FORMAT_RE.sub(r"%s", part)
+            part = self.CLEANUP_RE.sub(r"%\1", part)
+            compiled_parts.append(part)
+
+        return "%%".join(compiled_parts), methods
 
     @staticmethod
     def _format_i(
