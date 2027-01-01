@@ -790,7 +790,8 @@ class ClientResponse(HeadersMixin):
         self._closed = True
 
         self._cleanup_writer()
-        self._release_connection()
+        if self._connection is not None:
+            self._release_connection()
 
     @property
     def ok(self) -> bool:
@@ -834,7 +835,8 @@ class ClientResponse(HeadersMixin):
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) and task.cancelling():
                     raise
-        self._release_connection()
+        if self._connection is not None:
+            self._release_connection()
 
     def _cleanup_writer(self) -> None:
         if self.__writer is not None:
@@ -864,7 +866,8 @@ class ClientResponse(HeadersMixin):
             except asyncio.CancelledError:
                 if (task := asyncio.current_task()) and task.cancelling():
                     raise
-        self.release()
+        if not self._released or self._connection is not None:
+            self.release()
 
     async def _on_chunk_response_received(self, chunk: bytes) -> None:
         try:

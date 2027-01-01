@@ -1,0 +1,2 @@
+Avoided redundant release calls on successful client response connections
+-- by :user:`skynetwill`.

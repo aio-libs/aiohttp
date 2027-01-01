@@ -372,6 +372,61 @@ async def test_release_early(aiohttp_client: AiohttpClient) -> None:
     assert 1 == len(client._session.connector._conns)
 
 
+async def test_release_connection_called_once_per_request(
+    aiohttp_client: AiohttpClient, mocker: MockerFixture
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        await request.read()
+        return web.Response(body=b"OK")
+
+    app = web.Application()
+    app.router.add_route("GET", "/", handler)
+    client = await aiohttp_client(app)
+
+    spy = mocker.spy(aiohttp.client_reqrep.ClientResponse, "_release_connection")
+    async with client.get("/") as resp:
+        await resp.read()
+    await asyncio.sleep(0)
+
+    assert spy.call_count == 1
+    assert client._session.connector is not None
+    assert 1 == len(client._session.connector._conns)
+
+
+async def test_unread_response_still_releases_connection(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    finish = asyncio.Event()
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        stream = web.StreamResponse()
+        await stream.prepare(request)
+        await stream.write(b"part1")
+        await finish.wait()
+        with suppress(ConnectionResetError, ConnectionError):
+            await stream.write_eof()
+        return stream
+
+    app = web.Application()
+    app.router.add_route("GET", "/", handler)
+    client = await aiohttp_client(app)
+
+    try:
+        async with client.get("/") as resp:
+            assert resp.status == 200
+            # Headers arrived, but the body is still streaming, so EOF
+            # has not released the connection yet.
+            connection = resp._connection
+            assert connection is not None
+
+        assert resp._connection is None
+        assert client._session.connector is not None
+        assert not client._session.connector._acquired
+        assert not client._session.connector._conns
+    finally:
+        finish.set()
+
+
 async def test_HTTP_304(aiohttp_client: AiohttpClient) -> None:
     async def handler(request: web.Request) -> web.Response:
         body = await request.read()
