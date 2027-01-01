@@ -572,6 +572,21 @@ async def test_text_custom_encoding(session: ClientSession) -> None:
         assert not m.called
 
 
+# Punycode is not a valid HTTP charset and must be rejected.
+async def test_text_punycode_charset_rejected(session: ClientSession) -> None:
+    resp = ClientResponse(
+        "get", URL("http://python.org"), writer=WriterMock(), continue100=None,
+        timer=TimerNoop(), traces=[], loop=asyncio.get_running_loop(), session=session,
+        request_headers=CIMultiDict(), original_url=URL("http://python.org"),
+    )
+    resp._headers = HeadersDictProxy(CIMultiDict(
+        {"Content-Type": "text/plain; charset=punycode"}))
+    content = resp.content = mock.Mock()
+    content.read = mock.AsyncMock(return_value=b"hello")
+    assert resp.get_encoding() == "utf-8"
+    assert await resp.text() == "hello"
+
+
 @pytest.mark.parametrize("content_type", ("text/plain", "text/plain;charset=invalid"))
 async def test_text_charset_resolver(content_type: str, session: ClientSession) -> None:
     loop = asyncio.get_running_loop()
