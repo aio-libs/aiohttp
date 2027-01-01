@@ -1030,8 +1030,13 @@ class ClientRequestBase:
                 url.user or "", url.password or ""
             )
 
-    def _reset_writer(self, _: object = None) -> None:
+    def _reset_writer(self, task: asyncio.Task[None]) -> None:
         self._writer_task = None
+        # A writer that fails has already closed the connection, which the
+        # response reports; mark the error as retrieved to avoid a spurious
+        # "Task exception was never retrieved" warning.
+        if not task.cancelled():
+            task.exception()
 
     def _get_content_length(self) -> int | None:
         """Extract and validate Content-Length header value.
@@ -1180,6 +1185,10 @@ class ClientRequestBase:
             else:
                 task = asyncio.create_task(coro)
             if task.done():
+                # A writer that failed has already closed the connection, so
+                # the response has no protocol left to report the error.
+                if not task.cancelled() and (exc := task.exception()) is not None:
+                    raise ClientOSError(*exc.args) from exc
                 task = None
             else:
                 self._writer = task

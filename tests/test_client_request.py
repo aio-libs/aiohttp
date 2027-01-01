@@ -1,10 +1,12 @@
 import asyncio
+import gc
 import hashlib
 import io
 import pathlib
+import sys
 from collections.abc import AsyncIterator, Callable, Iterable
 from http.cookies import BaseCookie, SimpleCookie
-from typing import Protocol, Unpack
+from typing import Any, Protocol, Unpack
 from unittest import mock
 
 import pytest
@@ -2489,6 +2491,42 @@ async def test_upload_tracker_unretrieved_error_not_logged() -> None:
     # have consumed the log; the error stays retrievable.
     assert tracker.upload_complete._log_traceback is False
     assert isinstance(tracker.upload_complete.exception(), RuntimeError)
+
+
+async def test_preamble_failure_on_closing_transport_not_logged(
+    conn: mock.Mock, transport: mock.Mock, make_client_request: _RequestMaker
+) -> None:
+    """A writer failing to send the 100-continue preamble logs nothing.
+
+    An eager writer (3.12+) fails inside _send(), which raises the error. A
+    later failure reaches the response through the closed connection. asyncio
+    must not also log "Task exception was never retrieved".
+    """
+    loop = asyncio.get_running_loop()
+    req = make_client_request(
+        "PUT", URL("http://python.org/"), data=b"x", expect100=True, loop=loop
+    )
+    # The peer closed the connection after it was taken from the pool.
+    transport.is_closing.return_value = True
+    reported: list[dict[str, Any]] = []
+    original_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: reported.append(ctx))
+    try:
+        if sys.version_info >= (3, 12):
+            with pytest.raises(aiohttp.ClientOSError, match="closing transport"):
+                await req._send(conn)
+        else:
+            resp = await req._send(conn)
+            for _ in range(3):
+                await asyncio.sleep(0)
+            resp.close()
+        assert conn.close.called
+        gc.collect()
+        await asyncio.sleep(0)
+    finally:
+        loop.set_exception_handler(original_handler)
+
+    assert not reported
 
 
 async def test_cancel_during_expect100_preamble_closes_connection(

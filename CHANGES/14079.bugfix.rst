@@ -1,0 +1,6 @@
+Fixed a spurious ``Task exception was never retrieved`` warning when the
+request body writer failed to send the ``Expect: 100-continue`` preamble on a
+connection that was already closing. On Python 3.12+, the request could also
+fail with an :exc:`AttributeError`; it now raises
+:exc:`~aiohttp.ClientOSError`, or is retried when possible
+-- by :user:`Rahul-cs50`.
