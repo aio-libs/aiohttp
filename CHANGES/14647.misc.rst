@@ -1,0 +1,2 @@
+Added a codspeed benchmark for reading a line that arrives in many small
+pieces -- by :user:`Dreamsorcerer`.
