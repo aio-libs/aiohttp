@@ -547,6 +547,22 @@ def test_list_headers(
     assert msg.headers.getall("Foo") == expected
 
 
+def test_set_cookie_not_split_on_commas(response: HttpResponseParser) -> None:
+    cookies = ("a=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT", "b=2")
+    headers = "\r\n".join(f"Set-Cookie: {c}" for c in cookies)
+    text = f"HTTP/1.1 200 OK\r\n{headers}\r\n\r\n".encode()
+    messages, upgrade, tail = response.feed_data(text)
+
+    assert messages[0][0].headers.getall("Set-Cookie") == cookies
+    assert messages[0][0].headers.getall("set-cookie") == cookies
+
+
+def test_set_cookie_missing(response: HttpResponseParser) -> None:
+    messages, upgrade, tail = response.feed_data(b"HTTP/1.1 200 OK\r\n\r\n")
+
+    assert messages[0][0].headers.getall("Set-Cookie") == ()
+
+
 @pytest.mark.parametrize(
     "hdr",
     (

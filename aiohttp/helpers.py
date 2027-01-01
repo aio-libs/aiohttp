@@ -746,6 +746,10 @@ class HeadersDictProxy(Mapping[str, str]):
         self._md = md
 
     def getall(self, key: str) -> tuple[str, ...]:
+        # Set-Cookie is not a list header, its values may contain bare commas.
+        # https://www.rfc-editor.org/rfc/rfc9110.html#section-5.3-4.1
+        if key.lower() == "set-cookie":
+            return tuple(self._md.getall(key, ()))
         val = self.get(key, "")
         unescape = _QUOTED_PAIR_SUB.sub
         values = []
