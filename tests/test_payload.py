@@ -28,7 +28,9 @@ class BufferWriter(AbstractStreamWriter):
     ) -> None:
         self.buffer.extend(bytes(chunk))
 
-    async def write_eof(self, chunk: bytes = b"") -> None:
+    async def write_eof(
+        self, chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes]" = b""
+    ) -> None:
         """No-op for test writer."""
 
     async def drain(self) -> None:
@@ -186,7 +188,10 @@ class MockStreamWriter(AbstractStreamWriter):
         """Store the chunk in the written list."""
         self.written.append(bytes(chunk))
 
-    async def write_eof(self, chunk: bytes | None = None) -> None:
+    async def write_eof(
+        self,
+        chunk: "bytes | bytearray | memoryview[int] | memoryview[bytes] | None" = None,
+    ) -> None:
         """write_eof implementation - no-op for tests."""
 
     async def drain(self) -> None:

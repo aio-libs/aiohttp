@@ -846,6 +846,85 @@ async def test_write_payload_slicing_long_memoryview(
     assert thing == buf
 
 
+@pytest.mark.parametrize(
+    ("make_chunk", "expected_body"),
+    (
+        pytest.param(
+            lambda: memoryview(b"abcdefgh").cast("H"), b"abcdefgh", id="typed"
+        ),
+        pytest.param(lambda: memoryview(b"a").cast("B", ()), b"a", id="scalar"),
+        pytest.param(
+            lambda: memoryview(b"abcdef").cast("c", [3, 2]), b"abcdef", id="2d"
+        ),
+        pytest.param(
+            lambda: memoryview(b"abcdef").cast("c", [3, 2])[0:0], b"", id="empty-2d"
+        ),
+        pytest.param(lambda: memoryview(b"").cast("H"), b"", id="empty-typed"),
+        pytest.param(lambda: memoryview(b"aXbXcX")[::2], b"abc", id="non-contiguous"),
+    ),
+)
+@pytest.mark.parametrize("final", (False, True))
+async def test_write_memoryview_byte_length(
+    buf: bytearray,
+    protocol: BaseProtocol,
+    transport: asyncio.Transport,
+    make_chunk: Callable[[], memoryview],
+    expected_body: bytes,
+    final: bool,
+) -> None:
+    """Typed, multidimensional and scalar views are framed by byte count."""
+    sizes: list[int] = []
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_chunking()
+    msg.on_body_write = lambda size, wire_position: sizes.append(size)
+
+    if final:
+        await msg.write_eof(make_chunk())
+    else:
+        await msg.write(make_chunk())
+        await msg.write_eof()
+
+    if expected_body:
+        expected = (
+            f"{len(expected_body):x}\r\n".encode("ascii")
+            + expected_body
+            + b"\r\n0\r\n\r\n"
+        )
+        assert sizes == [len(expected_body)]
+    else:
+        expected = b"0\r\n\r\n"
+        assert sizes == []
+    assert buf == expected
+    assert msg.output_size == len(expected)
+
+
+async def test_write_eof_typed_memoryview_buffered_headers(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    """A typed final chunk is framed by bytes with buffered headers."""
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_chunking()
+    await msg.write_headers(
+        "HTTP/1.1 200 OK", CIMultiDict({"Transfer-Encoding": "chunked"})
+    )
+
+    await msg.write_eof(memoryview(b"abcdefgh").cast("H"))
+
+    assert buf.endswith(b"\r\n\r\n8\r\nabcdefgh\r\n0\r\n\r\n")
+
+
+async def test_write_eof_scalar_memoryview_compressed(
+    buf: bytearray, protocol: BaseProtocol, transport: asyncio.Transport
+) -> None:
+    """A scalar final chunk compresses to its single byte."""
+    msg = http.StreamWriter(protocol, asyncio.get_running_loop())
+    msg.enable_compression("deflate")
+
+    await msg.write_eof(memoryview(b"a").cast("B", ()))
+
+    assert decompress(bytes(buf)) == b"a"
+
+
 async def test_write_drain(
     protocol: BaseProtocol, transport: asyncio.Transport
 ) -> None:

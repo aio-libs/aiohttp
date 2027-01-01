@@ -380,6 +380,7 @@ Serhii Kostel
 Serhiy Storchaka
 Shensheng Shen
 Shubh Agarwal
+Shyam Mohan Vishwakarma
 Simon Kennedy
 Sin-Woo Bang
 Soheil Dolatabadi

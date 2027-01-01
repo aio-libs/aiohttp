@@ -265,7 +265,9 @@ async def test_raw_server_exception_in_write_eof(
     aiohttp_client: AiohttpClient,
 ) -> None:
     class MyResponse(web.Response):
-        async def write_eof(self, data: bytes = b"") -> NoReturn:
+        async def write_eof(
+            self, data: "bytes | bytearray | memoryview[int] | memoryview[bytes]" = b""
+        ) -> NoReturn:
             raise exc_type("error")
 
     async def handler(request: web.BaseRequest) -> MyResponse:
