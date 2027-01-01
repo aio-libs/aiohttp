@@ -574,6 +574,7 @@ async def test_text_custom_encoding(session: ClientSession) -> None:
 
 # Punycode is not a valid HTTP charset and must be rejected.
 async def test_text_punycode_charset_rejected(session: ClientSession) -> None:
+    session._resolve_charset = lambda r, b: "utf-8"
     resp = ClientResponse(
         "get",
         URL("http://python.org"),
@@ -585,10 +586,14 @@ async def test_text_punycode_charset_rejected(session: ClientSession) -> None:
         session=session,
         request_headers=CIMultiDict(),
         original_url=URL("http://python.org"),
+        stream_writer=mock.create_autospec(
+            AbstractStreamWriter, spec_set=True, instance=True
+        ),
     )
     resp._headers = HeadersDictProxy(
         CIMultiDict({"Content-Type": "text/plain; charset=punycode"})
     )
+    resp._body = b"hello"
     content = resp.content = mock.Mock()
     content.read = mock.AsyncMock(return_value=b"hello")
     assert resp.get_encoding() == "utf-8"
