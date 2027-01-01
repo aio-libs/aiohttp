@@ -40,7 +40,6 @@ class AccessLogger(AbstractAccessLogger):
         %D  Time taken to serve the request, in microseconds
         %{FOO}i  request.headers['FOO']
         %{FOO}o  response.headers['FOO']
-        %{FOO}e  os.environ['FOO']
 
     """
 
@@ -59,7 +58,7 @@ class AccessLogger(AbstractAccessLogger):
     }
 
     LOG_FORMAT = '%a %t "%r" %s %b "%{Referer}i" "%{User-Agent}i"'
-    FORMAT_RE = re.compile(r"%(\{([A-Za-z0-9\-_]+)\}([ioe])|[atPrsbOD]|Tf?)")
+    FORMAT_RE = re.compile(r"%(\{([A-Za-z0-9\-_]+)\}([io])|[atPrsbD]|Tf?)")
     CLEANUP_RE = re.compile(r"(%[^s])")
     _FORMAT_CACHE: dict[str, tuple[str, list[KeyMethod]]] = {}
 
