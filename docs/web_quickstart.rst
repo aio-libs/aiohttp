@@ -249,7 +249,7 @@ In this case you can also pass in the *parts* of the route::
 
    url = request.app.router['user-info'].url_for(user='john_doe')
    url_with_qs = url.with_query("a=b")
-   assert url_with_qs == '/john_doe/info?a=b'
+   assert url_with_qs == URL('/john_doe/info?a=b')
 
 
 Organizing Handlers in Classes
