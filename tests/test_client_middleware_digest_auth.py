@@ -133,6 +133,23 @@ def mock_md5_digest() -> Generator[mock.MagicMock, None, None]:
             True,
             {"realm": "protected", "nonce": "n1", "qop": "auth"},
         ),
+        # Mixed-case parameter names (RFC 9110 §11.2 / RFC 7616 §3.3:
+        # auth-param names are case-insensitive)
+        (
+            401,
+            {
+                "www-authenticate": 'Digest Realm="api", Nonce="abc123", '
+                'Qop="auth", Algorithm=SHA-256, Opaque="xyz"'
+            },
+            True,
+            {
+                "realm": "api",
+                "nonce": "abc123",
+                "qop": "auth",
+                "algorithm": "SHA-256",
+                "opaque": "xyz",
+            },
+        ),
         # Non-401 status
         (200, {}, False, {}),  # No challenge should be set
     ],
@@ -492,6 +509,17 @@ async def test_digest_response_exact_match(
             'Digest realm="protected", nonce="n1", Basic realm="other"',
             {"realm": "protected", "nonce": "n1"},
         ),
+        # Mixed-case parameter names (RFC 9110 §11.2 / RFC 7616 §3.3:
+        # auth-param names are case-insensitive)
+        (
+            'Realm="api", Nonce="abc123", Algorithm="SHA-256", Qop="auth"',
+            {
+                "realm": "api",
+                "nonce": "abc123",
+                "algorithm": "SHA-256",
+                "qop": "auth",
+            },
+        ),
     ],
     ids=[
         "fully_quoted_header",
@@ -505,6 +533,7 @@ async def test_digest_response_exact_match(
         "empty_header",
         "multi_scheme_second_challenge_ignored",
         "multi_scheme_with_leading_scheme",
+        "mixed_case_parameter_names",
     ],
 )
 def test_parse_header_pairs(header: str, expected_result: dict[str, str]) -> None:
@@ -696,6 +725,51 @@ async def test_middleware_retry_on_401(
             return Response(text="OK")
 
         # This branch should not be reached in the tests
+        assert False, "This branch should not be reached"
+
+    app = Application()
+    app.router.add_get("/", handler)
+    server = await aiohttp_server(app)
+
+    async with ClientSession(middlewares=(digest_auth_mw,)) as session:
+        async with session.get(server.make_url("/")) as resp:
+            assert resp.status == 200
+            text_content = await resp.text()
+            assert text_content == "OK"
+
+    assert request_count == 2  # Initial request + retry with auth
+
+
+async def test_middleware_retry_on_401_mixed_case_params(
+    aiohttp_server: AiohttpServer, digest_auth_mw: DigestAuthMiddleware
+) -> None:
+    """Retry digest auth when WWW-Authenticate uses mixed-case param names.
+
+    RFC 9110 §11.2 / RFC 7616 §3.3: auth-param names are case-insensitive.
+    """
+    request_count = 0
+
+    async def handler(request: Request) -> Response:
+        nonlocal request_count
+        request_count += 1
+
+        if request_count == 1:
+            challenge = (
+                'Digest Realm="api", Nonce="abc123", Algorithm="SHA-256", Qop="auth"'
+            )
+            return Response(
+                status=401,
+                headers={"WWW-Authenticate": challenge},
+                text="Unauthorized",
+            )
+
+        auth_header = request.headers.get(hdrs.AUTHORIZATION)
+        if auth_header and auth_header.startswith("Digest "):
+            assert 'realm="api"' in auth_header
+            assert 'nonce="abc123"' in auth_header
+            assert "algorithm=SHA-256" in auth_header
+            return Response(text="OK")
+
         assert False, "This branch should not be reached"
 
     app = Application()

@@ -1,0 +1,2 @@
+Fixed :py:class:`~aiohttp.DigestAuthMiddleware` ignoring mixed-case
+parameter names in ``WWW-Authenticate`` challenges -- by :user:`rome-xi`.
