@@ -471,18 +471,17 @@ class BodyPartReader:
             self._b64_carry = chunk[size:]
             chunk = chunk[:size]
 
-        remainder = len(chunk.translate(None, _NON_BASE64_BYTES)) % 4
+        significant = chunk.translate(None, _NON_BASE64_BYTES)
+        remainder = len(significant) % 4
         if not remainder or at_end:
             return chunk
 
-        # Walk back over the trailing partial quartet and carry it into the
-        # next chunk.
+        # Carry the trailing partial quartet into the next chunk. Only
+        # non-base64 bytes come after each of its characters, so rfind() for
+        # the character finds it, skipping in C however many the peer sent.
         cut = len(chunk)
-        left = remainder
-        while left:
-            cut -= 1
-            if chunk[cut] in _BASE64_CHARS:
-                left -= 1
+        for char in reversed(significant[-remainder:]):
+            cut = chunk.rfind(char, 0, cut)
         if not cut:
             # No whole quartet to hand back, and carrying the lot would make
             # no progress: the caller asked for this many bytes, and a part
