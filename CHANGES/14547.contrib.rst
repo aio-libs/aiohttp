@@ -1,0 +1,3 @@
+Fixed flaky coverage of the test fixture that waits for pending payload file
+closes by always awaiting the current loop's close futures, instead of
+branching on whether any are still pending -- by :user:`Dreamsorcerer`.
