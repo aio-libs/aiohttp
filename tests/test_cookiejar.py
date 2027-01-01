@@ -212,6 +212,17 @@ def test_expires_at_epoch_discards_cookie(expires: str) -> None:
     assert "gone" not in jar.filter_cookies(URL("http://expirestest.com/"))
 
 
+def test_invalid_max_age_falls_back_to_expires() -> None:
+    jar = CookieJar()
+    jar.update_cookies(
+        SimpleCookie(
+            "gone=1; Max-Age=invalid; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+        ),
+        URL("http://expirestest.com/"),
+    )
+    assert "gone" not in jar.filter_cookies(URL("http://expirestest.com/"))
+
+
 def test_domain_matching() -> None:
     test_func = CookieJar._is_domain_match
 

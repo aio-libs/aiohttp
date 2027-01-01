@@ -1,0 +1,1 @@
+Falling back to the ``Expires`` attribute when a cookie's ``Max-Age`` attribute cannot be parsed as an integer -- by :user:`lejeprince`.
