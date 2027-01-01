@@ -1,0 +1,2 @@
+Fixed flaky coverage of ``test_await`` by waiting for its handler to finish
+before disconnecting -- by :user:`Dreamsorcerer`.
