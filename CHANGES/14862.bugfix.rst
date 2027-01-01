@@ -1,0 +1,1 @@
+Propagate parser errors during ``ResponseHandler.data_received()`` to an open response payload so ``ClientResponse.read()`` fails immediately instead of waiting for the request timeout -- by :user:`Shashankcodelover`.
