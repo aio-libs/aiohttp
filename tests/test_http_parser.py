@@ -1633,7 +1633,8 @@ async def test_max_trailer_size(parser: HttpRequestParser, size: int) -> None:
         await payload.read()
 
 
-@pytest.mark.parametrize("headers,trailers", ((129, 0), (0, 129), (64, 65)))
+# Host and Transfer-Encoding count too, so each case is one over max_headers=128.
+@pytest.mark.parametrize("headers,trailers", ((127, 0), (0, 127), (64, 63)))
 async def test_max_headers(
     parser: HttpRequestParser, headers: int, trailers: int
 ) -> None:
