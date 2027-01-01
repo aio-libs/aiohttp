@@ -3,7 +3,7 @@
 import io
 import re
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from hashlib import md5, sha1
 from typing import Literal
 from unittest import mock
@@ -23,7 +23,7 @@ from aiohttp.client_middleware_digest_auth import (
     parse_header_pairs,
     unescape_quotes,
 )
-from aiohttp.client_reqrep import ClientResponse
+from aiohttp.client_reqrep import ClientRequest, ClientResponse
 from aiohttp.payload import BytesIOPayload
 from aiohttp.web import Application, Request, Response
 
@@ -864,6 +864,59 @@ async def test_auth_header_no_retry(
 
     # No retry should happen
     assert request_count == 1
+
+
+@pytest.mark.parametrize(
+    "field", ["realm", "nonce", "qop", "algorithm", "opaque", "domain", "stale", "ext"]
+)
+def test_invalid_utf8_preserves_previous_challenge(
+    digest_auth_mw: DigestAuthMiddleware, field: str
+) -> None:
+    response = mock.Mock(spec=ClientResponse, status=401, url=URL("http://example.com"))
+    response.headers = {
+        "www-authenticate": 'Digest realm="old", nonce="abc", domain="/private"'
+    }
+    assert digest_auth_mw._authenticate(response)
+
+    params = {"realm": "new", "nonce": "xyz", "domain": "/other"}
+    params[field] = "bad\ud800"
+    challenge = ", ".join(f'{key}="{value}"' for key, value in params.items())
+    response.headers = {"www-authenticate": f"Digest {challenge}"}
+    assert not digest_auth_mw._authenticate(response)
+    assert digest_auth_mw._challenge == {
+        "realm": "old",
+        "nonce": "abc",
+        "domain": "/private",
+    }
+    assert digest_auth_mw._protection_space == ["http://example.com/private"]
+
+
+@pytest.mark.parametrize("preemptive", [True, False])
+async def test_recover_after_invalid_utf8_challenge(
+    make_client_request: Callable[[str, URL], ClientRequest], preemptive: bool
+) -> None:
+    auth = DigestAuthMiddleware("user", "pass", preemptive=preemptive)
+    url = URL("http://example.com/resource")
+    malformed = mock.Mock(spec=ClientResponse, status=401, url=url)
+    malformed.headers = {"www-authenticate": 'Digest realm="test", nonce="bad\udcff"'}
+    handler = mock.AsyncMock(return_value=malformed)
+
+    assert await auth(make_client_request("GET", url), handler) is malformed
+    handler.assert_awaited_once()
+    assert auth._challenge == {}
+    assert auth._protection_space == []
+
+    valid = mock.Mock(spec=ClientResponse, status=401, url=url)
+    valid.headers = {"www-authenticate": 'Digest realm="café", nonce="新", opaque="ä"'}
+    success = mock.Mock(spec=ClientResponse, status=200)
+    handler = mock.AsyncMock(side_effect=[valid, success])
+    request = make_client_request("GET", url)
+    response = await auth(request, handler)
+    assert response.status == 200
+    params = parse_header_pairs(request.headers[hdrs.AUTHORIZATION])
+    assert params["realm"] == "café"
+    assert params["nonce"] == "新"
+    assert params["opaque"] == "ä"
 
 
 async def test_direct_success_no_auth_needed(
