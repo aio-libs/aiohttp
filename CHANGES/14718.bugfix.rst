@@ -1,0 +1,1 @@
+Fixed ``DigestAuthMiddleware`` letting an origin admitted through the anchor origin's ``domain`` directive admit further origins with its own ``domain``; only the anchor origin's challenges can now extend the protection space to other origins -- by :user:`rodrigobnogueira`.
