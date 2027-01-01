@@ -1,0 +1,5 @@
+Fixed :meth:`~aiohttp.BodyPartReader.form` decoding any number of fields in a
+part read through :meth:`~aiohttp.web.BaseRequest.multipart`; it now raises
+:exc:`ValueError` past :attr:`~aiohttp.web.BaseRequest.client_max_fields`,
+which :meth:`~aiohttp.web.BaseRequest.post` already applied
+-- by :user:`Dreamsorcerer`.
