@@ -1,4 +1,6 @@
 import asyncio
+import gc
+import weakref
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from typing import NoReturn
@@ -7,8 +9,8 @@ import pytest
 from pytest_aiohttp import AiohttpClient, AiohttpServer
 from yarl import URL
 
-from aiohttp import web, web_app
-from aiohttp.test_utils import TestClient
+from aiohttp import web
+from aiohttp.test_utils import TestClient, make_mocked_request
 from aiohttp.typedefs import Handler, Middleware
 
 CLI = Callable[
@@ -603,8 +605,77 @@ async def test_middleware_does_not_leak(aiohttp_client: AiohttpClient) -> None:
 
     client = await aiohttp_client(app)
 
-    web_app._cached_build_middleware.cache_clear()
+    app._cached_build_middleware.cache_clear()
     for _ in range(10):
         resp = await client.get("/any")
         assert resp.status == 405
-    assert web_app._cached_build_middleware.cache_info().currsize < 10
+    assert app._cached_build_middleware.cache_info().currsize < 10
+
+
+@pytest.mark.parametrize("with_subapp", [False, True])
+async def test_middleware_cache_does_not_retain_application(with_subapp: bool) -> None:
+    class AppState:
+        pass
+
+    key = web.AppKey("state", AppState)
+
+    async def middleware(request: web.Request, handler: Handler) -> web.StreamResponse:
+        return await handler(request)
+
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response()
+
+    async def serve_once() -> tuple[weakref.ReferenceType[AppState], ...]:
+        app = web.Application(middlewares=[middleware])
+        state = AppState()
+        app[key] = state
+        refs = [weakref.ref(state)]
+        path = "/"
+        if with_subapp:
+            subapp = web.Application()
+            substate = AppState()
+            subapp[key] = substate
+            refs.append(weakref.ref(substate))
+            subapp.router.add_get("/", handler)
+            app.add_subapp("/sub", subapp)
+            path = "/sub/"
+        else:
+            app.router.add_get("/", handler)
+
+        app.freeze()
+        for _ in range(2):
+            response = await app._handle(make_mocked_request("GET", path, app=app))
+            assert response.status == 200
+        await app.cleanup()
+        return tuple(refs)
+
+    refs = await serve_once()
+    gc.collect()
+    assert all(ref() is None for ref in refs)
+
+
+async def test_middleware_cache_is_per_application() -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response()
+
+    def make_middleware(value: str) -> Middleware:
+        async def middleware(
+            request: web.Request, handler: Handler
+        ) -> web.StreamResponse:
+            response = await handler(request)
+            response.headers["X-Middleware"] = value
+            return response
+
+        return middleware
+
+    for value in ("first", "second"):
+        app = web.Application(middlewares=[make_middleware(value)])
+        app.router.add_get("/", handler)
+        app.freeze()
+        for _ in range(2):
+            response = await app._handle(make_mocked_request("GET", "/", app=app))
+            assert response.headers["X-Middleware"] == value
+        info = app._cached_build_middleware.cache_info()
+        assert info.hits == 1
+        assert info.misses == 1
+        await app.cleanup()
