@@ -48,6 +48,7 @@ _FORMAT_DOMAIN_REVERSED = "{1}.{0}".format
 # heap too often when there are only a few scheduled expirations.
 _MIN_SCHEDULED_COOKIE_EXPIRATION = 100
 _SIMPLE_COOKIE = SimpleCookie()
+_QUOTED_VALUE_RE = re.compile(r'"(?:[^\\"]|\\.)*"')
 
 # Private, non-configurable limits for the built-in jar.
 # Eviction follows Firefox's CookieStorage.
@@ -767,13 +768,18 @@ class CookieJar(AbstractCookieJar):
 
     def _build_morsel(self, cookie: Morsel[str]) -> Morsel[str]:
         """Build a morsel for sending, respecting quote_cookie setting."""
-        if self._quote_cookie and cookie.coded_value and cookie.coded_value[0] == '"':
-            return preserve_morsel_with_coded_value(cookie)
-        morsel: Morsel[str] = Morsel()
         if self._quote_cookie:
+            # Send the value as the server sent it, like browsers do. Values set
+            # from plain strings were already quoted as needed when stored.
+            coded_value = cookie.coded_value
+            if ";" not in coded_value or _QUOTED_VALUE_RE.fullmatch(coded_value):
+                return preserve_morsel_with_coded_value(cookie)
+            # A BaseCookie or Morsel from the user can hold a bare ";", which
+            # would end the value and start another cookie.
             value, coded_value = _SIMPLE_COOKIE.value_encode(cookie.value)
         else:
             coded_value = value = cookie.value
+        morsel: Morsel[str] = Morsel()
         # We use __setstate__ instead of the public set() API because it allows us to
         # bypass validation and set already validated state. This is more stable than
         # setting protected attributes directly.
