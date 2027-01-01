@@ -304,3 +304,95 @@ async def test_interrupted_sendfile_aborts_transport(tmp_path: Path) -> None:
 
     sendfile.assert_called_once()
     transport.abort.assert_called_once_with()  # type: ignore[attr-defined]
+
+
+async def test_sendfile_dead_ssl_restore_reraises_cancelled_error(
+    tmp_path: Path,
+) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    transport = request.transport
+    assert transport is not None
+    transport.is_closing.return_value = True  # type: ignore[attr-defined]
+    file_sender = FileResponse(filepath)
+
+    async def fake_sendfile(*args: object, **kwargs: object) -> None:
+        try:
+            raise asyncio.CancelledError("peer closed")
+        except asyncio.CancelledError:
+            # Trigger real AttributeError with .name == "_set_app_protocol"
+            ssl_protocol: None = None
+            ssl_protocol._set_app_protocol(None)  # type: ignore[attr-defined]
+
+    with (
+        mock.patch.object(request._loop, "sendfile", side_effect=fake_sendfile),
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", False),
+        pytest.raises(asyncio.CancelledError, match="peer closed"),
+    ):
+        await file_sender.prepare(request)
+
+    transport.abort.assert_called_once_with()  # type: ignore[attr-defined]
+
+
+async def test_sendfile_dead_ssl_restore_raises_connection_reset(
+    tmp_path: Path,
+) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    transport = request.transport
+    assert transport is not None
+    transport.is_closing.return_value = True  # type: ignore[attr-defined]
+    file_sender = FileResponse(filepath)
+
+    async def fake_sendfile(*args: object, **kwargs: object) -> None:
+        ssl_protocol: None = None
+        ssl_protocol._set_app_protocol(None)  # type: ignore[attr-defined]
+
+    with (
+        mock.patch.object(request._loop, "sendfile", side_effect=fake_sendfile),
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", False),
+        pytest.raises(ConnectionResetError, match="Connection lost"),
+    ):
+        await file_sender.prepare(request)
+
+    transport.abort.assert_called_once_with()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("is_closing", "attr_name"),
+    ((False, "_set_app_protocol"), (True, "other_attr")),
+)
+async def test_sendfile_unrelated_attribute_error_propagates(
+    tmp_path: Path, is_closing: bool, attr_name: str
+) -> None:
+    filepath = tmp_path / "logo.png"
+    filepath.write_bytes(b"data")
+    writer = mock.create_autospec(StreamWriter, spec_set=True, instance=True)
+    request = make_mocked_request("GET", "http://python.org/logo.png", writer=writer)
+    transport = request.transport
+    assert transport is not None
+    closing = is_closing
+
+    def mark_closing() -> None:
+        nonlocal closing
+        closing = True
+
+    transport.is_closing.side_effect = lambda: closing  # type: ignore[attr-defined]
+    transport.abort.side_effect = mark_closing  # type: ignore[attr-defined]
+    file_sender = FileResponse(filepath)
+
+    async def fake_sendfile(*args: object, **kwargs: object) -> None:
+        getattr(None, attr_name)
+
+    with (
+        mock.patch.object(request._loop, "sendfile", side_effect=fake_sendfile),
+        mock.patch("aiohttp.web_fileresponse.NOSENDFILE", False),
+        pytest.raises(AttributeError, match=attr_name),
+    ):
+        await file_sender.prepare(request)
+
+    transport.abort.assert_called_once_with()  # type: ignore[attr-defined]

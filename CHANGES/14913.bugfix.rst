@@ -1,0 +1,5 @@
+Handled ``AttributeError`` on ``_set_app_protocol`` from a closing TLS
+transport during :py:class:`~aiohttp.web.FileResponse` ``sendfile`` cleanup
+(CPython ``gh-159875``) by re-raising the underlying
+:py:exc:`asyncio.CancelledError` or raising :py:exc:`ConnectionResetError`
+instead of logging an unhandled exception -- by :user:`NirmalkumarNK2`.

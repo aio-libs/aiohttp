@@ -151,6 +151,19 @@ class FileResponse(StreamResponse):
                 await loop.sendfile(transport, fobj, offset, count)  # type: ignore[unreachable]
         except NotImplementedError:
             return await self._sendfile_fallback(writer, fobj, offset, count)
+        except AttributeError as err:
+            is_dead_ssl_restore = (
+                err.name == "_set_app_protocol" and transport.is_closing()
+            )
+            transport.abort()
+            if is_dead_ssl_restore:
+                # Workaround for CPython < 3.14.11 (gh-159875):
+                # _SSLProtocolTransport.close() clears _ssl_protocol before
+                # _sendfile_fallback calls proto.restore().
+                if isinstance(err.__context__, asyncio.CancelledError):
+                    raise err.__context__ from None
+                raise ConnectionResetError("Connection lost") from err
+            raise
         except BaseException:
             # An aiofastnet transport keeps sending from fobj after a cancellation.
             transport.abort()
