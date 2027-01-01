@@ -1687,3 +1687,99 @@ def test_regex_performance() -> None:
     # The lone run of word characters matches as a bare auth-scheme token
     # with empty value groups, so it never becomes a key=value pair.
     assert all(not quoted and not unquoted for _, quoted, unquoted in matches)
+
+
+def test_in_protection_space_query_and_fragment_boundaries() -> None:
+    """Query ('?') and fragment ('#') delimiters terminate the matched path."""
+    mw = DigestAuthMiddleware("user", "pass", preemptive=True)
+    mw._protection_space = ["http://example.com/api"]
+
+    assert mw._in_protection_space(URL("http://example.com/api"))
+    assert mw._in_protection_space(URL("http://example.com/api/"))
+    assert mw._in_protection_space(URL("http://example.com/api/items"))
+    assert mw._in_protection_space(URL("http://example.com/api?page=2"))
+    assert mw._in_protection_space(URL("http://example.com/api#section"))
+
+    assert not mw._in_protection_space(URL("http://example.com/apiv2"))
+    assert not mw._in_protection_space(URL("http://example.com/api-v2"))
+    assert not mw._in_protection_space(URL("http://example.com.evil.com/api"))
+    assert not mw._in_protection_space(URL("http://example.com:8080/api"))
+
+
+async def test_preemptive_auth_matches_domain_root_with_query(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Preemptive auth applies to the domain root path when query parameters are present."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass", preemptive=True)
+    auth_headers: list[str | None] = []
+
+    async def handler(request: Request) -> Response:
+        auth_headers.append(request.headers.get(hdrs.AUTHORIZATION))
+        if not request.headers.get(hdrs.AUTHORIZATION):
+            challenge = (
+                'Digest realm="test", nonce="abc123", qop="auth", '
+                'algorithm=MD5, domain="/api"'
+            )
+            return Response(
+                status=401,
+                headers={"WWW-Authenticate": challenge},
+                text="Unauthorized",
+            )
+        return Response(text="OK")
+
+    app = Application()
+    app.router.add_get("/api", handler)
+    server = await aiohttp_server(app)
+
+    async with ClientSession(middlewares=(digest_auth_mw,)) as session:
+        async with session.get(server.make_url("/api")) as resp:
+            assert resp.status == 200
+        # Subsequent request to /api?page=2 should authenticate preemptively
+        async with session.get(server.make_url("/api?page=2")) as resp:
+            assert resp.status == 200
+
+    assert auth_headers[0] is None  # Initial unauthenticated request
+    assert auth_headers[1] is not None  # Retry with Digest auth
+    assert len(auth_headers) == 3  # No extra 401 round-trip for /api?page=2
+    assert auth_headers[2] is not None  # Preemptive auth on /api?page=2
+
+
+async def test_cross_origin_admitted_domain_with_query(
+    aiohttp_server: AiohttpServer,
+) -> None:
+    """Cross-origin URI admitted via domain authenticates when requested with query params."""
+    digest_auth_mw = DigestAuthMiddleware("user", "pass", preemptive=True)
+
+    async def other_handler(request: Request) -> Response:
+        if not request.headers.get(hdrs.AUTHORIZATION):
+            return Response(status=401, text="Unauthorized")
+        return Response(text="OK")
+
+    other_app = Application()
+    other_app.router.add_get("/api", other_handler)
+    other_server = await aiohttp_server(other_app)
+    admitted_url = str(other_server.make_url("/api"))
+
+    async def anchor_handler(request: Request) -> Response:
+        if not request.headers.get(hdrs.AUTHORIZATION):
+            challenge = (
+                f'Digest realm="test", nonce="abc123", qop="auth", '
+                f'algorithm=MD5, domain="/api {admitted_url}"'
+            )
+            return Response(
+                status=401,
+                headers={"WWW-Authenticate": challenge},
+                text="Unauthorized",
+            )
+        return Response(text="OK")
+
+    anchor_app = Application()
+    anchor_app.router.add_get("/api", anchor_handler)
+    anchor_server = await aiohttp_server(anchor_app)
+
+    async with ClientSession(middlewares=(digest_auth_mw,)) as session:
+        async with session.get(anchor_server.make_url("/api")) as resp:
+            assert resp.status == 200
+        # Cross-origin admitted domain with query string must authenticate
+        async with session.get(other_server.make_url("/api?limit=10")) as resp:
+            assert resp.status == 200

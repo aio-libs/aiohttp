@@ -398,8 +398,9 @@ class DigestAuthMiddleware:
             # Exact match or space ends with / (proper directory prefix)
             if len(request_str) == len(space_str) or space_str[-1] == "/":
                 return True
-            # Check next char is / to ensure proper path boundary
-            if request_str[len(space_str)] == "/":
+            # Check next char is a path, query, or fragment delimiter to ensure
+            # proper URI boundary
+            if request_str[len(space_str)] in ("/", "?", "#"):
                 return True
         return False
 
