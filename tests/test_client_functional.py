@@ -4214,6 +4214,7 @@ async def test_non_close_detached_session_on_error_cm(
             resp.content.set_exception(RuntimeError())
             await resp.read()
     assert not session.closed
+    await session.close()
 
 
 async def test_close_detached_session_on_non_existing_addr() -> None:
@@ -4274,6 +4275,17 @@ async def test_aiohttp_request_ctx_manager_close_sess_on_error(
     assert cm._session.closed
     # Allow event loop to process transport cleanup
     await asyncio.sleep(0)
+
+    # The client drops the connection in the middle of the TLS handshake.
+    # aiohttp only tracks a connection once its handshake completes, so
+    # cleanup does not close this one. Wait until the listening server has
+    # seen the disconnect, otherwise the server-side transport can outlive
+    # the event loop and get reported as unclosed in a later test.
+    assert server.runner is not None
+    (site,) = server.runner.sites
+    await server.close()
+    assert site._server is not None
+    await site._server.wait_closed()
 
 
 async def test_aiohttp_request_ctx_manager_not_found() -> None:

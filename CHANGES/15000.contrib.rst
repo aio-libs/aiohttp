@@ -1,0 +1,3 @@
+Fixed ``test_aiohttp_request_ctx_manager_close_sess_on_error`` leaking a
+half-open TLS connection, which could fail a later test with unclosed
+transport warnings -- by :user:`Dreamsorcerer`.
