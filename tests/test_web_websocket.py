@@ -314,10 +314,10 @@ def test_can_prepare_ok(make_request: _RequestMaker) -> None:
 
 def test_can_prepare_protocols_iterator(make_request: _RequestMaker) -> None:
     req = make_request("GET", "/", protocols=True)
-    ws = web.WebSocketResponse(protocols=(p for p in ("other", "chat")))
-    assert WebSocketReady(True, "chat") == ws.can_prepare(req)
+    ws = web.WebSocketResponse(protocols=(p for p in ("superchat",)))
+    assert WebSocketReady(True, "superchat") == ws.can_prepare(req)
     # second assert to test after generator consumption
-    assert WebSocketReady(True, "chat") == ws.can_prepare(req)
+    assert WebSocketReady(True, "superchat") == ws.can_prepare(req)
 
 
 def test_can_prepare_unknown_protocol(make_request: _RequestMaker) -> None:
