@@ -91,7 +91,9 @@ class FormData:
                 self.add_field(k, rec)  # type: ignore[arg-type]
 
             elif isinstance(rec, (MultiDictProxy, MultiDict)):
-                to_add.extend(rec.items())
+                # Expand in place so fields after the multidict keep
+                # their position relative to its items.
+                to_add.extendleft(reversed(list(rec.items())))
 
             elif isinstance(rec, (list, tuple)) and len(rec) == 2:
                 k, fp = rec

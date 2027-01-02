@@ -2,6 +2,7 @@ import io
 from unittest import mock
 
 import pytest
+from multidict import MultiDict, MultiDictProxy
 from pytest_aiohttp import AiohttpClient
 
 from aiohttp import FormData, web
@@ -58,6 +59,31 @@ def test_invalid_formdata_payload_urlencoded(obj: object) -> None:
 def test_invalid_formdata_params() -> None:
     with pytest.raises(TypeError):
         FormData("asdasf")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        MultiDict([("step", "first"), ("step", "second")]),
+        MultiDictProxy(MultiDict([("step", "first"), ("step", "second")])),
+    ],
+)
+def test_add_fields_preserves_order_around_multidict(fields: object) -> None:
+    form = FormData()
+    form.add_fields(fields, ("step", "third"))
+    assert form().decode() == "step=first&step=second&step=third"
+
+
+async def test_add_fields_preserves_order_around_multidict_multipart(
+    writer: StreamWriter, buf: bytearray
+) -> None:
+    form = FormData(default_to_multipart=True)
+    form.add_fields(
+        MultiDict([("step", "first"), ("step", "second")]), ("step", "third")
+    )
+    await form().write(writer)
+    body = bytes(buf)
+    assert body.index(b"first") < body.index(b"second") < body.index(b"third")
 
 
 def test_invalid_formdata_params2() -> None:
