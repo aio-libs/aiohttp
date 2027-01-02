@@ -442,6 +442,89 @@ class TestNormalizePathMiddleware:
         assert head.startswith("HTTP/1.1 308 ")
         assert "\r\nLocation: /google.com/\r\n" in head
 
+    @pytest.mark.parametrize("encoded_slash", ["%2F", "%2f"])
+    @pytest.mark.parametrize("merge_slashes", [False, True])
+    async def test_append_slash_with_trailing_encoded_slash(
+        self, encoded_slash: str, merge_slashes: bool, aiohttp_client: AiohttpClient
+    ) -> None:
+        async def handler(request: web.Request) -> web.Response:
+            return web.Response(text=request.match_info["item"])
+
+        app = web.Application(
+            middlewares=[
+                web.normalize_path_middleware(
+                    append_slash=True, merge_slashes=merge_slashes
+                )
+            ]
+        )
+        app.router.add_get("/items/{item}/", handler)
+        client = await aiohttp_client(app)
+
+        req_path = (
+            f"/items//foo{encoded_slash}?a=1"
+            if merge_slashes
+            else f"/items/foo{encoded_slash}?a=1"
+        )
+        resp = await client.get(URL(req_path, encoded=True), allow_redirects=False)
+        assert resp.status == 308
+        assert resp.headers["Location"] == "/items/foo%2F/?a=1"
+
+        resp = await client.get(URL(req_path, encoded=True))
+        assert resp.status == 200
+        assert await resp.text() == "foo/"
+
+    @pytest.mark.parametrize("encoded_slash", ["%2F", "%2f"])
+    @pytest.mark.parametrize("merge_slashes", [False, True])
+    async def test_remove_slash_does_not_corrupt_trailing_encoded_slash(
+        self, encoded_slash: str, merge_slashes: bool, aiohttp_client: AiohttpClient
+    ) -> None:
+        async def handler(request: web.Request) -> NoReturn:
+            assert False
+
+        app = web.Application(
+            middlewares=[
+                web.normalize_path_middleware(
+                    append_slash=False, remove_slash=True, merge_slashes=merge_slashes
+                )
+            ]
+        )
+        app.router.add_get("/items/{item:[a-z0-9%]+}", handler)
+        client = await aiohttp_client(app)
+
+        # Trailing %2F is not a literal slash; slicing raw_path[:-1] would
+        # corrupt %2F into %2 (re-encoded as %252) and redirect wrongly.
+        resp = await client.get(
+            URL(f"/items/foo{encoded_slash}", encoded=True),
+            allow_redirects=False,
+        )
+        assert resp.status == 404
+
+    @pytest.mark.parametrize("encoded_slash", ["%2F", "%2f"])
+    async def test_remove_slash_after_encoded_slash(
+        self, encoded_slash: str, aiohttp_client: AiohttpClient
+    ) -> None:
+        async def handler(request: web.Request) -> web.Response:
+            return web.Response(text=request.match_info["item"])
+
+        app = web.Application(
+            middlewares=[
+                web.normalize_path_middleware(
+                    append_slash=False, remove_slash=True, merge_slashes=False
+                )
+            ]
+        )
+        app.router.add_get("/items/{item}", handler)
+        client = await aiohttp_client(app)
+
+        url = URL(f"/items/foo{encoded_slash}/", encoded=True)
+        resp = await client.get(url, allow_redirects=False)
+        assert resp.status == 308
+        assert resp.headers["Location"] == "/items/foo%2F"
+
+        resp = await client.get(url)
+        assert resp.status == 200
+        assert await resp.text() == "foo/"
+
 
 async def test_normalize_path_skips_parser_error(
     aiohttp_server: AiohttpServer,
