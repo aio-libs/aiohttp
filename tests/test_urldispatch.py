@@ -1,11 +1,14 @@
+import inspect
 import pathlib
 import platform
 import re
+import warnings
 from collections.abc import (
     Awaitable,
     Callable,
     Container,
     Iterable,
+    Iterator,
     Mapping,
     MutableMapping,
     Sized,
@@ -23,6 +26,7 @@ from aiohttp.test_utils import make_mocked_request
 from aiohttp.web_urldispatcher import (
     PATH_SEP,
     Domain,
+    DynamicResource,
     MaskDomain,
     SystemRoute,
     _default_expect_handler,
@@ -352,6 +356,188 @@ def test_double_add_url_with_the_same_name(router: web.UrlDispatcher) -> None:
     with pytest.raises(ValueError) as ctx:
         router.add_route("GET", "/get_other", handler2, name="name")
     assert str(ctx.value).startswith("Duplicate 'name', already handled by")
+
+
+def test_warn_on_non_consecutive_duplicate_resource(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler)
+    router.add_route("GET", "/other", handler)
+
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/path'"):
+        router.add_route("POST", "/path", handler)
+
+
+def test_warn_on_duplicate_resource_with_different_name(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler, name="first")
+
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/path'"):
+        router.add_route("POST", "/path", handler, name="second")
+
+
+def test_no_warn_on_consecutive_duplicate_resource(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        router.add_route("GET", "/path", handler)
+        router.add_route("POST", "/path", handler)
+    assert len(list(router.resources())) == 1
+
+
+def test_no_warn_on_distinct_dynamic_resources_with_same_prefix(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        router.add_route("GET", "/api/{customer}/show_1", handler)
+        router.add_route("GET", "/api/{customer}/show_2", handler)
+    with pytest.warns(
+        UserWarning, match="Duplicate resource for path '/api/{customer}/show_1'"
+    ):
+        router.add_route("POST", "/api/{customer}/show_1", handler)
+
+
+def test_duplicate_name_error_not_masked_by_duplicate_resource_warning(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler, name="name")
+    router.add_route("GET", "/other", handler)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="Duplicate 'name'"):
+            router.add_route("POST", "/path", handler, name="name")
+
+
+def test_duplicate_resource_warning_points_at_shortcut_caller(
+    router: web.UrlDispatcher,
+) -> None:
+    handler = make_handler()
+    router.add_route("GET", "/path", handler)
+    router.add_route("GET", "/other", handler)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        expected_lineno = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
+        router.add_post("/path", handler)
+
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+    assert caught[0].lineno == expected_lineno
+
+
+def test_duplicate_resource_warning_points_at_route_table_caller(
+    app: web.Application,
+) -> None:
+    handler = make_handler()
+    app.router.add_route("GET", "/path", handler)
+    app.router.add_route("GET", "/other", handler)
+    routes = web.RouteTableDef()
+    routes.post("/path")(handler)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        expected_lineno = inspect.currentframe().f_lineno + 1  # type: ignore[union-attr]
+        app.add_routes(routes)
+
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+    assert caught[0].lineno == expected_lineno
+
+
+def test_add_subapp_after_pre_freeze_with_empty_path(app: web.Application) -> None:
+    handler = make_handler()
+    subapp = web.Application()
+    subapp.router.add_get("", handler)
+    # Freezing rewrites the empty path to "/", which must not break
+    # mounting the (not yet frozen) subapp afterwards.
+    subapp.pre_freeze()
+
+    app.add_subapp("/sub", subapp)
+
+    assert [resource.canonical for resource in subapp.router.resources()] == ["/sub/"]
+
+
+def test_add_subapp_with_duplicate_resources(app: web.Application) -> None:
+    handler = make_handler()
+    subapp = web.Application()
+    subapp.router.add_get("/path", handler, name="first")
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/path'"):
+        subapp.router.add_post("/path", handler, name="second")
+
+    app.add_subapp("/sub", subapp)
+
+    assert [resource.canonical for resource in subapp.router.resources()] == [
+        "/sub/path",
+        "/sub/path",
+    ]
+
+
+def test_no_warn_on_resource_after_prefixed_dynamic_resource(
+    router: web.UrlDispatcher,
+) -> None:
+    resource = DynamicResource("/{id}", name="versioned")
+    resource.add_prefix("/v1")
+    router.register_resource(resource)
+    assert resource.raw_match("/v1/{id}")
+    assert not resource.raw_match("/{id}")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        router.add_resource("/{id}", name="plain")
+    with pytest.warns(UserWarning, match=r"Duplicate resource for path '/v1/\{id\}'"):
+        router.add_resource("/v1/{id}", name="versioned-copy")
+
+
+def test_warn_on_duplicate_of_custom_resource(
+    router: web.UrlDispatcher,
+) -> None:
+    class CustomResource(web.AbstractResource):
+        def __init__(self, path: str, *, name: str | None = None) -> None:
+            super().__init__(name=name)
+            self._path = path
+
+        @property
+        def canonical(self) -> str:
+            return self._path
+
+        def url_for(self, **kwargs: str) -> URL:
+            return URL.build(path=self._path)
+
+        async def resolve(
+            self, request: web.Request
+        ) -> tuple[web.UrlMappingMatchInfo | None, set[str]]:
+            return None, set()
+
+        def add_prefix(self, prefix: str) -> None:
+            self._path = prefix + self._path
+
+        def get_info(self) -> dict[str, str]:  # type: ignore[override]
+            return {"path": self._path}
+
+        def raw_match(self, path: str) -> bool:
+            return path == self._path
+
+        def __len__(self) -> int:
+            return 0
+
+        def __iter__(self) -> Iterator[web.AbstractRoute]:
+            return iter(())
+
+    resource = CustomResource("/custom", name="custom")
+    router.register_resource(resource)
+    router.add_resource("/other")
+
+    with pytest.warns(UserWarning, match="Duplicate resource for path '/custom'"):
+        router.add_resource("/custom", name="custom-copy")
 
 
 def test_route_plain(router: web.UrlDispatcher) -> None:
