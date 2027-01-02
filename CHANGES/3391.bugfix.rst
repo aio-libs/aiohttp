@@ -1,0 +1,1 @@
+Fixed WebSocketResponse.send_str, WebSocketResponse.send_bytes, WebSocketResponse.send_frame, WebSocketResponse.ping and WebSocketResponse.pong silently writing frames after the peer had closed the connection; they now raise aiohttp.ClientConnectionResetError when the connection is closing, as already documented -- by :user:`vinod-codes`.
