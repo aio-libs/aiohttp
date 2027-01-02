@@ -179,17 +179,16 @@ jobs:
     needs:
     - build-pure-python-dists
     steps:
-    - name: Retrieve the sdist and unpack it into the workspace
-      uses: re-actors/checkout-python-sdist@release/v3
-      with:
-        source-tarball-name: >-
-          ${{ needs.build-pure-python-dists.outputs.sdist-filename }}
-        workflow-artifact-name: dist-pure
-    - name: Download the sdist artifact for the twine check
+    - name: Download distribution packages
       uses: actions/download-artifact@v8
       with:
         name: dist-pure
         path: dist/
+    - name: Unpack the sdist into the workspace
+      run: tar -xzf "$SDIST_PATH" --strip-components=1
+      env:
+        SDIST_PATH: >-
+          dist/${{ needs.build-pure-python-dists.outputs.sdist-filename }}
     - name: Setup Python
       uses: actions/setup-python@v7.1.0
       with:
@@ -517,17 +516,16 @@ jobs:
     steps:
     - name: Checkout project
       uses: actions/checkout@v7  # despite sdist, codspeed needs Git
-    - name: Retrieve the sdist and unpack it into the workspace
-      uses: re-actors/checkout-python-sdist@release/v3
-      with:
-        source-tarball-name: >-
-          ${{ needs.build-pure-python-dists.outputs.sdist-filename }}
-        workflow-artifact-name: dist-pure
-    - name: Download the source distribution
+    - name: Download distribution packages
       uses: actions/download-artifact@v8
       with:
         name: dist-pure
         path: dist/
+    - name: Unpack the sdist into the workspace
+      run: tar -xzf "$SDIST_PATH" --strip-components=1
+      env:
+        SDIST_PATH: >-
+          dist/${{ needs.build-pure-python-dists.outputs.sdist-filename }}
     - name: Setup Python 3.13.18
       id: python-install
       uses: actions/setup-python@v7.1.0
