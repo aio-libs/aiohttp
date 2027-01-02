@@ -1470,8 +1470,6 @@ class TestShutdown:
             nonlocal t
             t = asyncio.create_task(test())
             yield
-            # Nothing orders the client's handling of the close before this
-            # point. wait_for() cancels (and awaits) the client on timeout.
             await asyncio.wait_for(t, timeout=3)
 
         def on_ready(*args: Any, **kwargs: Any) -> None:
