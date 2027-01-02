@@ -24,6 +24,7 @@ from aiohttp.web_urldispatcher import (
     PATH_SEP,
     Domain,
     MaskDomain,
+    MatchInfoError,
     SystemRoute,
     _default_expect_handler,
 )
@@ -1518,3 +1519,430 @@ async def test_prefixed_subapp_root_route(app: web.Application) -> None:
     assert match_info.route.handler is handler
     match_info = await app.router.resolve(make_mocked_request("GET", "/s"))
     assert "<MatchInfoError 404: Not Found>" == repr(match_info)
+
+
+async def resolve_linear_reference(
+    router: web.UrlDispatcher, request: web.Request
+) -> web.UrlMappingMatchInfo:
+    allowed_methods: set[str] = set()
+    url_part = request.rel_url.path_safe
+    while url_part:
+        for candidate in router._resource_index.get(url_part, ()):
+            match_dict, allowed = await candidate.resolve(request)
+            if match_dict is not None:
+                return match_dict
+            else:
+                allowed_methods |= allowed
+        if url_part == "/":
+            break
+        else:
+            url_part = url_part.rpartition("/")[0] or "/"
+    if allowed_methods:
+        return MatchInfoError(web.HTTPMethodNotAllowed(request.method, allowed_methods))
+    else:
+        return MatchInfoError(router.HTTP_NOT_FOUND)
+
+
+async def test_dynamic_bucket_trie_avoids_linear_scan(
+    router: web.UrlDispatcher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    route_count = 40
+    for index in range(route_count):
+        router.add_route("GET", f"/api/{{customer}}/show_{index}", make_handler())
+    target_handler = make_handler()
+    router.add_route("GET", "/api/{customer}/update", target_handler)
+    balanced_handler = make_handler()
+    router.add_route("GET", "/api/{customer:(?:foo|bar)}/balanced", balanced_handler)
+    router.freeze()
+    original_match = web.DynamicResource._match
+    match_calls = 0
+
+    def counting_match(
+        resource: web.DynamicResource, path: str
+    ) -> dict[str, str] | None:
+        nonlocal match_calls
+        match_calls += 1
+        return original_match(resource, path)
+
+    monkeypatch.setattr(web.DynamicResource, "_match", counting_match)
+
+    hit_info = await router.resolve(make_mocked_request("GET", "/api/alice/update"))
+    hit_calls = match_calls
+    match_calls = 0
+    balanced_info = await router.resolve(
+        make_mocked_request("GET", "/api/foo/balanced")
+    )
+    balanced_calls = match_calls
+    match_calls = 0
+    miss_info = await router.resolve(make_mocked_request("GET", "/api/alice/missing"))
+    miss_calls = match_calls
+
+    assert hit_info.route.handler is target_handler, "expected update handler"
+    assert dict(hit_info) == {"customer": "alice"}, "expected parsed customer param"
+    assert hit_calls == 1, f"expected 1 regex match via trie, got {hit_calls}"
+    assert balanced_info.route.handler is balanced_handler, "expected balanced handler"
+    assert dict(balanced_info) == {"customer": "foo"}, "expected balanced group param"
+    assert (
+        balanced_calls == 1
+    ), f"expected 1 regex match for balanced group, got {balanced_calls}"
+    assert miss_info.http_exception is not None, "expected 404 on unknown route"
+    assert miss_info.http_exception.status == 404, "expected 404 status"
+    assert miss_calls == 0, f"expected 0 regex matches on trie miss, got {miss_calls}"
+
+
+async def test_subapp_dynamic_bucket_trie_avoids_linear_scan(
+    app: web.Application,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    route_count = 30
+    leaf_app = web.Application()
+    for index in range(route_count):
+        leaf_app.router.add_route(
+            "GET", f"/{{owner}}/{{repo}}/action_{index}", make_handler()
+        )
+    target_handler = make_handler()
+    leaf_app.router.add_route("GET", "/{owner}/{repo}/reviews", target_handler)
+    fallback_handler = make_handler()
+    leaf_app.router.add_route("GET", "/{owner}/{repo}/blob/{tail:.*}", fallback_handler)
+    middle_app = web.Application()
+    middle_app.add_subapp("/repos", leaf_app)
+    app.add_subapp("/v1", middle_app)
+    app.freeze()
+    original_match = web.DynamicResource._match
+    match_calls = 0
+
+    def counting_match(
+        resource: web.DynamicResource, path: str
+    ) -> dict[str, str] | None:
+        nonlocal match_calls
+        match_calls += 1
+        return original_match(resource, path)
+
+    monkeypatch.setattr(web.DynamicResource, "_match", counting_match)
+
+    review_info = await app.router.resolve(
+        make_mocked_request("GET", "/v1/repos/octo/gym/reviews")
+    )
+    review_calls = match_calls
+    match_calls = 0
+    blob_info = await app.router.resolve(
+        make_mocked_request("GET", "/v1/repos/octo/gym/blob/a/b/c")
+    )
+    blob_calls = match_calls
+
+    assert review_info.route.handler is target_handler, "expected reviews handler"
+    assert dict(review_info) == {"owner": "octo", "repo": "gym"}, "expected repo params"
+    assert (
+        review_calls == 1
+    ), f"expected 1 regex match before fallback, got {review_calls}"
+    assert blob_info.route.handler is fallback_handler, "expected fallback handler"
+    assert dict(blob_info) == {
+        "owner": "octo",
+        "repo": "gym",
+        "tail": "a/b/c",
+    }, "expected slash-spanning tail param"
+    assert blob_calls == 1, f"expected 1 fallback regex match, got {blob_calls}"
+
+
+@pytest.mark.parametrize(
+    ("routes", "method", "path"),
+    [
+        pytest.param(
+            [
+                ("GET", "/api/{a}/items"),
+                ("GET", "/api/{a}/{b}"),
+                ("POST", "/api/{a}/{b}"),
+            ],
+            "GET",
+            "/api/1/items",
+            id="literal_before_wildcard_same_method",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/{b}"),
+                ("GET", "/api/{a}/items"),
+            ],
+            "GET",
+            "/api/1/items",
+            id="wildcard_before_literal_preserves_order",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/items"),
+                ("POST", "/api/{a}/{b}"),
+                ("PUT", "/api/{a}/{tail:.*}"),
+            ],
+            "DELETE",
+            "/api/1/items",
+            id="branch_plus_fallback_405_union",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/{b}/end"),
+                ("GET", "/api/{a}/mid/end"),
+                ("GET", "/api/{a}/mid/other"),
+                ("POST", "/api/{a}/{b}/deep/x"),
+            ],
+            "GET",
+            "/api/1/mid/missing",
+            id="branch_collect_returns_404_when_subtrees_miss",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/{b}/end"),
+                ("GET", "/api/{a}/mid/end"),
+                ("GET", "/api/{a}/mid/other"),
+                ("POST", "/api/{a}/{b}/deep/x"),
+            ],
+            "GET",
+            "/api/1/mid",
+            id="branch_collect_stops_at_intermediate_node_without_entries",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/{b}/leaf"),
+                ("GET", "/api/{a}/mid/{c}"),
+                ("POST", "/api/{a}/mid/leaf"),
+                ("PUT", "/api/{a}/{b}/leaf"),
+            ],
+            "DELETE",
+            "/api/1/mid/leaf",
+            id="nested_branch_405_union_in_order",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{id:\\d+}"),
+                ("POST", "/api/{slug:[a-z-]+}"),
+                ("PUT", "/api/{name}"),
+            ],
+            "DELETE",
+            "/api/42",
+            id="same_node_multiple_regex_405_union",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{tail:.*}"),
+                ("GET", "/api/{a}/items"),
+                ("GET", "/api/{a}/other"),
+            ],
+            "GET",
+            "/api/1/items",
+            id="fallback_before_trie_wins_first",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/items"),
+                ("GET", "/api/{a}/other"),
+                ("POST", "/api/{tail:.*}"),
+            ],
+            "POST",
+            "/api/1/items",
+            id="trie_wrong_method_falls_through_to_fallback",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/items"),
+                ("GET", "/api/{a}/other"),
+                ("GET", "/api/{tail:.*}"),
+            ],
+            "GET",
+            "/api",
+            id="exact_prefix_length_hits_fallback",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/items"),
+                ("GET", "/api/{a}/other"),
+                ("GET", "/api"),
+            ],
+            "GET",
+            "/api",
+            id="exact_prefix_length_hits_plain_in_trie",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/items"),
+                ("GET", "/api/{a}/other"),
+                ("GET", "/api"),
+                ("POST", "/api/{tail:.*}"),
+            ],
+            "DELETE",
+            "/api",
+            id="exact_prefix_length_combines_root_matches_and_fallback",
+        ),
+        pytest.param(
+            [
+                ("GET", "/api/{a}/items"),
+                ("GET", "/api/{a}/other"),
+            ],
+            "GET",
+            "/api",
+            id="exact_prefix_length_404_when_no_root_match",
+        ),
+        pytest.param(
+            [
+                ("GET", "/{a:foo)|(bar}/x"),
+                ("GET", "/{p}/{q}"),
+                ("GET", "/{p}/other"),
+            ],
+            "GET",
+            "/foo",
+            id="unbalanced_paren_regex_falls_back_to_linear_scan",
+        ),
+        pytest.param(
+            [
+                ("GET", "/{a:(?:x))|(y}/z"),
+                ("GET", "/{p}/{q}"),
+                ("GET", "/{p}/other"),
+            ],
+            "GET",
+            "/x",
+            id="nested_unbalanced_paren_regex_falls_back",
+        ),
+        pytest.param(
+            [
+                ("GET", "/{a:foo(bar}/x/{b:baz)}"),
+                ("GET", "/{p}/{q}"),
+                ("GET", "/{p}/other"),
+            ],
+            "GET",
+            "/foobar/x/baz",
+            id="cross_placeholder_unclosed_paren_falls_back",
+        ),
+    ],
+)
+async def test_bucket_trie_matches_linear_oracle(
+    router: web.UrlDispatcher,
+    routes: list[tuple[str, str]],
+    method: str,
+    path: str,
+) -> None:
+    for route_method, route_path in routes:
+        router.add_route(route_method, route_path, make_handler())
+    router.freeze()
+    request = make_mocked_request(method, path)
+
+    actual = await router.resolve(request)
+    expected = await resolve_linear_reference(router, request)
+
+    assert type(actual) is type(expected), "expected identical match info type"
+    assert dict(actual) == dict(expected), "expected identical match params"
+    if expected.http_exception is not None:
+        assert actual.http_exception is not None, "expected http exception"
+        assert (
+            actual.http_exception.status == expected.http_exception.status
+        ), "expected identical error status"
+        if isinstance(expected.http_exception, web.HTTPMethodNotAllowed):
+            assert isinstance(
+                actual.http_exception, web.HTTPMethodNotAllowed
+            ), "expected 405 error"
+            assert (
+                actual.http_exception.allowed_methods
+                == expected.http_exception.allowed_methods
+            ), "expected identical allowed methods"
+        else:
+            assert not isinstance(
+                actual.http_exception, web.HTTPMethodNotAllowed
+            ), "expected non-405 error"
+    else:
+        assert actual.route is expected.route, "expected identical winning route"
+
+
+async def test_bucket_trie_handles_special_segments_and_linear_buckets(
+    router: web.UrlDispatcher,
+) -> None:
+    file_handler = make_handler()
+    empty_seg_handler = make_handler()
+    slash_handler = make_handler()
+    multi_re_handler = make_handler()
+    root_empty_handler = make_handler()
+    router.add_route("GET", "/{name}.html", file_handler)
+    router.add_route("GET", "/api//{item}", empty_seg_handler)
+    router.add_route("GET", "/api/{item}/", slash_handler)
+    router.add_route("POST", r"/multi/{a:.*}/{b:\d+}", multi_re_handler)
+    router.add_route("PUT", r"/multi/{c:.+}", make_handler())
+    router.add_route("GET", "", root_empty_handler)
+
+    pre_freeze_info = await router.resolve(make_mocked_request("GET", "/index.html"))
+    pre_multi_405 = await router.resolve(make_mocked_request("DELETE", "/multi/x/9"))
+    pre_multi_hit = await router.resolve(make_mocked_request("POST", "/multi/x/9"))
+    pre_multi_404 = await router.resolve(make_mocked_request("GET", "/multi"))
+    star_info = await router.resolve(make_mocked_request("OPTIONS", "*"))
+    router.freeze()
+    post_root_info = await router.resolve(make_mocked_request("GET", "/"))
+    empty_seg_info = await router.resolve(make_mocked_request("GET", "/api//val"))
+    slash_info = await router.resolve(make_mocked_request("GET", "/api/val/"))
+
+    assert pre_freeze_info.route.handler is file_handler, "expected partial segment hit"
+    assert dict(pre_freeze_info) == {"name": "index"}, "expected file stem param"
+    assert isinstance(
+        pre_multi_405.http_exception, web.HTTPMethodNotAllowed
+    ), "expected 405 on linear bucket"
+    assert pre_multi_405.http_exception.allowed_methods == {
+        "POST",
+        "PUT",
+    }, "expected allowed methods merged across linear bucket"
+    assert pre_multi_hit.route.handler is multi_re_handler, "expected multi-re hit"
+    assert pre_multi_404.http_exception is not None, "expected 404 on linear miss"
+    assert pre_multi_404.http_exception.status == 404, "expected 404 status"
+    assert star_info.http_exception is not None, "expected 404 on asterisk target"
+    assert star_info.http_exception.status == 404, "expected 404 status for asterisk"
+    assert post_root_info.route.handler is root_empty_handler, "expected frozen root"
+    assert empty_seg_info.route.handler is empty_seg_handler, "expected double slash"
+    assert slash_info.route.handler is slash_handler, "expected trailing slash hit"
+
+
+async def test_bucket_index_updates_across_unindex_and_cross_bucket_405(
+    router: web.UrlDispatcher,
+) -> None:
+    first_handler = make_handler()
+    second_handler = make_handler()
+    third_handler = make_handler()
+    first = router.add_resource("/items/{id}/a")
+    first.add_route("GET", first_handler)
+    second = router.add_resource("/items/{id}/b")
+    second.add_route("GET", second_handler)
+    third = router.add_resource("/items/{id}/c")
+    third.add_route("GET", third_handler)
+    router.add_route("GET", "/shared/exact", make_handler())
+    router.add_route("POST", "/shared/{slug}", make_handler())
+    router.add_route("PUT", "/shared/{slug}/extra", make_handler())
+
+    three_info = await router.resolve(make_mocked_request("GET", "/items/1/c"))
+    router.unindex_resource(third)
+    two_info = await router.resolve(make_mocked_request("GET", "/items/1/b"))
+    router.unindex_resource(second)
+    one_info = await router.resolve(make_mocked_request("GET", "/items/1/a"))
+    router.unindex_resource(first)
+    empty_info = await router.resolve(make_mocked_request("GET", "/items/1/a"))
+    cross_405 = await router.resolve(make_mocked_request("DELETE", "/shared/exact"))
+
+    assert three_info.route.handler is third_handler, "expected 3-route bucket hit"
+    assert two_info.route.handler is second_handler, "expected 2-route bucket hit"
+    assert one_info.route.handler is first_handler, "expected 1-route bucket hit"
+    assert empty_info.http_exception is not None, "expected 404 after removing all"
+    assert empty_info.http_exception.status == 404, "expected 404 status"
+    assert isinstance(
+        cross_405.http_exception, web.HTTPMethodNotAllowed
+    ), "expected 405 across exact and dynamic buckets"
+    assert cross_405.http_exception.allowed_methods == {
+        "GET",
+        "POST",
+    }, "expected merged cross-bucket allowed methods"
+
+
+async def test_bucket_trie_deep_branching_routes_do_not_recurse(
+    router: web.UrlDispatcher,
+) -> None:
+    depth = 1100
+    deep_handler = make_handler()
+    router.add_route("GET", "/{root}/" + "a/" * depth + "end", deep_handler)
+    for k in range(depth):
+        router.add_route("GET", "/{root}/" + "a/" * k + "{other}", make_handler())
+
+    info = await router.resolve(
+        make_mocked_request("GET", "/v/" + "a/" * depth + "end")
+    )
+    assert info.route.handler is deep_handler
+    assert dict(info) == {"root": "v"}

@@ -70,6 +70,38 @@ HTTP_METHOD_RE: Final[Pattern[str]] = re.compile(
 ROUTE_RE: Final[Pattern[str]] = re.compile(
     r"(\{[_a-zA-Z][^{}]*(?:\{[^{}]*\}[^{}]*)*\})"
 )
+# Matches custom regexes provably unable to match '/'.
+_SAFE_SEGMENT_RE: Final[Pattern[str]] = re.compile(
+    r"^(?:"
+    r"\[\^(?:/|\{\}/|/\{\})\]"
+    r"|\[(?:\\(?:d|w|s|[-._,:;+])"
+    r"|[0-9A-Za-z_](?:-[0-9A-Za-z_])?"
+    r"|[,.:;@!~=+]|(?<=\[)-|-(?=\]))++\]"
+    r"|\\(?:d|w|s|[-._,:;+])"
+    r"|[0-9A-Za-z_\-,:;@!~=+*?{}|^$)]"
+    r"|\((?:\?:)?(?!\?)"
+    r")*+$"
+)
+
+
+def _is_safe_segment_re(pattern: str) -> bool:
+    """Return True when pattern is provably slash-free and paren-balanced."""
+    if _SAFE_SEGMENT_RE.fullmatch(pattern) is None:
+        return False
+    # Strings matching _SAFE_SEGMENT_RE cannot escape '(' or ')' or put them
+    # inside [...], so tracking raw depth guarantees the group cannot break out
+    # of (?P<var>...).
+    depth = 0
+    for ch in pattern:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
 PATH_SEP: Final[str] = re.escape("/")
 
 IS_WINDOWS: Final[bool] = platform.system() == "Windows"
@@ -410,17 +442,26 @@ class DynamicResource(Resource):
         self._orig_path = path
         pattern = ""
         formatter = ""
+        segments: list[str | None] | None = []
+        cur_literal: str | None = ""
+        started = False
         for part in ROUTE_RE.split(path):
             match = self.DYN.fullmatch(part)
             if match:
                 pattern += "(?P<{}>{})".format(match.group("var"), self.GOOD)
                 formatter += "{" + match.group("var") + "}"
+                cur_literal = None
                 continue
 
             match = self.DYN_WITH_RE.fullmatch(part)
             if match:
                 pattern += "(?P<{var}>{re})".format(**match.groupdict())
                 formatter += "{" + match.group("var") + "}"
+                if segments is not None:
+                    if _is_safe_segment_re(match.group("re")):
+                        cur_literal = None
+                    else:
+                        segments = None
                 continue
 
             if "{" in part or "}" in part:
@@ -429,6 +470,14 @@ class DynamicResource(Resource):
             part = _requote_path(part)
             formatter += part
             pattern += re.escape(part)
+            if segments is not None and "/" in part:
+                pieces = part.split("/")
+                if not started:
+                    started = True
+                else:
+                    segments.append(None)
+                segments.extend(pieces[1:-1])
+                cur_literal = pieces[-1]
 
         try:
             compiled = re.compile(pattern)
@@ -438,6 +487,11 @@ class DynamicResource(Resource):
         assert formatter.startswith("/")
         self._pattern = compiled
         self._formatter = formatter
+        if segments is not None:
+            segments.append(cur_literal)
+            self._segments: tuple[str | None, ...] | None = tuple(segments)
+        else:
+            self._segments = None
 
     @property
     def canonical(self) -> str:
@@ -449,6 +503,8 @@ class DynamicResource(Resource):
         assert len(prefix) > 1
         self._pattern = re.compile(re.escape(prefix) + self._pattern.pattern)
         self._formatter = prefix + self._formatter
+        if self._segments is not None:
+            self._segments = tuple(prefix.split("/")[1:]) + self._segments
 
     def _match(self, path: str) -> dict[str, str] | None:
         match = self._pattern.fullmatch(path)
@@ -981,6 +1037,159 @@ class RoutesView(Sized, Iterable[AbstractRoute], Container[AbstractRoute]):
         return route in self._routes
 
 
+_BucketEntry = tuple[int, AbstractResource]
+
+
+def _entry_order(entry: _BucketEntry) -> int:
+    return entry[0]
+
+
+class _TrieNode:
+    __slots__ = ("literals", "wildcard", "entries", "resources")
+
+    def __init__(self) -> None:
+        self.literals: dict[str, _TrieNode] | None = None
+        self.wildcard: _TrieNode | None = None
+        self.entries: list[_BucketEntry] | None = None
+        self.resources: list[AbstractResource] | None = None
+
+
+class _LinearBucket:
+    __slots__ = ("_resources",)
+
+    def __init__(self, resources: list[AbstractResource]) -> None:
+        self._resources = resources
+
+    async def resolve(self, request: Request) -> _Resolve:
+        allowed_methods: set[str] | None = None
+        for candidate in self._resources:
+            match_dict, allowed = await candidate.resolve(request)
+            if match_dict is not None:
+                return match_dict, allowed
+            if allowed:
+                if allowed_methods is None:
+                    allowed_methods = set(allowed)
+                else:
+                    allowed_methods |= allowed
+        return None, allowed_methods if allowed_methods is not None else set()
+
+
+class _BucketIndex:
+    __slots__ = (
+        "_prefix_len",
+        "_prefix_offset",
+        "_root",
+        "_fallback_entries",
+        "_fallback_resources",
+        "_all_resources",
+    )
+
+    def __init__(
+        self,
+        key: str,
+        root: _TrieNode,
+        fallback: tuple[_BucketEntry, ...],
+        all_resources: list[AbstractResource],
+    ) -> None:
+        if key == "/":
+            self._prefix_len = 0
+            self._prefix_offset = 1
+        else:
+            self._prefix_len = len(key)
+            self._prefix_offset = len(key) + 1
+        self._root = root
+        self._fallback_entries = fallback
+        self._fallback_resources: tuple[AbstractResource, ...] = tuple(
+            resource for _, resource in fallback
+        )
+        self._all_resources = all_resources
+
+    def _collect(
+        self,
+        first: _TrieNode,
+        second: _TrieNode,
+        path_segs: list[str],
+        start_idx: int,
+        out: list[_BucketEntry],
+    ) -> None:
+        n = len(path_segs)
+        stack: list[tuple[_TrieNode, int]] = [(second, start_idx), (first, start_idx)]
+        while stack:
+            node, idx = stack.pop()
+            while idx < n:
+                seg = path_segs[idx]
+                literals = node.literals
+                lit_child = literals.get(seg) if literals is not None else None
+                wild_child = node.wildcard
+                if lit_child is not None and wild_child is not None:
+                    stack.append((wild_child, idx + 1))
+                    node = lit_child
+                    idx += 1
+                else:
+                    next_node = lit_child if lit_child is not None else wild_child
+                    if next_node is None:
+                        break
+                    node = next_node
+                    idx += 1
+            else:
+                if node.entries is not None:
+                    out.extend(node.entries)
+
+    def lookup(
+        self, path: str
+    ) -> list[AbstractResource] | tuple[AbstractResource, ...]:
+        node = self._root
+        if len(path) > self._prefix_len:
+            path_segs = path[self._prefix_offset :].split("/")
+            n = len(path_segs)
+            idx = 0
+            while idx < n:
+                seg = path_segs[idx]
+                literals = node.literals
+                lit_child = literals.get(seg) if literals is not None else None
+                wild_child = node.wildcard
+                if lit_child is not None and wild_child is not None:
+                    entries: list[_BucketEntry] = []
+                    self._collect(lit_child, wild_child, path_segs, idx + 1, entries)
+                    if self._fallback_entries:
+                        entries.extend(self._fallback_entries)
+                    if len(entries) > 1:
+                        entries.sort(key=_entry_order)
+                    return [resource for _, resource in entries]
+                next_node = lit_child if lit_child is not None else wild_child
+                if next_node is None:
+                    return self._fallback_resources
+                node = next_node
+                idx += 1
+        if not self._fallback_entries:
+            return node.resources if node.resources is not None else ()
+        if node.entries is None:
+            return self._fallback_resources
+        combined = [*node.entries, *self._fallback_entries]
+        combined.sort(key=_entry_order)
+        return [resource for _, resource in combined]
+
+    async def resolve(self, request: Request) -> _Resolve:
+        path = request.rel_url.path_safe
+        candidates: Iterable[AbstractResource] = (
+            self.lookup(path) if path.startswith("/") else self._all_resources
+        )
+        allowed_methods: set[str] | None = None
+        for candidate in candidates:
+            match_dict, allowed = await candidate.resolve(request)
+            if match_dict is not None:
+                return match_dict, allowed
+            if allowed:
+                if allowed_methods is None:
+                    allowed_methods = set(allowed)
+                else:
+                    allowed_methods |= allowed
+        return None, allowed_methods if allowed_methods is not None else set()
+
+
+_ResolveEntry = AbstractResource | _LinearBucket | _BucketIndex
+
+
 class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
     NAME_SPLIT_RE = re.compile(r"[.:-]")
     HTTP_NOT_FOUND = HTTPNotFound()
@@ -990,11 +1199,12 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         self._resources: list[AbstractResource] = []
         self._named_resources: dict[str, AbstractResource] = {}
         self._resource_index: dict[str, list[AbstractResource]] = {}
+        self._resolve_index: dict[str, _ResolveEntry] = {}
+        self._dirty_buckets: set[str] = set()
         self._matched_sub_app_resources: list[MatchedSubAppResource] = []
 
     async def resolve(self, request: Request) -> UrlMappingMatchInfo:
-        resource_index = self._resource_index
-        allowed_methods: set[str] = set()
+        allowed_methods: set[str] | None = None
 
         # MatchedSubAppResource is primarily used to match on domain names
         # (though custom rules could match on other things). This means that
@@ -1004,26 +1214,35 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         #
         # For most cases we do not expect there to be many of these since
         # currently they are only added by `.add_domain()`.
-        for resource in self._matched_sub_app_resources:
-            match_dict, allowed = await resource.resolve(request)
-            if match_dict is not None:
-                return match_dict
-            else:
+        if self._matched_sub_app_resources:
+            allowed_methods = set()
+            for resource in self._matched_sub_app_resources:
+                match_dict, allowed = await resource.resolve(request)
+                if match_dict is not None:
+                    return match_dict
                 allowed_methods |= allowed
+
+        if self._dirty_buckets:
+            self._rebuild_dirty_buckets()
 
         # Walk the url parts looking for candidates. We walk the url backwards
         # to ensure the most explicit match is found first. If there are multiple
         # candidates for a given url part because there are multiple resources
-        # registered for the same canonical path, we resolve them in a linear
-        # fashion to ensure registration order is respected.
+        # registered for the same canonical path, we resolve them in registration
+        # order (using a segment trie when indexable).
+        resolve_index = self._resolve_index
         url_part = request.rel_url.path_safe
         while url_part:
-            for candidate in resource_index.get(url_part, ()):
-                match_dict, allowed = await candidate.resolve(request)
+            entry = resolve_index.get(url_part)
+            if entry is not None:
+                match_dict, allowed = await entry.resolve(request)
                 if match_dict is not None:
                     return match_dict
-                else:
-                    allowed_methods |= allowed
+                if allowed:
+                    if allowed_methods is None:
+                        allowed_methods = set(allowed)
+                    else:
+                        allowed_methods |= allowed
             if url_part == "/":
                 break
             url_part = url_part.rpartition("/")[0] or "/"
@@ -1104,18 +1323,85 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
             index_key = index_key.partition("{")[0].rpartition("/")[0]
         return index_key.rstrip("/") or "/"
 
+    @staticmethod
+    def _build_bucket_index(
+        key: str, candidates: list[AbstractResource]
+    ) -> _LinearBucket | _BucketIndex:
+        prefix_depth = 0 if key == "/" else key.count("/")
+        root = _TrieNode()
+        fallback: list[_BucketEntry] = []
+        indexed = 0
+        for order, resource in enumerate(candidates):
+            segments: tuple[str | None, ...] | None = None
+            if type(resource) is DynamicResource:
+                segments = resource._segments
+            elif type(resource) is PlainResource and resource._path.startswith("/"):
+                segments = tuple(resource._path.split("/")[1:])
+            if segments is None:
+                fallback.append((order, resource))
+                continue
+            node = root
+            for seg in segments[prefix_depth:]:
+                if seg is None:
+                    nxt = node.wildcard
+                    if nxt is None:
+                        nxt = _TrieNode()
+                        node.wildcard = nxt
+                    node = nxt
+                else:
+                    literals = node.literals
+                    if literals is None:
+                        literals = {}
+                        node.literals = literals
+                    nxt = literals.get(seg)
+                    if nxt is None:
+                        nxt = _TrieNode()
+                        literals[seg] = nxt
+                    node = nxt
+            if node.entries is None:
+                node.entries = [(order, resource)]
+                node.resources = [resource]
+            else:
+                assert node.resources is not None
+                node.entries.append((order, resource))
+                node.resources.append(resource)
+            indexed += 1
+        if indexed < 2:
+            return _LinearBucket(candidates)
+        return _BucketIndex(key, root, tuple(fallback), candidates)
+
+    def _rebuild_dirty_buckets(self) -> None:
+        for key in self._dirty_buckets:
+            candidates = self._resource_index[key]
+            self._resolve_index[key] = self._build_bucket_index(key, candidates)
+        self._dirty_buckets.clear()
+
     def index_resource(self, resource: AbstractResource) -> None:
         """Add a resource to the resource index."""
         resource_key = self._get_resource_index_key(resource)
         # There may be multiple resources for a canonical path
         # so we keep them in a list to ensure that registration
         # order is respected.
-        self._resource_index.setdefault(resource_key, []).append(resource)
+        bucket = self._resource_index.setdefault(resource_key, [])
+        bucket.append(resource)
+        if len(bucket) == 1:
+            self._resolve_index[resource_key] = resource
+        else:
+            self._dirty_buckets.add(resource_key)
 
     def unindex_resource(self, resource: AbstractResource) -> None:
         """Remove a resource from the resource index."""
         resource_key = self._get_resource_index_key(resource)
-        self._resource_index[resource_key].remove(resource)
+        bucket = self._resource_index[resource_key]
+        bucket.remove(resource)
+        if not bucket:
+            self._resolve_index.pop(resource_key, None)
+            self._dirty_buckets.discard(resource_key)
+        elif len(bucket) == 1:
+            self._resolve_index[resource_key] = bucket[0]
+            self._dirty_buckets.discard(resource_key)
+        else:
+            self._dirty_buckets.add(resource_key)
 
     def add_resource(self, path: str, *, name: str | None = None) -> Resource:
         if path and not path.startswith("/"):
@@ -1238,6 +1524,10 @@ class UrlDispatcher(AbstractRouter, Mapping[str, AbstractResource]):
         super().freeze()
         for resource in self._resources:
             resource.freeze()
+        for key, candidates in self._resource_index.items():
+            if len(candidates) > 1:
+                self._resolve_index[key] = self._build_bucket_index(key, candidates)
+        self._dirty_buckets.clear()
 
     def add_routes(self, routes: Iterable[AbstractRouteDef]) -> list[AbstractRoute]:
         """Append routes to route table.
