@@ -1,0 +1,1 @@
+Accept ``tempfile.NamedTemporaryFile`` objects as request payloads instead of raising ``LookupError``; they wrap the real file object and are not ``io.IOBase`` instances -- by :user:`Sujal-Kadam99`.
