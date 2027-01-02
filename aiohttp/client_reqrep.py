@@ -43,6 +43,7 @@ from .helpers import (
     BaseTimerContext,
     HeadersDictProxy,
     HeadersMixin,
+    TimeoutHandle,
     TimerNoop,
     encode_basic_auth,
     frozen_dataclass_decorator,
@@ -1239,6 +1240,7 @@ class ClientRequest(ClientRequestBase):
     _response_params: ResponseParams = None  # type: ignore[assignment]
     _session: "ClientSession" = None  # type: ignore[assignment]
     _timeout = ClientTimeout()
+    _timeout_handle: "TimeoutHandle | None" = None
     _traces: list["Trace"] = ()  # type: ignore[assignment]
 
     GET_METHODS = {
@@ -1278,6 +1280,7 @@ class ClientRequest(ClientRequestBase):
         traces: list["Trace"],
         trust_env: bool,
         server_hostname: str | None,
+        timeout_handle: "TimeoutHandle | None" = None,
         **kwargs: object,
     ):
         # kwargs exists so authors of subclasses should expect to pass through unknown
@@ -1298,6 +1301,7 @@ class ClientRequest(ClientRequestBase):
         self._response_params = response_params
         self._timer = timer
         self._timeout = timeout
+        self._timeout_handle = timeout_handle
         self.server_hostname = server_hostname
         self.version = version
 

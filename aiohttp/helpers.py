@@ -593,7 +593,7 @@ def calculate_timeout_when(
 class TimeoutHandle:
     """Timeout handle"""
 
-    __slots__ = ("_timeout", "_loop", "_ceil_threshold", "_callbacks")
+    __slots__ = ("_timeout", "_loop", "_ceil_threshold", "_callbacks", "_handle")
 
     def __init__(
         self,
@@ -607,6 +607,7 @@ class TimeoutHandle:
         self._callbacks: list[
             tuple[Callable[..., None], tuple[Any, ...], dict[str, Any]]
         ] = []
+        self._handle: asyncio.TimerHandle | None = None
 
     def register(
         self, callback: Callable[..., None], *args: Any, **kwargs: Any
@@ -616,15 +617,27 @@ class TimeoutHandle:
     def close(self) -> None:
         self._callbacks.clear()
 
+    @property
+    def handle(self) -> asyncio.TimerHandle | None:
+        return self._handle
+
     def start(self) -> asyncio.TimerHandle | None:
+        if self._handle is not None:
+            return self._handle
         timeout = self._timeout
         if timeout is not None and timeout > 0:
             when = self._loop.time() + timeout
             if timeout >= self._ceil_threshold:
                 when = ceil(when)
-            return self._loop.call_at(when, self.__call__)
+            self._handle = self._loop.call_at(when, self.__call__)
+            return self._handle
         else:
             return None
+
+    def cancel(self) -> None:
+        if self._handle is not None:
+            self._handle.cancel()
+            self._handle = None
 
     def timer(self) -> "BaseTimerContext":
         if self._timeout is not None and self._timeout > 0:

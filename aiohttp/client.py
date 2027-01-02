@@ -289,6 +289,12 @@ async def _connect_and_send_request(req: ClientRequest) -> ClientResponse:
     except TimeoutError as exc:
         raise ConnectionTimeoutError(f"Connection timeout to host {req.url}") from exc
 
+    if req._timeout_handle is not None:
+        # Start the total timeout once a connection has been acquired so
+        # that time spent waiting for a free connection in the pool does
+        # not count toward it.
+        req._timeout_handle.start()
+
     assert conn.protocol is not None
     conn.protocol.set_response_params(**req._response_params)
     try:
@@ -556,7 +562,6 @@ class ClientSession:
             upload_tracker._bind()
 
         tm: TimeoutHandle | None = None
-        handle: asyncio.TimerHandle | None = None
         # Only traces that saw send_request_start; they must also see a terminal event.
         traces: list[Trace] = []
         req: ClientRequest | None = None
@@ -631,13 +636,14 @@ class ClientSession:
                 self._timeout if timeout is sentinel or timeout is None else timeout
             )
             # timeout is cumulative for all request operations
-            # (request, redirects, responses, data consuming)
+            # (request, redirects, responses, data consuming), starting
+            # once the first connection has been acquired; time spent
+            # waiting for a free connection in the pool is not counted
             tm = TimeoutHandle(
                 self._loop,
                 real_timeout.total,
                 ceil_threshold=real_timeout.ceil_threshold,
             )
-            handle = tm.start()
 
             if read_bufsize is None:
                 read_bufsize = self._read_bufsize
@@ -766,6 +772,7 @@ class ClientSession:
                         response_params=response_params,
                         timer=timer,
                         timeout=real_timeout,
+                        timeout_handle=tm,
                         session=self,
                         ssl=ssl,
                         server_hostname=server_hostname,
@@ -940,11 +947,11 @@ class ClientSession:
                 resp.raise_for_status()
 
             # register connection
-            if handle is not None:
+            if tm.handle is not None:
                 if resp.connection is not None:
-                    resp.connection.add_callback(handle.cancel)
+                    resp.connection.add_callback(tm.cancel)
                 else:
-                    handle.cancel()
+                    tm.cancel()
 
             resp._history = tuple(history)
 
@@ -960,8 +967,7 @@ class ClientSession:
             # cleanup timer
             if tm is not None:
                 tm.close()
-            if handle:
-                handle.cancel()
+                tm.cancel()
 
             if upload_tracker is not None:
                 upload_tracker._finalize()
