@@ -6,6 +6,7 @@ import mimetypes
 import os
 import stat
 import sys
+import tempfile
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterable, AsyncIterator, Iterable
@@ -551,6 +552,9 @@ class IOBasePayload(Payload):
 
             if isinstance(stream, io.TextIOBase):
                 return os.fstat(stream.fileno()).st_size - self._start_position
+            # tempfile.NamedTemporaryFile wraps the real file object.
+            if isinstance(stream, tempfile._TemporaryFileWrapper):
+                stream = stream.file
 
             # Wrappers such as GzipFile and subclasses that transform reads
             # can expose a file descriptor whose size counts different bytes.
@@ -1124,6 +1128,8 @@ PAYLOAD_REGISTRY.register(TextIOPayload, io.TextIOBase)
 PAYLOAD_REGISTRY.register(BytesIOPayload, io.BytesIO)
 PAYLOAD_REGISTRY.register(BufferedReaderPayload, (io.BufferedReader, io.BufferedRandom))
 PAYLOAD_REGISTRY.register(IOBasePayload, io.IOBase)
+# tempfile.NamedTemporaryFile returns a wrapper, not an IOBase.
+PAYLOAD_REGISTRY.register(IOBasePayload, tempfile._TemporaryFileWrapper)
 PAYLOAD_REGISTRY.register(StreamReaderPayload, StreamReader)
 # try_last for giving a chance to more specialized async interables like
 # multipart.BodyPartReaderPayload override the default
