@@ -1,0 +1,2 @@
+Fixed ``no_proxy`` entries that include a port, such as ``example.com:8080``, being ignored
+when ``trust_env=True`` is used -- by :user:`sarankumar1325`.
