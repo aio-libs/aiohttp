@@ -242,12 +242,15 @@ async def test_bytes_payload_write_with_length_truncated() -> None:
     assert len(writer.get_written_bytes()) == 5
 
 
-@pytest.mark.parametrize("make_file", [tempfile.NamedTemporaryFile, tempfile.TemporaryFile])
+@pytest.mark.parametrize(
+    "make_file", [tempfile.NamedTemporaryFile, tempfile.TemporaryFile]
+)
 async def test_temporary_file_payload(make_file) -> None:  # type: ignore[no-untyped-def]
     """Temporary files are accepted as payloads, with a known size."""
     data = b"0123456789"
     with make_file() as f:
-        f.write(data); f.seek(0)
+        f.write(data)
+        f.seek(0)
         p = payload.get_payload(f)
         assert isinstance(p, payload.IOBasePayload)
         assert p.size == len(data)
