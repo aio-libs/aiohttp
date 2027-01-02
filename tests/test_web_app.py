@@ -338,6 +338,30 @@ async def test_cleanup_ctx_cleanup_after_exception() -> None:
     assert ctx_state == "CLEAN"
 
 
+async def test_subapp_cleanup_ctx_after_startup_failure() -> None:
+    events: list[str] = []
+
+    async def resource(app: web.Application) -> AsyncIterator[None]:
+        events.append("entered child")
+        yield
+        events.append("exited child")
+
+    async def fail(app: web.Application) -> None:
+        raise RuntimeError("later startup failed")
+
+    root, child = web.Application(), web.Application()
+    child.cleanup_ctx.append(resource)
+    root.add_subapp("/child", child)
+    root.on_startup.append(fail)
+    runner = web.AppRunner(root)
+    try:
+        with pytest.raises(RuntimeError, match="later startup failed"):
+            await runner.setup()
+    finally:
+        await runner.cleanup()
+    assert events == ["entered child", "exited child"]
+
+
 @pytest.mark.parametrize("exc_cls", (Exception, asyncio.CancelledError))
 async def test_cleanup_ctx_exception_on_cleanup_multiple(
     exc_cls: type[BaseException],
