@@ -1430,6 +1430,7 @@ async def test_does_not_answer_cross_origin_challenge_without_redirect(
         (401, {"www-authenticate": "Basic realm=test"}, False),
         (401, {"www-authenticate": "Digest "}, False),
         (401, {"www-authenticate": "Digest =invalid, format"}, False),
+        (401, {"www-authenticate": 'Digest realm="bad\udcff", nonce="abc"'}, False),
     ],
     ids=[
         "different_status_code",
@@ -1438,6 +1439,7 @@ async def test_does_not_answer_cross_origin_challenge_without_redirect(
         "different_scheme",
         "empty_parameters",
         "malformed_parameters",
+        "malformed_utf8_challenge",
     ],
 )
 def test_authenticate_with_malformed_headers(
@@ -1453,6 +1455,7 @@ def test_authenticate_with_malformed_headers(
 
     result = digest_auth_mw._authenticate(response)
     assert result == expected
+    assert digest_auth_mw._challenge == {}
 
 
 @pytest.mark.parametrize(
