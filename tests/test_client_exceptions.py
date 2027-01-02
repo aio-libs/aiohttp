@@ -1,13 +1,18 @@
+import asyncio
+import copy
 import errno
 import pickle
 import ssl
-from typing import assert_type
+import subprocess
+import sys
+from typing import NoReturn, assert_type
 
 import pytest
 from multidict import CIMultiDict, CIMultiDictProxy
+from pytest_aiohttp import AiohttpClient
 from yarl import URL
 
-from aiohttp import client, client_reqrep
+from aiohttp import client, client_reqrep, web
 from aiohttp.helpers import HeadersDictProxy
 from aiohttp.http_parser import RawResponseMessage
 from aiohttp.typedefs import StrOrURL
@@ -34,7 +39,6 @@ class TestClientResponseError:
         )
         assert err.status == 400
 
-    @pytest.mark.xfail(reason="CIMultiDictProxy is not pickleable")
     def test_pickle(self) -> None:
         err = client.ClientResponseError(request_info=self.request_info, history=())
         for proto in range(pickle.HIGHEST_PROTOCOL + 1):
@@ -341,3 +345,98 @@ class TestInvalidURL:
     def test_str_with_description(self) -> None:
         err = client.InvalidURL(url=":wrong:url:", description=":description:")
         assert str(err) == ":wrong:url: - :description:"
+
+
+_RESPONSE_ERRORS: tuple[type[client.ClientResponseError], ...] = (
+    client.ClientResponseError,
+    client.ContentTypeError,
+    client.WSServerHandshakeError,
+    client.ClientHttpProxyError,
+    client.TooManyRedirects,
+)
+
+_SUMMARY = """[
+    (type(e).__name__, str(e), e.request_info.method, str(e.request_info.url),
+     str(e.request_info.real_url), list(e.request_info.headers.items()),
+     [(r.status, str(r.url), str(r.real_url), list(r.headers._md.items()))
+      for r in e.history])
+    for e in errors
+]"""
+
+
+@pytest.fixture
+async def redirected(aiohttp_client: AiohttpClient) -> client.ClientResponse:
+    async def redirect(request: web.Request) -> NoReturn:
+        cookies = CIMultiDict([("Set-Cookie", "a=1"), ("Set-Cookie", "b=2")])
+        raise web.HTTPFound("/target", headers=cookies)
+
+    async def target(request: web.Request) -> web.Response:
+        return web.Response(text="body")
+
+    app = web.Application()
+    app.router.add_get("/redirect", redirect)
+    app.router.add_get("/target", target)
+    test_client = await aiohttp_client(app)
+    headers = CIMultiDict([("Authorization", "secret"), ("X-A", "1"), ("X-A", "2")])
+    return await test_client.get("/redirect#fragment", headers=headers)
+
+
+def _with_context(
+    error: type[client.ClientResponseError], response: client.ClientResponse
+) -> client.ClientResponseError:
+    return error(
+        response.request_info,
+        response.history,
+        status=400,
+        message="bad",
+        headers=response.headers,
+    )
+
+
+@pytest.mark.parametrize("error_class", _RESPONSE_ERRORS)
+async def test_pickle_keeps_request_context(
+    redirected: client.ClientResponse,
+    error_class: type[client.ClientResponseError],
+) -> None:
+    error = _with_context(error_class, redirected)
+    error.foo = "bar"  # type: ignore[attr-defined]
+    expected = eval(_SUMMARY, {"errors": [error]})
+
+    for proto in range(pickle.HIGHEST_PROTOCOL + 1):
+        restored = pickle.loads(pickle.dumps(error, proto))
+        assert eval(_SUMMARY, {"errors": [restored]}) == expected
+        assert restored.request_info == error.request_info
+        assert isinstance(restored.request_info.headers, CIMultiDictProxy)
+        assert restored.request_info.headers.getall("x-a") == ["1", "2"]
+        assert restored.history[0].headers._md.getall("set-cookie") == ["a=1", "b=2"]
+        assert restored.history[0].closed
+        assert restored.foo == "bar"
+
+    copied = copy.copy(error)
+    assert copied.request_info is error.request_info
+    assert copied.history[0] is error.history[0]
+    assert eval(_SUMMARY, {"errors": [copy.deepcopy(error)]}) == expected
+
+
+@pytest.mark.skipif(
+    sys.platform in ("android", "ios"), reason="subprocess not supported"
+)
+async def test_pickle_request_context_in_fresh_interpreter(
+    redirected: client.ClientResponse,
+) -> None:
+    errors = [_with_context(error, redirected) for error in _RESPONSE_ERRORS]
+    script = (
+        "import pickle, sys\n"
+        "errors = pickle.loads(sys.stdin.buffer.read())\n"
+        "print(repr(eval(sys.argv[1])))\n"
+    )
+
+    result = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "-W", "error::ResourceWarning", "-c", script, _SUMMARY],
+        input=pickle.dumps(errors),
+        capture_output=True,
+    )
+
+    assert result.stderr == b""
+    assert result.stdout.decode().strip() == repr(eval(_SUMMARY, {"errors": errors}))

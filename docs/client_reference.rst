@@ -1495,6 +1495,21 @@ Response object
    After exiting from ``async with`` block response object will be
    *released* (see :meth:`release` method).
 
+   A response can be pickled, for example inside a client exception. The restored
+   object is a closed snapshot with no connection. It keeps the request and
+   response metadata, cookies and :attr:`history`, and the body only if it was
+   read before pickling. Reading an unread body raises
+   :exc:`ClientConnectionError`. The deprecated ``upload_complete`` is not
+   available on it. A custom ``response_class`` is restored without calling its
+   ``__init__``, and its own attributes are not restored. The pickle holds request
+   and response headers, which can include credentials and cookies.
+   :func:`copy.copy` still shares the connection, while :func:`copy.deepcopy`
+   returns a snapshot.
+
+   .. versionchanged:: 4.0
+
+      Added pickle support.
+
    .. attribute:: version
 
       Response's version, :class:`~aiohttp.protocol.HttpVersion` instance.
