@@ -1,0 +1,2 @@
+Made :attr:`aiohttp.BaseConnector.limit` writable so the total connection limit
+can be changed at runtime -- by :user:`Valexander7`.
