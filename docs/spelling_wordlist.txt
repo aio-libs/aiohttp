@@ -377,6 +377,7 @@ tp
 triages
 tuples
 UI
+uint
 un
 unawaited
 unclosed
