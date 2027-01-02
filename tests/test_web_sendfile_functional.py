@@ -2,6 +2,7 @@ import asyncio
 import bz2
 import contextlib
 import gzip
+import os
 import pathlib
 import socket
 from collections.abc import AsyncIterator, Iterable
@@ -577,6 +578,189 @@ async def test_static_file_if_modified_since_future_date(
     resp.close()
 
     resp.release()
+    await client.close()
+
+
+def _file_response_with_explicit_last_modified(
+    path: pathlib.Path, mode: str
+) -> web.FileResponse:
+    # The explicit value (2009) is newer than the file mtime used in
+    # these tests (2001), so the two give different answers.
+    explicit = "Fri, 13 Feb 2009 23:31:30 GMT"
+    if mode == "constructor":
+        return web.FileResponse(path, headers={"Last-Modified": explicit})
+    response = web.FileResponse(path)
+    if mode == "property":
+        response.last_modified = 1234567890
+    else:
+        assert mode == "direct"
+        response.headers["Last-Modified"] = explicit
+    return response
+
+
+@pytest.mark.parametrize("mode", ("property", "constructor", "direct"))
+async def test_file_response_explicit_last_modified(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path, mode: str
+) -> None:
+    path = tmp_path / "hello.txt"
+    path.write_bytes(HELLO_AIOHTTP)
+    os.utime(path, (1000000000, 1000000000))
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return _file_response_with_explicit_last_modified(path, mode)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    resp = await client.get("/")
+    assert resp.status == 200
+    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
+    assert await resp.read() == HELLO_AIOHTTP
+
+    # The explicit value, not the file mtime, drives If-Modified-Since:
+    # the file is older than this date, the explicit value is newer.
+    resp = await client.get(
+        "/", headers={"If-Modified-Since": "Sat, 01 Jan 2005 00:00:00 GMT"}
+    )
+    assert resp.status == 200
+    await resp.read()
+
+    resp = await client.get(
+        "/", headers={"If-Modified-Since": "Fri, 13 Feb 2009 23:31:30 GMT"}
+    )
+    assert resp.status == 304
+    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
+    await resp.read()
+    await client.close()
+
+
+async def test_file_response_last_modified_removed(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path
+) -> None:
+    path = tmp_path / "hello.txt"
+    path.write_bytes(HELLO_AIOHTTP)
+    os.utime(path, (1000000000, 1000000000))
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        response = web.FileResponse(path)
+        response.last_modified = None
+        return response
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    resp = await client.get(
+        "/", headers={"If-Modified-Since": "Fri, 31 Dec 9999 23:59:59 GMT"}
+    )
+    assert resp.status == 200
+    assert "Last-Modified" not in resp.headers
+    etag = resp.headers["ETag"]
+    assert await resp.read() == HELLO_AIOHTTP
+
+    # A 304 from a matching If-None-Match must not resurrect the
+    # removed Last-Modified header from the file mtime either.
+    resp = await client.get("/", headers={"If-None-Match": etag})
+    assert resp.status == 304
+    assert "Last-Modified" not in resp.headers
+    assert resp.headers["ETag"] == etag
+    await resp.read()
+
+    # With no Last-Modified, If-Unmodified-Since cannot fail either:
+    # the file mtime is newer than this date and would give 412.
+    resp = await client.get(
+        "/", headers={"If-Unmodified-Since": "Mon, 01 Jan 1990 00:00:00 GMT"}
+    )
+    assert resp.status == 200
+    assert "Last-Modified" not in resp.headers
+    assert await resp.read() == HELLO_AIOHTTP
+
+    # A date-form If-Range matching the file mtime does not match a
+    # removed Last-Modified, so the Range is ignored.
+    resp = await client.get(
+        "/",
+        headers={
+            "If-Range": "Sun, 09 Sep 2001 01:46:40 GMT",
+            "Range": "bytes=2-",
+        },
+    )
+    assert resp.status == 200
+    assert "Last-Modified" not in resp.headers
+    assert await resp.read() == HELLO_AIOHTTP
+    await client.close()
+
+
+@pytest.mark.parametrize("mode", ("property", "constructor", "direct"))
+async def test_file_response_explicit_last_modified_if_unmodified_since(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path, mode: str
+) -> None:
+    path = tmp_path / "hello.txt"
+    path.write_bytes(HELLO_AIOHTTP)
+    os.utime(path, (1000000000, 1000000000))
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return _file_response_with_explicit_last_modified(path, mode)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    # The file mtime is older than this date and would pass, but the
+    # explicit value is newer, so the precondition fails.
+    resp = await client.get(
+        "/", headers={"If-Unmodified-Since": "Sat, 01 Jan 2005 00:00:00 GMT"}
+    )
+    assert resp.status == 412
+    await resp.read()
+
+    resp = await client.get(
+        "/", headers={"If-Unmodified-Since": "Fri, 13 Feb 2009 23:31:30 GMT"}
+    )
+    assert resp.status == 200
+    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
+    assert await resp.read() == HELLO_AIOHTTP
+    await client.close()
+
+
+@pytest.mark.parametrize("mode", ("property", "constructor", "direct"))
+async def test_file_response_explicit_last_modified_if_range_date(
+    aiohttp_client: AiohttpClient, tmp_path: pathlib.Path, mode: str
+) -> None:
+    path = tmp_path / "hello.txt"
+    path.write_bytes(HELLO_AIOHTTP)
+    os.utime(path, (1000000000, 1000000000))
+
+    async def handler(request: web.Request) -> web.FileResponse:
+        return _file_response_with_explicit_last_modified(path, mode)
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+
+    # If-Range matching the explicit value applies the Range.
+    resp = await client.get(
+        "/",
+        headers={
+            "If-Range": "Fri, 13 Feb 2009 23:31:30 GMT",
+            "Range": "bytes=2-",
+        },
+    )
+    assert resp.status == 206
+    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
+    assert await resp.read() == HELLO_AIOHTTP[2:]
+
+    # If-Range matching only the file mtime does not apply the Range.
+    resp = await client.get(
+        "/",
+        headers={
+            "If-Range": "Sun, 09 Sep 2001 01:46:40 GMT",
+            "Range": "bytes=2-",
+        },
+    )
+    assert resp.status == 200
+    assert resp.headers["Last-Modified"] == "Fri, 13 Feb 2009 23:31:30 GMT"
+    assert await resp.read() == HELLO_AIOHTTP
     await client.close()
 
 
