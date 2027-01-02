@@ -107,9 +107,13 @@ async def test_ws_connect_read_timeout_stays_inf(ws_key: str, key_data: bytes) -
     assert resp.connection.protocol.read_timeout is None
 
 
-async def test_ws_connect_read_timeout_reset_to_max(
+async def test_ws_connect_read_timeout_dropped_after_upgrade(
     ws_key: str, key_data: bytes
 ) -> None:
+    # The read timer that bounded the handshake is dropped after a
+    # successful upgrade; ws_receive is then enforced per receive() call,
+    # so the timer must not survive even when a ws_receive timeout was
+    # configured.
     resp = mock.Mock()
     resp.status = 101
     resp.headers = {
@@ -136,7 +140,7 @@ async def test_ws_connect_read_timeout_reset_to_max(
     assert isinstance(res, client.ClientWebSocketResponse)
     assert res.protocol == "chat"
     assert hdrs.ORIGIN not in m_req.call_args[1]["headers"]
-    assert resp.connection.protocol.read_timeout == 1.0
+    assert resp.connection.protocol.read_timeout is None
 
 
 async def test_ws_connect_with_origin(key_data: bytes) -> None:

@@ -874,5 +874,15 @@ backend selection, async offload) and (b) cross-backend quirk handling.
   so it restarted on every HTTP chunk, WebSocket message and `max_length`
   re-entry. It is now a per-stream credit: `MEMBER_COST` (32 B) per member
   out of `MAX_MEMBER_CREDIT` (32 KiB), refilled by input bytes (threat 5.6).
+- **PR #14674** — `ws_connect(conn_timeout=...)` bounds the WebSocket
+  handshake with its own `ClientTimeout` (issue #7220): a server that
+  accepts the connection but never answers the upgrade no longer leaves
+  the call pending on the session default. The handshake's `sock_read`
+  timer is dropped once the upgrade succeeds, because it measures
+  silence since the last frame while `ws_receive` is enforced per
+  `receive()` call by `ClientWebSocketResponse.receive()`; leaving it
+  armed let a caller that spent longer than the timeout outside
+  `receive()` fail its next `receive()` immediately on a stored
+  `SocketTimeoutError` (`client.py:_ws_connect`).
 
 These are all currently in place; this section assumes no regression.

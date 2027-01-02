@@ -1,0 +1,1 @@
+Added a conn_timeout parameter to ClientSession.ws_connect to bound the WebSocket handshake (the HTTP upgrade request) with a ClientTimeout; previously, a server that accepted the connection but never responded left the call pending until the session default timeout -- by :user:`vinod-codes`.
