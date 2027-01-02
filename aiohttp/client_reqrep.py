@@ -1680,15 +1680,24 @@ class ClientRequest(ClientRequestBase):
             writer.on_body_write = functools.partial(tracker._add_bytes, gen)
             tracker._attempt_writing(gen, writer)
         try:
+            protocol = conn.protocol
+            assert protocol is not None
             # 100 response
             if self._continue is not None:
                 # Force headers to be sent before waiting for 100-continue
                 writer.send_headers()
                 await writer.drain()
-                await self._continue
-
-            protocol = conn.protocol
-            assert protocol is not None
+                # Start the read timeout before waiting for 100-continue,
+                # otherwise sock_read timeout won't apply during the wait.
+                protocol.start_timeout()
+                # Wrap with timer context for total timeout handling.
+                with self._timer:
+                    try:
+                        await self._continue
+                    except asyncio.TimeoutError:
+                        # Timeout while waiting for 100-continue - close connection
+                        conn.close()
+                        raise
             try:
                 await self._body.write_with_length(writer, content_length)
             except OSError as underlying_exc:
