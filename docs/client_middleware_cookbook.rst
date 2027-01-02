@@ -70,6 +70,30 @@ Or combine the above approaches to create a more robust solution.
     These can also be adjusted to handle proxy auth by modifying
     :attr:`ClientRequest.proxy_headers`.
 
+Request Signing
+---------------
+
+Some APIs require a signature of each request. The signature has to match the URL exactly as
+it is sent, but :mod:`aiohttp` may encode a URL differently from the string that was passed in.
+A middleware avoids the problem, as it can read the final URL from the request:
+
+.. literalinclude:: code/client_middleware_cookbook.py
+   :pyobject: RequestSigningMiddleware
+
+The header names and the parts that are signed, along with their order, are different for each
+API. If only the query string is signed, use :attr:`yarl.URL.raw_query_string`.
+
+.. note::
+
+    Put this middleware last in the list, because a later one can still change the request.
+    This also means that each attempt of a retry middleware is signed with a new timestamp.
+
+.. warning::
+
+    Signing the body reads all of it into memory. Don't use this with a file that can't be
+    rewound, such as a pipe: it is read to make the signature, and then an empty body is sent.
+    With ``compress``, the signature covers the body before it is compressed.
+
 Server-side Request Forgery Protection
 --------------------------------------
 
