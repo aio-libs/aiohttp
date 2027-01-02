@@ -13,6 +13,7 @@ import socket
 import ssl
 import sys
 import tarfile
+import threading
 import time
 import zipfile
 import zlib
@@ -6382,6 +6383,75 @@ async def test_file_upload_retry_persistent_connection(
             assert resp.status == 200
     finally:
         await asyncio.to_thread(f.close)
+
+    assert num_requests == 2
+    assert received_bodies == [content]
+
+
+@pytest.mark.parametrize("redirect", (False, True), ids=("retry", "redirect"))
+async def test_file_upload_replayed_during_read(
+    aiohttp_client: AiohttpClient, redirect: bool
+) -> None:
+    """A read which outlives the first attempt must not affect the next one."""
+    content = b"".join(bytes((i,)) * DEFAULT_CHUNK_SIZE for i in range(3))
+    second_read_started = threading.Event()
+    second_read_done = threading.Event()
+    third_read_started = threading.Event()
+    received_bodies: list[bytes] = []
+    num_requests = 0
+
+    class SlowFile(io.RawIOBase):
+        """Updates its position at the end of a read, like the files of fsspec."""
+
+        _position = 0
+        _num_reads = 0
+
+        def tell(self) -> int:
+            return self._position
+
+        def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+            self._position = offset
+            return offset
+
+        def read(self, size: int = -1) -> bytes:
+            self._num_reads += 1
+            num_read = self._num_reads
+            if num_read == 3:
+                third_read_started.set()
+                second_read_done.wait(5)
+            chunk = content[self._position : self._position + size]
+            if num_read == 2:
+                second_read_started.set()
+                # The first attempt fails now. The timeout is only reached if the
+                # next one waits for this read to finish.
+                third_read_started.wait(0.2)
+            self._position += len(chunk)
+            if num_read == 2:
+                second_read_done.set()
+            return chunk
+
+    async def handler(request: web.Request) -> web.Response:
+        nonlocal num_requests
+        num_requests += 1
+        if num_requests == 1:
+            await asyncio.to_thread(second_read_started.wait, 5)
+            if redirect:
+                raise web.HTTPTemporaryRedirect("/upload")
+            assert request.transport is not None
+            request.transport.close()
+            return web.Response()
+
+        received_bodies.append(await request.read())
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_put("/upload", handler)
+
+    client = await aiohttp_client(app)
+    client.session._retry_connection = True
+
+    async with client.put("/upload", data=SlowFile()) as resp:
+        assert resp.status == 200
 
     assert num_requests == 2
     assert received_bodies == [content]

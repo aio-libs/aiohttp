@@ -1,0 +1,1 @@
+Fixed retries of file-like payloads silently sending an empty or truncated request body. An error is now raised if the payload can't be replayed -- by :user:`christdh213-droid`.

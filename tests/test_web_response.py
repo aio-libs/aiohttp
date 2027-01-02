@@ -6,7 +6,7 @@ import io
 import json
 import re
 import weakref
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
@@ -1501,16 +1501,28 @@ async def test_write_eof_repeated_after_payload_reached_length() -> None:
     writer.write_eof.assert_called_once_with(b"")
 
 
-async def test_write_eof_repeated_continues_consumed_payload() -> None:
+async def _async_generator() -> AsyncIterator[bytes]:
+    yield b"a"
+    yield b"b"
+
+
+class _Pipe(io.RawIOBase):
+    def __init__(self) -> None:
+        self._chunks = [b"a", b"b"]
+
+    def read(self, size: int = -1) -> bytes:
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+@pytest.mark.parametrize("create_body", (_async_generator, _Pipe))
+async def test_write_eof_repeated_continues_consumed_payload(
+    create_body: Callable[[], AsyncIterator[bytes] | io.RawIOBase],
+) -> None:
     writer = mock.create_autospec(AbstractStreamWriter, spec_set=True, instance=True)
     writer.write.side_effect = (asyncio.CancelledError, None)
     req = make_request("GET", "/", writer=writer)
 
-    async def gen() -> AsyncIterator[bytes]:
-        yield b"a"
-        yield b"b"
-
-    resp = web.Response(body=gen())
+    resp = web.Response(body=create_body())
 
     await resp.prepare(req)
     with pytest.raises(asyncio.CancelledError):
