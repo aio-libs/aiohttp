@@ -1,0 +1,5 @@
+:class:`~aiohttp.ClientResponse` and :class:`~aiohttp.RequestInfo` objects can now
+be pickled, so :exc:`~aiohttp.ClientResponseError` keeps its request information
+and history. A restored response is a closed snapshot. The pickle holds request
+and response headers, which can include credentials and cookies
+-- by :user:`PLPeeters`.

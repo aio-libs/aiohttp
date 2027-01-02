@@ -1,19 +1,25 @@
 # Tests for aiohttp/client.py
 
 import asyncio
+import copy
 import gc
+import pickle
+import subprocess
 import sys
+from collections.abc import AsyncIterator
 from http.cookies import SimpleCookie
 from json import JSONDecodeError
+from typing import Any, NoReturn
 from unittest import mock
 
 import pytest
 from multidict import CIMultiDict
+from pytest_aiohttp import AiohttpClient
 from pytest_mock import MockerFixture
 from yarl import URL
 
 import aiohttp
-from aiohttp import ClientSession, http
+from aiohttp import ClientSession, http, web
 from aiohttp._cookie_helpers import _MAX_COOKIES_PER_RESPONSE
 from aiohttp.abc import AbstractStreamWriter
 from aiohttp.client_reqrep import ClientResponse
@@ -1823,3 +1829,283 @@ def test_response_cookies_setter_updates_raw_headers(
     response.cookies = empty_cookies
     # Should not set _raw_cookie_headers for empty cookies
     assert response._raw_cookie_headers is None
+
+
+class _SlottedResponse(ClientResponse):
+    __slots__ = ("label",)
+
+    label: str
+
+
+class _CustomResponse(ClientResponse):
+    init_calls = 0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        type(self).init_calls += 1
+        super().__init__(*args, **kwargs)
+
+
+async def test_pickled_response_is_a_closed_snapshot(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def redirect(request: web.Request) -> NoReturn:
+        raise web.HTTPFound("/target")
+
+    async def handler(request: web.Request) -> web.Response:
+        headers = CIMultiDict(
+            [("Set-Cookie", "a=1; Path=/"), ("X-A", "1"), ("X-A", "2")]
+        )
+        headers["Link"] = '</next>; rel="next"'
+        return web.json_response({"key": "value"}, headers=headers)
+
+    app = web.Application()
+    app.router.add_get("/redirect", redirect)
+    app.router.add_get("/target", handler)
+    client = await aiohttp_client(app, response_class=_CustomResponse)
+    _CustomResponse.init_calls = 0
+    response = await client.get("/redirect#fragment")
+    await response.read()
+
+    for proto in range(pickle.HIGHEST_PROTOCOL + 1):
+        restored = pickle.loads(pickle.dumps(response, proto))
+
+        assert type(restored) is _CustomResponse
+        assert _CustomResponse.init_calls == 2
+        assert restored.closed
+        assert restored.connection is None
+        for name in (
+            "method",
+            "url",
+            "real_url",
+            "status",
+            "reason",
+            "version",
+            "raw_headers",
+            "request_info",
+            "cookies",
+            "links",
+            "content_type",
+        ):
+            assert getattr(restored, name) == getattr(response, name), name
+        assert restored.headers._md == response.headers._md
+        assert [item.status for item in restored.history] == [302]
+        assert restored.history[0].raw_headers == response.history[0].raw_headers
+        assert restored.ok
+        with pytest.warns(DeprecationWarning):
+            assert restored.output_size == response.output_size > 0
+        restored.raise_for_status()
+        assert repr(restored) == repr(response)
+        assert await restored.text() == '{"key": "value"}'
+        assert await restored.json() == {"key": "value"}
+        assert await restored.content.read() == b""
+        async with restored:
+            pass
+
+
+async def test_pickled_responses_do_not_share_stream_state(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text="body")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+    response = await client.get("/")
+    await response.read()
+    data = pickle.dumps(response)
+
+    # Iterating one snapshot must not stop another one from reaching the end.
+    for restored in (pickle.loads(data), pickle.loads(data)):
+        for _ in range(2):
+            with pytest.raises(StopAsyncIteration):
+                await restored.content.iter_chunks().__anext__()
+
+
+async def test_pickled_response_with_unread_body(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(text="body")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+    response = await client.get("/")
+
+    restored = pickle.loads(pickle.dumps(response))
+
+    for read in (
+        restored.text,
+        restored.json,
+        restored.read,
+        restored.content.read,
+        restored.content.readline,
+    ):
+        with pytest.raises(aiohttp.ClientConnectionError, match="not read before"):
+            await read()
+    await restored.content.wait_eof()
+    restored.close()
+    assert await response.text() == "body"
+
+
+async def test_pickled_response_keeps_fallback_encoding(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(body=b"na\xefve", content_type="text/plain")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app, fallback_charset_resolver=lambda *_: "latin-1")
+    response = await client.get("/")
+    await response.read()
+
+    restored = pickle.loads(pickle.dumps(pickle.loads(pickle.dumps(response))))
+
+    assert await restored.text() == "na\xefve"
+
+
+async def test_copy_keeps_slots_of_response_subclass(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app, response_class=_SlottedResponse)
+    response = await client.get("/")
+    assert isinstance(response, _SlottedResponse)
+    response.label = "label"
+
+    copied = copy.copy(response)
+
+    assert copied.label == "label"
+    assert copied.status == response.status
+
+
+async def test_copy_keeps_live_response_and_deepcopy_detaches(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    finish = asyncio.Event()
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await finish.wait()
+        await response.write(b"body")
+        return response
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+    response = await client.get("/")
+
+    copied = copy.copy(response)
+    detached = copy.deepcopy(response)
+
+    assert copied.connection is response.connection is not None
+    assert copied.content is response.content
+    assert not copied.closed
+    assert detached.closed
+    assert detached.connection is None
+    assert not response.closed
+    finish.set()
+    assert await copied.read() == b"body"
+
+
+@pytest.mark.skipif(
+    sys.platform in ("android", "ios"), reason="subprocess not supported"
+)
+async def test_pickled_response_in_fresh_interpreter(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(status=404, text="missing")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(app)
+    read = await client.get("/")
+    await read.read()
+    unread = await client.get("/")
+    # Only text() runs in an event loop in this script.
+    script = """
+import asyncio, gc, pickle, sys
+import aiohttp
+
+read, unread = pickle.loads(sys.stdin.buffer.read())
+assert read.closed and not read.ok and read.links == {}
+assert repr(read).startswith("<ClientResponse(")
+print(asyncio.run(read.text()))
+try:
+    read.raise_for_status()
+except aiohttp.ClientResponseError as exc:
+    assert exc.status == 404 and exc.headers["Content-Length"] == "7"
+else:
+    raise AssertionError("raise_for_status() did not raise")
+unread.release()
+unread.close()
+del read, unread
+gc.collect()
+"""
+
+    result = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "-W", "error::ResourceWarning", "-c", script],
+        input=pickle.dumps((read, unread)),
+        capture_output=True,
+    )
+
+    assert result.stderr == b""
+    assert result.stdout.decode().strip() == "missing"
+
+
+async def test_pickled_response_keeps_missing_fallback_encoding(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    async def handler(request: web.Request) -> web.Response:
+        return web.Response(body=b"body", content_type="text/plain")
+
+    app = web.Application()
+    app.router.add_get("/", handler)
+    client = await aiohttp_client(
+        app,
+        fallback_charset_resolver=lambda *_: None,
+    )
+    response = await client.get("/")
+    await response.read()
+
+    restored = pickle.loads(pickle.dumps(response))
+
+    assert await restored.content.read() == b""
+    assert restored.get_encoding() == response.get_encoding()
+
+
+async def test_pickled_response_keeps_output_size_during_upload(
+    aiohttp_client: AiohttpClient,
+) -> None:
+    finish = asyncio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b"data"
+        await finish.wait()
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await finish.wait()
+        return response
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    client = await aiohttp_client(app)
+    response = await client.post("/", data=body())
+
+    with pytest.warns(DeprecationWarning):
+        expected = response.output_size
+        restored = pickle.loads(pickle.dumps(response))
+        assert restored.output_size == expected > 0
+    finish.set()
+    await response.read()

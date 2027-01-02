@@ -39,11 +39,13 @@ from .compression_utils import HAS_BROTLI, HAS_ZSTD
 from .formdata import FormData
 from .helpers import (
     _SENTINEL,
+    DEFAULT_CHUNK_SIZE,
     HTTP_AND_EMPTY_SCHEMA_SET,
     BaseTimerContext,
     HeadersDictProxy,
     HeadersMixin,
     TimerNoop,
+    copy_attributes,
     encode_basic_auth,
     frozen_dataclass_decorator,
     is_expected_content_type,
@@ -175,6 +177,22 @@ class RequestInfo(_RequestInfo):
         return tuple.__new__(
             cls, (url, method, headers, url if real_url is sentinel else real_url)
         )
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # CIMultiDictProxy cannot be pickled, so pickle a copy of its content.
+        headers = CIMultiDict(self.headers)
+        args = (type(self), self.url, self.method, headers, self.real_url)
+        return (_restore_request_info, args)
+
+
+def _restore_request_info(
+    cls: type[RequestInfo],
+    url: URL,
+    method: str,
+    headers: CIMultiDict[str],
+    real_url: URL,
+) -> RequestInfo:
+    return cls(url, method, CIMultiDictProxy(headers), real_url)
 
 
 class Fingerprint:
@@ -436,6 +454,8 @@ class ClientResponse(HeadersMixin):
     _continue: asyncio.Future[bool] | None = None
     _source_traceback: traceback.StackSummary | None = None
     _session: "ClientSession | None" = None
+    # None on a response restored from a pickle.
+    _loop: asyncio.AbstractEventLoop = None  # type: ignore[assignment]
     # set up by ClientRequest after ClientResponse object creation
     # post-init stage allows to not change ctor signature
     _closed = True  # to allow __del__ for non-initialized properly response
@@ -448,6 +468,26 @@ class ClientResponse(HeadersMixin):
     _stream_writer: AbstractStreamWriter | None = None
     _output_size: int = 0
     _upload_complete: asyncio.Future[None] | None = None
+
+    # The response data that a pickle keeps. All other state belongs to the request.
+    # New response data must be listed here, or a pickle drops it.
+    _PICKLED_ATTRIBUTES = (
+        "method",
+        "_url",
+        "_real_url",
+        "_original_url",
+        "_request_headers",
+        "version",
+        "status",
+        "reason",
+        "_headers",
+        "_raw_headers",
+        "_cookies",
+        "_raw_cookie_headers",
+        "_history",
+        "_body",
+        "_output_size",
+    )
 
     def __init__(
         self,
@@ -498,6 +538,37 @@ class ClientResponse(HeadersMixin):
             self._resolve_charset = session._resolve_charset
         if loop.get_debug():
             self._source_traceback = traceback.extract_stack(sys._getframe(1))
+
+    def __getstate__(self) -> tuple[dict[str, Any], str | None]:
+        """Pickle a closed snapshot, detached from the connection."""
+        attributes = {name: getattr(self, name) for name in self._PICKLED_ATTRIBUTES}
+        if self._stream_writer is not None:  # Still uploading.
+            attributes["_output_size"] = self._stream_writer.output_size
+        # The fallback charset resolver may not be picklable, so pickle its result.
+        encoding = None if self._body is None else self.get_encoding()
+        return attributes, encoding
+
+    def __setstate__(self, state: tuple[dict[str, Any], str | None]) -> None:
+        attributes, encoding = state
+        self.__dict__.update(attributes)
+        self._cache = {}
+        # A stream at EOF never needs a protocol or an event loop. EMPTY_PAYLOAD is
+        # not suitable, because all its users share the state of readchunk().
+        self.content = StreamReader(None, DEFAULT_CHUNK_SIZE, loop=None)  # type: ignore[arg-type]
+        self.content._eof = True
+        if self._body is None:
+            self.content.set_exception(
+                ClientConnectionError("Response body was not read before pickling")
+            )
+        else:
+            # The resolver may have returned None, so keep whatever it returned.
+            self._resolve_charset = lambda *_: encoding  # type: ignore[assignment]
+
+    def __copy__(self) -> "ClientResponse":
+        # Unlike pickling, copy.copy() keeps the connection and the stream.
+        response = type(self).__new__(type(self))
+        copy_attributes(self, response)
+        return response
 
     def __reset_writer(self, _: object = None) -> None:
         self.__writer = None
@@ -775,7 +846,7 @@ class ClientResponse(HeadersMixin):
             self._notify_content()
 
         self._closed = True
-        if self._loop.is_closed():
+        if self._loop is None or self._loop.is_closed():  # type: ignore[redundant-expr]
             return
 
         self._cleanup_writer()

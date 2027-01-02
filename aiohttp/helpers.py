@@ -741,6 +741,15 @@ def ceil_timeout(delay: float | None, ceil_threshold: float = 5) -> asyncio.Time
     return asyncio.timeout_at(when)
 
 
+def copy_attributes(source: object, target: object) -> None:
+    """Shallow copy instance attributes, including ``__slots__``."""
+    state: Any = object.__getstate__(source)
+    attributes, slots = state if isinstance(state, tuple) else (state, {})
+    target.__dict__.update(attributes or {})
+    for name, value in slots.items():
+        setattr(target, name, value)
+
+
 class HeadersDictProxy(Mapping[str, str]):
     def __init__(self, md: CIMultiDict[str]):
         self._md = md
