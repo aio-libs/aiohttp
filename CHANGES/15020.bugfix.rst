@@ -1,0 +1,1 @@
+Fixed ``WebSocketResponse`` failing to negotiate a subprotocol when ``protocols`` was given as a one-shot iterable such as a generator -- by :user:`mdevolde`.
