@@ -109,7 +109,7 @@ class WebSocketResponse(StreamResponse, Generic[_DecodeText]):
         decode_text: bool = True,
     ) -> None:
         super().__init__(status=101)
-        self._protocols = protocols
+        self._protocols = tuple(protocols)
         self._timeout = timeout
         self._receive_timeout = receive_timeout
         self._autoclose = autoclose
