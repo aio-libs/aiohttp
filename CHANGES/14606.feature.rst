@@ -1,0 +1,1 @@
+Use ``HTTP_PROXY`` and ``HTTPS_PROXY`` as fallbacks for ``ws://`` and ``wss://`` connections when ``WS_PROXY`` and ``WSS_PROXY`` are not set.
