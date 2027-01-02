@@ -1,0 +1,1 @@
+Fixed ``CookieJar`` ignoring ``Expires`` when ``Max-Age`` was invalid, which kept deleted cookies as session cookies -- by :user:`abhishekaravindseeram`.
