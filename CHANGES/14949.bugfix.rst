@@ -1,0 +1,1 @@
+Fixed ``is_expected_content_type()`` rejecting non-lowercase expected content types such as ``Application/JSON`` -- by :user:`hussain301`.

@@ -908,6 +908,17 @@ def test_is_expected_content_type_json_non_lowercase() -> None:
     )
 
 
+def test_is_expected_content_type_expected_non_lowercase() -> None:
+    """Per RFC 2045, media type matching is case insensitive."""
+    assert is_expected_content_type(
+        response_content_type="application/json",
+        expected_content_type="Application/JSON",
+    )
+    assert is_expected_content_type(
+        response_content_type="text/plain", expected_content_type="TEXT/PLAIN"
+    )
+
+
 def test_is_expected_content_type_json_trailing_chars() -> None:
     expected_ct = "application/json"
     response_ct = "application/json-seq"
