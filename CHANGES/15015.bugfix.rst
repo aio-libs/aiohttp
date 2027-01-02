@@ -1,0 +1,1 @@
+Fixed ``FormData.add_fields()`` reordering fields that follow a multidict, so repeated fields keep the order they were supplied in -- by :user:`rafixbo`.
