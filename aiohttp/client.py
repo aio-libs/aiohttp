@@ -25,8 +25,8 @@ from typing import (
     Any,
     Generic,
     Literal,
+    Self,
     TypedDict,
-    TypeVar,
     Unpack,
     final,
     overload,
@@ -164,6 +164,11 @@ __all__ = (
 )
 
 
+if sys.version_info >= (3, 13):
+    from typing import TypeVar
+else:
+    from typing_extensions import TypeVar
+
 if TYPE_CHECKING:
     from ssl import SSLContext
 else:
@@ -185,7 +190,7 @@ def _has_no_authority(location: str, scheme: str) -> bool:
     return rest[:1] not in ("/", "\\") or rest[1:] not in ("/", "\\")
 
 
-class _RequestOptions(TypedDict, total=False):
+class _BaseRequestOptions(TypedDict, total=False):
     params: Query
     data: Any
     json: Any
@@ -210,8 +215,11 @@ class _RequestOptions(TypedDict, total=False):
     max_line_size: int | None
     max_field_size: int | None
     max_headers: int | None
-    middlewares: Sequence[ClientMiddlewareType] | None
     upload_tracker: UploadTracker | None
+
+
+class _RequestOptions(_BaseRequestOptions, total=False):
+    middlewares: Sequence[ClientMiddlewareType] | None
 
 
 class _WSConnectOptions(TypedDict, total=False):
@@ -239,6 +247,11 @@ IDEMPOTENT_METHODS = frozenset(
     {"GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE", "QUERY"}
 )
 
+_ResponseT_co = TypeVar(
+    "_ResponseT_co", bound=ClientResponse, default=ClientResponse, covariant=True
+)
+# Keep the method type variable independent for unbound calls to the verb aliases.
+_ResponseT = TypeVar("_ResponseT", bound=ClientResponse)
 _RetType_co = TypeVar(
     "_RetType_co",
     bound="ClientResponse | ClientWebSocketResponse[bool]",
@@ -247,8 +260,7 @@ _RetType_co = TypeVar(
 _CharsetResolver = Callable[[ClientResponse, bytes], str]
 
 
-class _SessionOptions(TypedDict, total=False):
-    base_url: StrOrURL | None
+class _BaseSessionOptions(TypedDict, total=False):
     connector: BaseConnector | None
     cookies: LooseCookies | None
     headers: LooseHeaders | None
@@ -258,7 +270,6 @@ class _SessionOptions(TypedDict, total=False):
     json_serialize: JSONEncoder
     json_serialize_bytes: JSONBytesEncoder | None
     request_class: type[ClientRequest]
-    response_class: type[ClientResponse]
     ws_response_class: type[ClientWebSocketResponse]
     version: HttpVersion
     connector_owner: bool
@@ -273,8 +284,13 @@ class _SessionOptions(TypedDict, total=False):
     max_field_size: int
     max_headers: int
     fallback_charset_resolver: _CharsetResolver
-    middlewares: Sequence[ClientMiddlewareType]
     ssl_shutdown_timeout: _SENTINEL | None | float
+
+
+class _SessionOptions(_BaseSessionOptions, total=False):
+    base_url: StrOrURL | None
+    response_class: type[ClientResponse]
+    middlewares: Sequence[ClientMiddlewareType]
 
 
 # Module-level (not a closure) so it has a stable identity for the
@@ -305,7 +321,7 @@ async def _connect_and_send_request(req: ClientRequest) -> ClientResponse:
 
 
 @final
-class ClientSession:
+class ClientSession(Generic[_ResponseT_co]):
     """First-class interface for making HTTP requests."""
 
     __slots__ = (
@@ -341,6 +357,27 @@ class ClientSession:
         "_middlewares",
     )
 
+    # Middleware may replace the configured response with a different class.
+    @overload
+    def __init__(
+        self,
+        base_url: StrOrURL | None = ...,
+        *,
+        response_class: type[_ResponseT_co],
+        cookie_jar: AbstractCookieJar | None = ...,
+        middlewares: tuple[()] = ...,
+        **kwargs: Unpack[_BaseSessionOptions],
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: "ClientSession[ClientResponse]",
+        base_url: StrOrURL | None = ...,
+        *,
+        response_class: type[ClientResponse] = ...,
+        cookie_jar: AbstractCookieJar | None = ...,
+        middlewares: Sequence[ClientMiddlewareType] = ...,
+        **kwargs: Unpack[_BaseSessionOptions],
+    ) -> None: ...
     def __init__(
         self,
         base_url: StrOrURL | None = None,
@@ -491,20 +528,29 @@ class ClientSession:
 
     if TYPE_CHECKING:
 
+        @overload
         def request(
-            self,
+            self: "ClientSession[_ResponseT]",
+            method: str,
+            url: StrOrURL,
+            *,
+            middlewares: tuple[()] | None = ...,
+            **kwargs: Unpack[_BaseRequestOptions],
+        ) -> "_BaseRequestContextManager[_ResponseT]": ...
+
+        @overload
+        def request(
+            self: "ClientSession",
             method: str,
             url: StrOrURL,
             **kwargs: Unpack[_RequestOptions],
         ) -> "_RequestContextManager": ...
 
-    else:
-
-        def request(
-            self, method: str, url: StrOrURL, **kwargs: Any
-        ) -> "_RequestContextManager":
-            """Perform HTTP request."""
-            return _RequestContextManager(self._request(method, url, **kwargs))
+    def request(
+        self, method: str, url: StrOrURL, **kwargs: Any
+    ) -> "_RequestContextManager":
+        """Perform HTTP request."""
+        return _RequestContextManager(self._request(method, url, **kwargs))
 
     def _build_url(self, str_or_url: StrOrURL) -> URL:
         url = URL(str_or_url)
@@ -1329,59 +1375,39 @@ class ClientSession:
 
     if TYPE_CHECKING:
 
+        @overload
         def get(
-            self,
+            self: "ClientSession[_ResponseT]",
+            url: StrOrURL,
+            *,
+            middlewares: tuple[()] | None = ...,
+            **kwargs: Unpack[_BaseRequestOptions],
+        ) -> "_BaseRequestContextManager[_ResponseT]": ...
+
+        @overload
+        def get(
+            self: "ClientSession",
             url: StrOrURL,
             **kwargs: Unpack[_RequestOptions],
         ) -> "_RequestContextManager": ...
 
-        def options(
-            self,
-            url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
-        ) -> "_RequestContextManager": ...
+    def get(
+        self, url: StrOrURL, *, allow_redirects: bool = True, **kwargs: Any
+    ) -> "_RequestContextManager":
+        """Perform HTTP GET request."""
+        return _RequestContextManager(
+            self._request(hdrs.METH_GET, url, allow_redirects=allow_redirects, **kwargs)
+        )
 
-        def head(
-            self,
-            url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
-        ) -> "_RequestContextManager": ...
-
-        def post(
-            self,
-            url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
-        ) -> "_RequestContextManager": ...
-
-        def put(
-            self,
-            url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
-        ) -> "_RequestContextManager": ...
-
-        def patch(
-            self,
-            url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
-        ) -> "_RequestContextManager": ...
-
-        def delete(
-            self,
-            url: StrOrURL,
-            **kwargs: Unpack[_RequestOptions],
-        ) -> "_RequestContextManager": ...
+    if TYPE_CHECKING:
+        options = get
+        head = get
+        post = get
+        put = get
+        patch = get
+        delete = get
 
     else:
-
-        def get(
-            self, url: StrOrURL, *, allow_redirects: bool = True, **kwargs: Any
-        ) -> "_RequestContextManager":
-            """Perform HTTP GET request."""
-            return _RequestContextManager(
-                self._request(
-                    hdrs.METH_GET, url, allow_redirects=allow_redirects, **kwargs
-                )
-            )
 
         def options(
             self, url: StrOrURL, *, allow_redirects: bool = True, **kwargs: Any
@@ -1530,7 +1556,7 @@ class ClientSession:
         """
         self._connector = None
 
-    async def __aenter__(self) -> "ClientSession":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(

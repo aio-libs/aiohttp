@@ -1,0 +1,1 @@
+Type checkers now infer the custom response class passed to :class:`~aiohttp.ClientSession` when no middleware can replace the response -- by :user:`razumovskiss`.

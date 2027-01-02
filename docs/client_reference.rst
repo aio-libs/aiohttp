@@ -119,6 +119,11 @@ The client session supports the context manager protocol for self closing.
 
    :param ClientResponse response_class: Custom class to use for client responses.
 
+      Type checkers infer this subclass when you await a request or use
+      it in an ``async with`` block. If the session or request can use
+      middleware, the inferred type falls back to :class:`ClientResponse`
+      because middleware can return a different response.
+
    :param ClientWebSocketResponse ws_response_class: Custom class to use for websocket responses.
 
    :param version: supported HTTP version, ``HTTP 1.1`` by default.
