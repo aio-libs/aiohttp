@@ -54,8 +54,10 @@ class RouteDef(AbstractRouteDef):
         info = []
         for name, value in sorted(self.kwargs.items()):
             info.append(f", {name}={value!r}")
-        return "<RouteDef {method} {path} -> {handler.__name__!r}{info}>".format(
-            method=self.method, path=self.path, handler=self.handler, info="".join(info)
+        handler_name = getattr(self.handler, "__name__", None)
+        handler = repr(handler_name) if handler_name is not None else repr(self.handler)
+        return "<RouteDef {method} {path} -> {handler}{info}>".format(
+            method=self.method, path=self.path, handler=handler, info="".join(info)
         )
 
     def register(self, router: UrlDispatcher) -> list[AbstractRoute]:
