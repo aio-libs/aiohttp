@@ -980,6 +980,17 @@ async def test_cookie_jar_clear_expired() -> None:
             assert len(sut) == 0
 
 
+async def test_invalid_max_age_falls_back_to_expires() -> None:
+    """An invalid Max-Age is ignored, so Expires still applies (RFC 6265)."""
+    jar = CookieJar()
+    url = URL("https://example.com/")
+    jar.update_cookies_from_headers(
+        ["session=deleted; Max-Age=invalid; Expires=Thu, 01 Jan 1970 00:00:00 GMT"],
+        url,
+    )
+    assert "session" not in jar.filter_cookies(url)
+
+
 async def test_cookie_jar_expired_changes() -> None:
     """Test that expire time changes are handled as expected."""
     jar = CookieJar()
