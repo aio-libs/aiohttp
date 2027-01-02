@@ -1694,7 +1694,7 @@ class ClientRequest(ClientRequestBase):
                 with self._timer:
                     try:
                         await self._continue
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         # Timeout while waiting for 100-continue - close connection
                         conn.close()
                         raise
